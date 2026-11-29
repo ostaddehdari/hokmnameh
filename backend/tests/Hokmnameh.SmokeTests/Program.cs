@@ -401,6 +401,48 @@ for (int seat = 0; seat < 4; ++seat)
         !wsJson.RootElement.TryGetProperty("seed", out _), "WebSocket excludes secret fields seat=" + seat);
     sockets[seat].Dispose();
 }
+using (var slow = new BlockingSocket())
+{
+    privateRoom.RegisterSocket(Guid.NewGuid(), slow, players[0]);
+    var firstPush = privateRoom.BroadcastAsync();
+    await slow.Entered.WaitAsync(TimeSpan.FromSeconds(5));
+    await privateRoom.BroadcastAsync().WaitAsync(TimeSpan.FromSeconds(5));
+    Assert(slow.Messages.Count == 0, "slow WebSocket has no queued duplicate snapshot");
+    slow.Release();
+    await firstPush.WaitAsync(TimeSpan.FromSeconds(5));
+    Assert(slow.Messages.Count == 1, "slow WebSocket sends only current in-flight snapshot");
+}
+var concurrentStore = new CapturingCutStore();
+var concurrentPlayers = Enumerable.Range(0, 4).Select(_ => Guid.NewGuid()).ToArray();
+var concurrentRoom = new GameRoom(Guid.NewGuid(), "SERIAL", "free", concurrentPlayers[0], 30,
+    ClassicRules.ImmutableId, eventStore: concurrentStore);
+for (int seat = 1; seat < 4; seat++) concurrentRoom.Join(concurrentPlayers[seat]);
+int trumpAccepted = 0, trumpRejected = 0;
+await Task.WhenAll(Enumerable.Range(0, 2).Select(suit => Task.Run(() =>
+{
+    try { concurrentRoom.ChooseTrump(concurrentPlayers[0], suit); Interlocked.Increment(ref trumpAccepted); }
+    catch (GameRuleException) { Interlocked.Increment(ref trumpRejected); }
+})));
+Assert(trumpAccepted == 1 && trumpRejected == 1 &&
+    concurrentStore.Events.Count(e => e.Kind == "trump-selected") == 1,
+    "single-writer room accepts only one simultaneous trump command");
+using (var stateJson = JsonDocument.Parse(JsonSerializer.Serialize(concurrentRoom.State(concurrentPlayers[0]), JsonOptions.Default)))
+{
+    var hand = stateJson.RootElement.GetProperty("game").GetProperty("hand")
+        .EnumerateArray().Take(2).Select(card => card.GetInt32()).ToArray();
+    long before = stateJson.RootElement.GetProperty("snapshotProof").GetProperty("stateVersion").GetInt64();
+    int playAccepted = 0, playRejected = 0;
+    await Task.WhenAll(hand.Select(card => Task.Run(() =>
+    {
+        try { concurrentRoom.Play(concurrentPlayers[0], card); Interlocked.Increment(ref playAccepted); }
+        catch (GameRuleException) { Interlocked.Increment(ref playRejected); }
+    })));
+    using var afterJson = JsonDocument.Parse(JsonSerializer.Serialize(concurrentRoom.State(concurrentPlayers[0]), JsonOptions.Default));
+    Assert(playAccepted == 1 && playRejected == 1 &&
+        afterJson.RootElement.GetProperty("snapshotProof").GetProperty("stateVersion").GetInt64() == before + 1 &&
+        concurrentStore.Events.Count(e => e.Kind == "card-played") == 1,
+        "single-writer room accepts one simultaneous card and advances state once");
+}
 var failPlayers = Enumerable.Range(0, 4).Select(_ => Guid.NewGuid()).ToArray();
 var failRoom = new GameRoom(Guid.NewGuid(), "FAILSTOP", "free", failPlayers[0], 30,
     ClassicRules.ImmutableId, eventStore: new ThrowOnTrumpStore());
@@ -519,7 +561,7 @@ sealed class ManualTimeProvider(DateTimeOffset now) : TimeProvider
     public void Advance(TimeSpan amount) => _now = _now.Add(amount);
 }
 
-sealed class CapturingSocket : WebSocket
+class CapturingSocket : WebSocket
 {
     public List<string> Messages { get; } = new();
     public override WebSocketCloseStatus? CloseStatus => null;
@@ -536,6 +578,21 @@ sealed class CapturingSocket : WebSocket
     {
         Messages.Add(Encoding.UTF8.GetString(buffer.Array!, buffer.Offset, buffer.Count));
         return Task.CompletedTask;
+    }
+}
+
+sealed class BlockingSocket : CapturingSocket
+{
+    private readonly TaskCompletionSource _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public Task Entered => _entered.Task;
+    public void Release() => _release.TrySetResult();
+    public override async Task SendAsync(ArraySegment<byte> buffer, WebSocketMessageType type, bool end,
+        CancellationToken ct)
+    {
+        _entered.TrySetResult();
+        await _release.Task.WaitAsync(ct);
+        await base.SendAsync(buffer, type, end, ct);
     }
 }
 
