@@ -1,4 +1,6 @@
 using System.Security.Cryptography;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Configuration;
 using Npgsql;
 
 namespace Hokmnameh.Api;
@@ -25,11 +27,13 @@ public sealed class AuthService
         }
         catch { return false; }
     }
-    public async Task<GuestIdentity> CreateGuestAsync(CancellationToken ct)
+    public Task<GuestIdentity> CreateGuestAsync(CancellationToken ct) => CreateGuestAsync(ct, true);
+    internal Task<GuestIdentity> CreateGuestAccountOnlyAsync(CancellationToken ct) => CreateGuestAsync(ct, false);
+    private async Task<GuestIdentity> CreateGuestAsync(CancellationToken ct, bool issueSession)
     {
         var id = Guid.NewGuid();
-        var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        byte[] hash = SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token));
+        var token = issueSession ? Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+            .TrimEnd('=').Replace('+', '-').Replace('/', '_') : "";
         var nickname = "Guest-" + id.ToString("N")[..8];
         var expires = DateTimeOffset.UtcNow.AddDays(30);
         await using var c = new NpgsqlConnection(_connectionString);
@@ -59,10 +63,11 @@ public sealed class AuthService
             cmd.Parameters.AddWithValue("id", id);
             await cmd.ExecuteNonQueryAsync(ct);
         }
-        await using (var cmd = new NpgsqlCommand("INSERT INTO auth_sessions(account_id,token_hash,expires_at) VALUES (@id,@hash,@expires)", c, tx))
+        if (issueSession)
         {
+            await using var cmd = new NpgsqlCommand("INSERT INTO auth_sessions(account_id,token_hash,expires_at) VALUES (@id,@hash,@expires)", c, tx);
             cmd.Parameters.AddWithValue("id", id);
-            cmd.Parameters.AddWithValue("hash", hash);
+            cmd.Parameters.AddWithValue("hash", SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token)));
             cmd.Parameters.AddWithValue("expires", expires);
             await cmd.ExecuteNonQueryAsync(ct);
         }

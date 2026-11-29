@@ -1913,6 +1913,113 @@
         "post_review_due_at": null
       },
       "supersedes": null
+    },
+    {
+      "id": "CR-2026-0021",
+      "decision_id": "DEC-2026-0021",
+      "title": "Development-only phone simulation with disabled delivery and Unity Editor entry",
+      "status": "IMPLEMENTING",
+      "category": [
+        "api",
+        "database",
+        "ux"
+      ],
+      "requester": "project-owner",
+      "created_at": "2026-11-29T21:23:13.856588Z",
+      "source_refs": [
+        "Owner 2026-11-30 explicitly requested any test number with fixed 12345, no SMS, phone as username; five Works concurrently",
+        "S03-W01-T01 and S03-W03-T01"
+      ],
+      "affected_paths": [
+        "backend/src/Hokmnameh.Api/AuthService.cs",
+        "backend/src/Hokmnameh.Api/DevPhoneAuth.cs",
+        "backend/src/Hokmnameh.Api/Program.cs",
+        "backend/tests/Hokmnameh.SmokeTests/Program.cs",
+        "unity/Assets/Hokmnameh/Runtime/OnlineClient.cs",
+        "unity/Assets/Hokmnameh/Runtime/Launcher.cs",
+        "docs/API.md",
+        ".github/workflows/backend.yml",
+        "tools/test-dev-phone.mjs",
+        "backend/tests/Hokmnameh.SmokeTests/Hokmnameh.SmokeTests.csproj"
+      ],
+      "requirement_ids": [
+        "FR-003",
+        "FR-004",
+        "SEC-001"
+      ],
+      "impact": {
+        "player": "On local development only, phone becomes account login name and prototype nickname after fixed-code check; guest account can be upgraded without losing stored progress",
+        "compatibility": "Existing guest routes remain; fake routes are absent unless Development and explicit opt-in, direct loopback only",
+        "data": "Uses existing versioned 004/006 account, profile, session and challenge tables; no schema change",
+        "operations": "Production Compose stays Production; do not deploy or enable fixed-code login publicly"
+      },
+      "risk_flags": [
+        "pii"
+      ],
+      "approvals": [
+        {
+          "role": "architecture_owner",
+          "decision": "APPROVE",
+          "at": "2026-11-29T21:23:13.856588Z",
+          "evidence": "Owner explicitly authorized dev-only fake phone flow; ProjectMaker limited technical review for architecture_owner scope, no independent production or accessibility release signoff"
+        },
+        {
+          "role": "api_consumer_owner",
+          "decision": "APPROVE",
+          "at": "2026-11-29T21:23:13.856588Z",
+          "evidence": "Owner explicitly authorized dev-only fake phone flow; ProjectMaker limited technical review for api_consumer_owner scope, no independent production or accessibility release signoff"
+        },
+        {
+          "role": "data_owner",
+          "decision": "APPROVE",
+          "at": "2026-11-29T21:23:13.856588Z",
+          "evidence": "Owner explicitly authorized dev-only fake phone flow; ProjectMaker limited technical review for data_owner scope, no independent production or accessibility release signoff"
+        },
+        {
+          "role": "operations_owner",
+          "decision": "APPROVE",
+          "at": "2026-11-29T21:23:13.856588Z",
+          "evidence": "Owner explicitly authorized dev-only fake phone flow; ProjectMaker limited technical review for operations_owner scope, no independent production or accessibility release signoff"
+        },
+        {
+          "role": "product_owner",
+          "decision": "APPROVE",
+          "at": "2026-11-29T21:23:13.856588Z",
+          "evidence": "Owner explicitly authorized dev-only fake phone flow; ProjectMaker limited technical review for product_owner scope, no independent production or accessibility release signoff"
+        },
+        {
+          "role": "ux_owner",
+          "decision": "APPROVE",
+          "at": "2026-11-29T21:23:13.856588Z",
+          "evidence": "Owner explicitly authorized dev-only fake phone flow; ProjectMaker limited technical review for ux_owner scope, no independent production or accessibility release signoff"
+        },
+        {
+          "role": "accessibility_owner",
+          "decision": "APPROVE",
+          "at": "2026-11-29T21:23:13.856588Z",
+          "evidence": "Owner explicitly authorized dev-only fake phone flow; ProjectMaker limited technical review for accessibility_owner scope, no independent production or accessibility release signoff"
+        }
+      ],
+      "acceptance_criteria": [
+        "Local-only request/verify with 12345 and no outgoing SMS",
+        "Guest phone upgrade keeps same account and XP; repeat login to same number uses existing account",
+        "Production routes absent even with opt-in flag; wrong/expired/used challenge rejected"
+      ],
+      "test_plan": [
+        "CI .NET warnings-as-errors and normalization/development gate smoke",
+        "CI isolated PostgreSQL request/verify, duplicate/expired/attempt cap and production 404 before Task done",
+        "Unity Editor phone entry and profile screenshot pending; no Android test",
+        "CI isolated Development API and PostgreSQL: guest upgrade, wrong/replayed code, repeat login; Production with flag returns 404"
+      ],
+      "rollback_plan": "Revert dev-only routes and Unity entry; disable Hokm__EnableFakePhoneLogin immediately; no destructive database rollback.",
+      "migration_plan": "No migration; existing migration 004 creates phone challenge columns and 006 creates nickname version.",
+      "security_review": "Universal 12345 cannot prove phone ownership; feature is opt-in Development only and per-request loopback guarded, no code response, no SMS and no production rollout. Only test numbers should be used. Full API and Unity runtime acceptance remain pending.",
+      "emergency": {
+        "enabled": false,
+        "reason": null,
+        "post_review_due_at": null
+      },
+      "supersedes": null
     }
   ]
 }

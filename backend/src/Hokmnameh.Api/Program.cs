@@ -48,6 +48,8 @@ static bool TryVersion(HttpRequest request, out long version)
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<AuthService>();
+builder.Services.AddSingleton<IPhoneVerificationSender, DisabledPhoneVerificationSender>();
+builder.Services.AddSingleton<DevPhoneAuth>();
 builder.Services.AddSingleton(sp => new PlayerProfileService(sp.GetRequiredService<IConfiguration>()
     .GetConnectionString("Postgres") ?? throw new InvalidOperationException("PostgreSQL required")));
 builder.Services.AddSingleton(sp => new XpLedger(sp.GetRequiredService<IConfiguration>()
@@ -67,6 +69,10 @@ builder.Services.AddRateLimiter(options =>
 {
     options.AddPolicy("auth-guest", context =>
         FixedWindow(RatePartition(context), 10, TimeSpan.FromMinutes(5)));
+    options.AddPolicy("auth-phone-dev-request", context =>
+        FixedWindow(RatePartition(context), 5, TimeSpan.FromMinutes(5)));
+    options.AddPolicy("auth-phone-dev-verify", context =>
+        FixedWindow(RatePartition(context), 5, TimeSpan.FromMinutes(5)));
     options.AddPolicy("authenticated-command", context =>
         FixedWindow(RatePartition(context), 120, TimeSpan.FromMinutes(1)));
     options.AddPolicy("websocket-connect", context =>
@@ -112,6 +118,37 @@ api.MapPost("/api/v1/identity/guest", async (AuthService auth, CancellationToken
     var guest = await auth.CreateGuestAsync(ct);
     return Results.Created("/hokmnameh/api/v1/identity/me", guest);
 }).RequireRateLimiting("auth-guest");
+
+// Never register the fixed-code routes in Production, even if the flag is accidentally set.
+if (DevPhoneAuth.IsEnabled(app.Environment.EnvironmentName,
+    app.Configuration.GetValue<bool>("Hokm:EnableFakePhoneLogin")))
+{
+    api.MapPost("/api/v1/identity/dev-phone/request", async (HttpContext context,
+        DevPhoneRequest body, AuthService auth, DevPhoneAuth phone, CancellationToken ct) =>
+    {
+        if (context.Connection.RemoteIpAddress is not { } remote || !IPAddress.IsLoopback(remote))
+            return Results.NotFound();
+        try
+        {
+            var guest = await auth.ValidateAsync(context.Request, ct);
+            return Results.Ok(await phone.RequestAsync(body.Phone, guest?.AccountId, ct));
+        }
+        catch (DevPhoneException e) { return Results.Problem(title: e.Code, statusCode: e.Status); }
+        catch (Npgsql.PostgresException e) when (e.SqlState == "23505")
+        { return Results.Conflict(new { error = "phone_conflict" }); }
+    }).RequireRateLimiting("auth-phone-dev-request");
+
+    api.MapPost("/api/v1/identity/dev-phone/verify", async (HttpContext context,
+        DevPhoneVerify body, DevPhoneAuth phone, CancellationToken ct) =>
+    {
+        if (context.Connection.RemoteIpAddress is not { } remote || !IPAddress.IsLoopback(remote))
+            return Results.NotFound();
+        try { return Results.Ok(await phone.VerifyAsync(body, ct)); }
+        catch (DevPhoneException e) { return Results.Problem(title: e.Code, statusCode: e.Status); }
+        catch (Npgsql.PostgresException e) when (e.SqlState == "23505")
+        { return Results.Conflict(new { error = "phone_conflict" }); }
+    }).RequireRateLimiting("auth-phone-dev-verify");
+}
 
 api.MapGet("/api/v1/identity/me", async (HttpRequest req, AuthService auth, CancellationToken ct) =>
 {

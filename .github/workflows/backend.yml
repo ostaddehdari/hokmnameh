@@ -65,6 +65,64 @@ jobs:
       - name: Shared rules smoke
         run: dotnet run --project backend/tests/Hokmnameh.SmokeTests/Hokmnameh.SmokeTests.csproj -c Release
 
+  fake-phone-integration:
+    name: Isolated development phone login
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: hokmnameh_ci
+          POSTGRES_USER: hokm_ci
+          POSTGRES_PASSWORD: disposable-ci-only
+        ports:
+          - 15432:5432
+        options: >-
+          --health-cmd "pg_isready -U hokm_ci -d hokmnameh_ci"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Apply versioned SQL in isolated database
+        run: |
+          set -euo pipefail
+          for migration in backend/db/migrations/[0-9]*.sql; do
+            docker run --rm --network host -e PGPASSWORD=disposable-ci-only \
+              -v "$PWD:/src:ro" postgres:18-alpine \
+              psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 15432 -U hokm_ci -d hokmnameh_ci \
+              -f "/src/$migration" >/dev/null
+          done
+      - name: Verify fake code only in local Development
+        env:
+          ConnectionStrings__Postgres: Host=127.0.0.1;Port=15432;Database=hokmnameh_ci;Username=hokm_ci;Password=disposable-ci-only
+          Hokm__EnableFakePhoneLogin: 'true'
+        run: |
+          set -euo pipefail
+          export ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://127.0.0.1:5081
+          dotnet run --project backend/src/Hokmnameh.Api/Hokmnameh.Api.csproj -c Release \
+            --no-launch-profile >"$RUNNER_TEMP/dev-phone-api.log" 2>&1 &
+          dev_pid=$!
+          trap 'kill "$dev_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:5081/hokmnameh/health/ready >/dev/null; then break; fi
+            sleep 2
+          done
+          HOKM_DEV_PHONE_BASE=http://127.0.0.1:5081/hokmnameh node tools/test-dev-phone.mjs
+          export ASPNETCORE_ENVIRONMENT=Production ASPNETCORE_URLS=http://127.0.0.1:5082
+          dotnet run --project backend/src/Hokmnameh.Api/Hokmnameh.Api.csproj -c Release \
+            --no-build --no-launch-profile >"$RUNNER_TEMP/prod-phone-api.log" 2>&1 &
+          prod_pid=$!
+          trap 'kill "$dev_pid" "$prod_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:5082/hokmnameh/health/live >/dev/null; then break; fi
+            sleep 1
+          done
+          test "$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
+            -H 'Content-Type: application/json' -d '{"phone":"+12025550123"}' \
+            http://127.0.0.1:5082/hokmnameh/api/v1/identity/dev-phone/request)" = 404
+
   database-migrations:
     name: PostgreSQL migration contract
     runs-on: ubuntu-24.04
