@@ -69,7 +69,9 @@ builder.Services.AddRateLimiter(options =>
 {
     options.AddPolicy("auth-guest", context =>
         FixedWindow(RatePartition(context), 10, TimeSpan.FromMinutes(5)));
-    options.AddPolicy("auth-phone-dev", context =>
+    options.AddPolicy("auth-phone-dev-request", context =>
+        FixedWindow(RatePartition(context), 5, TimeSpan.FromMinutes(5)));
+    options.AddPolicy("auth-phone-dev-verify", context =>
         FixedWindow(RatePartition(context), 5, TimeSpan.FromMinutes(5)));
     options.AddPolicy("authenticated-command", context =>
         FixedWindow(RatePartition(context), 120, TimeSpan.FromMinutes(1)));
@@ -134,7 +136,7 @@ if (DevPhoneAuth.IsEnabled(app.Environment.EnvironmentName,
         catch (DevPhoneException e) { return Results.Problem(title: e.Code, statusCode: e.Status); }
         catch (Npgsql.PostgresException e) when (e.SqlState == "23505")
         { return Results.Conflict(new { error = "phone_conflict" }); }
-    }).RequireRateLimiting("auth-phone-dev");
+    }).RequireRateLimiting("auth-phone-dev-request");
 
     api.MapPost("/api/v1/identity/dev-phone/verify", async (HttpContext context,
         DevPhoneVerify body, DevPhoneAuth phone, CancellationToken ct) =>
@@ -145,7 +147,7 @@ if (DevPhoneAuth.IsEnabled(app.Environment.EnvironmentName,
         catch (DevPhoneException e) { return Results.Problem(title: e.Code, statusCode: e.Status); }
         catch (Npgsql.PostgresException e) when (e.SqlState == "23505")
         { return Results.Conflict(new { error = "phone_conflict" }); }
-    }).RequireRateLimiting("auth-phone-dev");
+    }).RequireRateLimiting("auth-phone-dev-verify");
 }
 
 api.MapGet("/api/v1/identity/me", async (HttpRequest req, AuthService auth, CancellationToken ct) =>

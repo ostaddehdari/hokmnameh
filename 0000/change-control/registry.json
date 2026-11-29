@@ -1939,7 +1939,8 @@
         "unity/Assets/Hokmnameh/Runtime/Launcher.cs",
         "docs/API.md",
         ".github/workflows/backend.yml",
-        "tools/test-dev-phone.mjs"
+        "tools/test-dev-phone.mjs",
+        "backend/tests/Hokmnameh.SmokeTests/Hokmnameh.SmokeTests.csproj"
       ],
       "requirement_ids": [
         "FR-003",
