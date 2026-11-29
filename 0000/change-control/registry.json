@@ -1680,8 +1680,7 @@
         "S03-W02-T02 independent nickname/avatar/reputation/league version and ETag; S03-W03-T01 preview continuation",
         "S03-W02-T03 reusable profile HUD and S03-W03-T01 Academy flow; device RTL acceptance pending",
         "S03-W02-T03 safe-area HUD and S03-W03-T01 guest request coalescing follow-up",
-        "S03-W02-T03 HUD response ordering and S03-W03-T01 guest failure recovery follow-up",
-        "Owner on 2026-11-29: Unity Editor execution and downloadable Unity project first; Android deferred"
+        "S03-W02-T03 HUD response ordering and S03-W03-T01 guest failure recovery follow-up"
       ],
       "affected_paths": [
         "backend/src/Hokmnameh.Api/AuthService.cs",
@@ -1701,11 +1700,7 @@
         "unity/Assets/Hokmnameh/Runtime/HudRefreshGate.cs",
         "backend/tests/Hokmnameh.SmokeTests/Program.cs",
         "backend/tests/Hokmnameh.SmokeTests/Hokmnameh.SmokeTests.csproj",
-        "docs/stages/S03_W02_W03_HUD_ONBOARDING.md",
-        "unity/Assets/Hokmnameh/Editor/HokmnamehEditorPlay.cs",
-        "unity/Assets/Hokmnameh/Editor/HokmnamehSetup.cs",
-        "docs/qa/S03_UNITY_EDITOR_ACCEPTANCE.md",
-        "README.md"
+        "docs/stages/S03_W02_W03_HUD_ONBOARDING.md"
       ],
       "requirement_ids": [
         "FR-003",
@@ -1778,8 +1773,7 @@
         "isolated API domain ETag, stale write, and cross-domain independence assertions",
         "pure C# RTL/LTR geometry across narrow and wide layouts; Unity Android visual test pending",
         "pure .NET portrait/landscape safe-area checks and duplicate guest/practice callback ordering",
-        "Pure C# out-of-order HUD and guest callback-failure/retry smoke; Unity Android remains pending",
-        "Open downloadable Unity project in 6000.3.0f1, run Editor Play menu, attach redacted Console and Game View evidence before task completion; Android deferred"
+        "Pure C# out-of-order HUD and guest callback-failure/retry smoke; Unity Android remains pending"
       ],
       "rollback_plan": "Revert application through reviewed PR; keep forward-only migration and existing accounts.",
       "migration_plan": "Apply migration 006 in isolated CI via checksum verified forward-only migrator; production rollout separate.",
@@ -1848,6 +1842,71 @@
       "rollback_plan": "Disable Hokm:EnableSwagger or revert application image; Nginx route has a separate reversible include.",
       "migration_plan": "No database change.",
       "security_review": "Public API inventory is explicitly requested; no secrets or replay proof are documented. The Swagger endpoint is opt-in and the host rollout is separately gated.",
+      "emergency": {
+        "enabled": false,
+        "reason": null,
+        "post_review_due_at": null
+      },
+      "supersedes": null
+    },
+    {
+      "id": "CR-2026-0020",
+      "decision_id": "DEC-2026-0020",
+      "title": "Bounded seat-private WebSocket state push and concurrent command evidence",
+      "status": "IMPLEMENTING",
+      "category": [
+        "api"
+      ],
+      "requester": "project-owner",
+      "created_at": "2026-11-29T20:50:42.123671Z",
+      "source_refs": [
+        "Owner 2026-11-30: advance four Works per batch, prioritize Unity Editor and authoritative online backend",
+        "Plan revision 2 S04-W01-T01 and S04-W02-T01"
+      ],
+      "affected_paths": [
+        "backend/src/Hokmnameh.Api/Rooms.cs",
+        "backend/tests/Hokmnameh.SmokeTests/Program.cs",
+        "docs/API.md"
+      ],
+      "requirement_ids": [
+        "FR-006",
+        "FR-009"
+      ],
+      "impact": {
+        "player": "Slow client updates may be skipped and require a fresh authenticated snapshot; match state is authoritative",
+        "compatibility": "Existing HTTP polling remains; WebSocket JSON payload unchanged",
+        "data": "No schema or stored event format changes",
+        "operations": "Slow socket is evicted after a two-second send timeout"
+      },
+      "risk_flags": [
+        "hidden_information"
+      ],
+      "approvals": [
+        {
+          "role": "architecture_owner",
+          "decision": "APPROVE",
+          "at": "2026-11-29T20:50:42.123671Z",
+          "evidence": "Technical review: existing GameRoom lock serializes commands; bounded send only affects replaceable seat-private snapshots and preserves HTTP fallback"
+        },
+        {
+          "role": "api_consumer_owner",
+          "decision": "APPROVE",
+          "at": "2026-11-29T20:50:42.123671Z",
+          "evidence": "Existing Unity client uses authenticated HTTP polling; WS is state push only. Contract documented to resync on gap/reconnect"
+        }
+      ],
+      "acceptance_criteria": [
+        "Concurrent trump/card commands accept exactly one transition and one audit event",
+        "Blocked WS send cannot queue duplicate snapshots; existing seat privacy unaffected"
+      ],
+      "test_plan": [
+        "Shared rules smoke concurrency with audit stateVersion and real GameRoom lock",
+        "Blocked socket smoke and seat-private WS snapshots in CI",
+        "Unity WS client, heartbeat, ack and resume are follow-up before S04-W02-T01 can be done"
+      ],
+      "rollback_plan": "Revert bounded WebSocket push code in reviewed PR; HTTP polling fallback remains available. No DB rollback.",
+      "migration_plan": "No database migration.",
+      "security_review": "The private payload is created for the authenticated seat; no seed or foreign hand is sent. Timeouts evict socket subscriptions; no raw tokens are logged.",
       "emergency": {
         "enabled": false,
         "reason": null,

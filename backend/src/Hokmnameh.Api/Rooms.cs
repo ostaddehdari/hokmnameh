@@ -316,12 +316,20 @@ public sealed class GameRoom
             var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions.Default);
             try
             {
-                await client.WriteLock.WaitAsync(ct);
-                try { await client.Socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, ct); }
+                // Push is replaceable state: never queue unbounded snapshots behind a slow socket.
+                if (!await client.WriteLock.WaitAsync(0, ct)) continue;
+                try
+                {
+                    using var sendTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    sendTimeout.CancelAfter(TimeSpan.FromSeconds(2));
+                    await client.Socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true,
+                        sendTimeout.Token);
+                }
                 finally { client.WriteLock.Release(); }
             }
             catch (WebSocketException) { _clients.TryRemove(kv.Key, out _); }
             catch (ObjectDisposedException) { _clients.TryRemove(kv.Key, out _); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { _clients.TryRemove(kv.Key, out _); }
         }
     }
 }

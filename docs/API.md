@@ -41,6 +41,8 @@ Connect to `wss://srun.ir/hokmnameh/ws/rooms/{uuid}` using the same bearer heade
 
 Each `state` message includes only the connecting player's `hand`, other seats' `handCounts`, public trick, public scoreboard and deadline. NEVER send other players' hidden cards, undealt cards, or the random shuffle source to clients. No spectator API exists yet.
 
+State push is replaceable: an update is skipped when the previous send to that socket is still in flight; a socket whose send times out after two seconds is removed from the room subscriber set. Clients must request an authenticated seat snapshot after a gap or reconnect. Heartbeat, acknowledgement and Unity WebSocket client are still pending; the Unity prototype currently polls HTTP.
+
 The room code is an invitation label, not a credential. All room APIs verify membership.
 
 ## Error responses
