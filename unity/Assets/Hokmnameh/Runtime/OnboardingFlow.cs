@@ -24,7 +24,7 @@ namespace Hokmnameh.Unity
             var callbacks = _guestReady.ToArray();
             _guestReady.Clear();
             if (!success) return;
-            Exception failure = null;
+            Exception failure = null!;
             foreach (var callback in callbacks)
             {
                 try { callback(); }

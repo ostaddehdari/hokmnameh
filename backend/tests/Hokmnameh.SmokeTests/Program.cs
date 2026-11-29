@@ -72,7 +72,7 @@ Assert(!resilientGuest.RequestGuest(() => secondCallbackRan = true),
 try { resilientGuest.CompleteGuest(true); throw new Exception("FAILED: guest callback failure not reported"); }
 catch (InvalidOperationException e) when (e.InnerException?.Message == "broken callback")
 { Assert(secondCallbackRan, "one failed guest callback does not strand another"); }
-Assert(resilientGuest.RequestGuest(null), "guest request can retry after callback failure");
+Assert(resilientGuest.RequestGuest(() => { }), "guest request can retry after callback failure");
 resilientGuest.CompleteGuest(false);
 var hudRefresh = new HudRefreshGate();
 var olderProgress = hudRefresh.BeginProgress();
