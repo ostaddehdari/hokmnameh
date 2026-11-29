@@ -17,6 +17,9 @@ namespace Hokmnameh.Unity
         private LanClient _client;
         private OnlineClient _online;
         private string _onlineUrl = "https://srun.ir/hokmnameh";
+        private bool _phoneDemo;
+        private string _phoneNumber = "";
+        private string _verificationCode = "";
         private string _inviteCode = "";
         private string _hostIp = "192.168.43.1";
         private string _error = "";
@@ -103,11 +106,20 @@ namespace Hokmnameh.Unity
                 try { _host = new LanHost(); _host.Start(); _mode = Mode.Host; }
                 catch (Exception e) { _error = e.Message; }
             }
-            if (GUILayout.Button("Online server (beta HTTP)", GUILayout.Height(70)))
+            GUILayout.Label("API URL (use local 127.0.0.1 for dev phone login)", _body);
+            _onlineUrl = GUILayout.TextField(_onlineUrl, GUILayout.Height(44));
+            if (GUILayout.Button("Online guest (beta HTTP)", GUILayout.Height(70)))
             {
                 _online = new OnlineClient(this, _onlineUrl);
+                _phoneDemo = false;
                 _mode = Mode.Online;
                 _online.CreateGuest();
+            }
+            if (GUILayout.Button("Dev phone login (local API only)", GUILayout.Height(54)))
+            {
+                _online = new OnlineClient(this, _onlineUrl);
+                _phoneDemo = true;
+                _mode = Mode.Online;
             }
             GUILayout.Label("Enter host phone's local IPv4 address", _body);
             _hostIp = GUILayout.TextField(_hostIp, GUILayout.Height(48));
@@ -126,6 +138,16 @@ namespace Hokmnameh.Unity
         private void DrawOnlineControls()
         {
             GUILayout.Label(_online?.Status ?? "Offline", _body);
+            if (_phoneDemo && _online?.Profile == null)
+            {
+                GUILayout.Label("Development only. No SMS is sent.", _body);
+                _phoneNumber = GUILayout.TextField(_phoneNumber, GUILayout.Height(44));
+                if (GUILayout.Button("Request demo code", GUILayout.Height(44)))
+                    _online.RequestDevPhone(_phoneNumber);
+                _verificationCode = GUILayout.TextField(_verificationCode, GUILayout.Height(44));
+                if (GUILayout.Button("Verify demo code", GUILayout.Height(44)))
+                    _online.VerifyDevPhone(_verificationCode);
+            }
             var profile = _online?.Profile;
             if (profile != null)
             {
@@ -154,20 +176,22 @@ namespace Hokmnameh.Unity
             }
             if (!string.IsNullOrEmpty(_online?.InviteCode))
                 GUILayout.Label("Invite room code: " + _online.InviteCode, _body);
-            if (profile == null)
+            if (profile == null && !_phoneDemo)
             {
                 GUILayout.Label("Preparing your guest profile...", _body);
                 if (GUILayout.Button("Retry connection", GUILayout.Height(44))) _online.CreateGuest();
             }
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Create free room", GUILayout.Height(44))) _online.CreateRoom(false);
             GUI.enabled = profile != null;
+            if (GUILayout.Button("Create free room", GUILayout.Height(44))) _online.CreateRoom(false);
             if (GUILayout.Button("Start bot practice", GUILayout.Height(44)))
                 _online.StartPractice(_nickname, "avatar-" + _avatarChoice.ToString("00"));
             GUI.enabled = true;
             GUILayout.EndHorizontal();
             _inviteCode = GUILayout.TextField(_inviteCode, GUILayout.Height(44));
+            GUI.enabled = profile != null;
             if (GUILayout.Button("Join room by code", GUILayout.Height(44))) _online.Join(_inviteCode);
+            GUI.enabled = true;
         }
         private void DrawGame(GameSnapshot s)
         {
@@ -238,7 +262,7 @@ namespace Hokmnameh.Unity
             _host?.Dispose(); _host = null;
             _client?.Dispose(); _client = null;
             _online?.Stop(); _online = null;
-            _practice = null; _error = ""; _mode = Mode.Menu;
+            _practice = null; _error = ""; _mode = Mode.Menu; _phoneDemo = false;
             _seenProfileVersion = 0;
             _seenNicknameVersion = 0;
         }

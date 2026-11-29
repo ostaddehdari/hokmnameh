@@ -15,6 +15,9 @@ namespace Hokmnameh.Unity
     [Serializable] public sealed class ProfileUpdate { public string nickname; public string avatarId; }
     [Serializable] public sealed class OnlineProgress { public string accountId; public long xp; public int level; }
     [Serializable] public sealed class OnlineReputation { public int score; public long version; }
+    [Serializable] public sealed class DevPhoneChallenge { public string challengeId; public string phone; public string expiresAt; }
+    [Serializable] public sealed class DevPhoneRequest { public string phone; }
+    [Serializable] public sealed class DevPhoneVerify { public string challengeId; public string phone; public string code; }
 
     // HTTP-only polling fallback for the first four-device server integration test.
     // Production client should subscribe to /ws/rooms/{roomId} and use HTTP for commands.
@@ -25,6 +28,7 @@ namespace Hokmnameh.Unity
         private string _token = "";
         private string _accountId = "";
         private string _roomId = "";
+        private DevPhoneChallenge _phoneChallenge;
         private Coroutine _poller;
         private readonly OnboardingFlow _onboarding = new OnboardingFlow();
         private readonly HudRefreshGate _hudRefresh = new HudRefreshGate();
@@ -39,6 +43,43 @@ namespace Hokmnameh.Unity
         public OnlineClient(MonoBehaviour runner, string baseUrl)
         {
             _runner = runner; _baseUrl = baseUrl.TrimEnd('/');
+        }
+        public void RequestDevPhone(string phone)
+        {
+            if (_stopped) return;
+            _phoneChallenge = null;
+            _runner.StartCoroutine(Request("POST", "/api/v1/identity/dev-phone/request",
+                JsonUtility.ToJson(new DevPhoneRequest { phone = phone }), data =>
+                {
+                    var value = JsonUtility.FromJson<DevPhoneChallenge>(data);
+                    if (value == null || string.IsNullOrWhiteSpace(value.challengeId) ||
+                        string.IsNullOrWhiteSpace(value.phone))
+                        throw new FormatException("Phone challenge is incomplete");
+                    _phoneChallenge = value;
+                    Status = "Dev code requested; no SMS sent. Enter 12345.";
+                }));
+        }
+        public void VerifyDevPhone(string code)
+        {
+            if (_stopped || _phoneChallenge == null) return;
+            var body = new DevPhoneVerify { challengeId = _phoneChallenge.challengeId,
+                phone = _phoneChallenge.phone, code = code };
+            _runner.StartCoroutine(Request("POST", "/api/v1/identity/dev-phone/verify",
+                JsonUtility.ToJson(body), data =>
+                {
+                    var identity = JsonUtility.FromJson<OnlineGuest>(data);
+                    if (identity == null || string.IsNullOrWhiteSpace(identity.accountId) ||
+                        string.IsNullOrWhiteSpace(identity.accessToken))
+                        throw new FormatException("Phone identity is incomplete");
+                    _phoneChallenge = null;
+                    _hudRefresh.Reset();
+                    Profile = null; Progress = null; Reputation = null;
+                    _accountId = identity.accountId;
+                    _token = identity.accessToken;
+                    Status = "Dev phone signed in as " + identity.nickname;
+                    RefreshProfile();
+                    RefreshHud();
+                }));
         }
         public void CreateGuest(Action onReady = null)
         {

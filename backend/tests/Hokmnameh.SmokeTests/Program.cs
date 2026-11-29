@@ -20,6 +20,19 @@ void AssertCutError(Action action, string code, int status)
         Assert(e.Code == code && e.StatusCode == status, "typed cut error " + code);
     }
 }
+Assert(DevPhoneAuth.Normalize("09123456789") == "+989123456789" &&
+    DevPhoneAuth.Normalize("+989123456789") == "+989123456789" &&
+    DevPhoneAuth.Normalize("989123456789") == "+989123456789",
+    "dev phone normalizes local and E.164 numbers");
+try { DevPhoneAuth.Normalize("12345"); throw new Exception("FAILED: invalid phone accepted"); }
+catch (DevPhoneException e) when (e.Code == "invalid_phone")
+{ Console.WriteLine("PASS: invalid phone rejected"); }
+Assert(!DevPhoneAuth.IsEnabled("Production", true) &&
+    !DevPhoneAuth.IsEnabled("Development", false) &&
+    DevPhoneAuth.IsEnabled("Development", true),
+    "fixed-code routes require both Development and explicit opt-in");
+await new DisabledPhoneVerificationSender().SendAsync("+989123456789", "12345", CancellationToken.None);
+Console.WriteLine("PASS: placeholder sender completes without outbound delivery");
 foreach (var width in new[] { 280f, 320f, 504f, 1280f })
 {
     foreach (var rtl in new[] { false, true })
