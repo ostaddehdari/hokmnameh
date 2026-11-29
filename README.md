@@ -40,7 +40,7 @@ cp .env.example .env
 
 ## Unity
 
-Open `unity/` with a Unity **6.3 LTS** Editor with Android Build Support. Click `Hokmnameh > Setup Build Scene`, then Play. Build an Android ARM64 APK after checking Player Settings and Android permissions. The UI is deliberately functional placeholder IMGUI; it is NOT a finished visual game.
+Open `unity/` with Unity **6000.3.0f1** in Unity Hub. Choose `Hokmnameh > Play Prototype in Unity` to create/open the prototype scene and enter Play Mode. Android Build Support is not required for this Editor workflow. The UI is a functional placeholder IMGUI, not a finished visual game. See [`docs/qa/S03_UNITY_EDITOR_ACCEPTANCE.md`](docs/qa/S03_UNITY_EDITOR_ACCEPTANCE.md) for the current two-Work review.
 
 ## API quickstart
 

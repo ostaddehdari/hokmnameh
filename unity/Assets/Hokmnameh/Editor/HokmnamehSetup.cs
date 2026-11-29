@@ -16,8 +16,6 @@ public static class HokmnamehSetup
         EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene("Assets/Scenes/Hokmnameh.unity", true) };
         PlayerSettings.companyName = "Hokmnameh";
         PlayerSettings.productName = "Hokmnameh";
-        PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
-        PlayerSettings.Android.forceInternetPermission = true;
         Debug.Log("Hokmnameh boot scene generated. Press Play for functional prototype.");
     }
 }
