@@ -1,0 +1,5 @@
+# Local Unity Editor development only. Never use this override on the public VPS.
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:15432:5432"

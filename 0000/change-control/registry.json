@@ -1940,7 +1940,9 @@
         "docs/API.md",
         ".github/workflows/backend.yml",
         "tools/test-dev-phone.mjs",
-        "backend/tests/Hokmnameh.SmokeTests/Hokmnameh.SmokeTests.csproj"
+        "backend/tests/Hokmnameh.SmokeTests/Hokmnameh.SmokeTests.csproj",
+        "deploy/dev-phone-compose.yml",
+        "docs/qa/S03_DEV_PHONE_UNITY.md"
       ],
       "requirement_ids": [
         "FR-003",
@@ -2009,7 +2011,8 @@
         "CI .NET warnings-as-errors and normalization/development gate smoke",
         "CI isolated PostgreSQL request/verify, duplicate/expired/attempt cap and production 404 before Task done",
         "Unity Editor phone entry and profile screenshot pending; no Android test",
-        "CI isolated Development API and PostgreSQL: guest upgrade, wrong/replayed code, repeat login; Production with flag returns 404"
+        "CI isolated Development API and PostgreSQL: guest upgrade, wrong/replayed code, repeat login; Production with flag returns 404",
+        "Unity Editor local setup guide and loopback-only Compose override reviewed; actual Editor run pending"
       ],
       "rollback_plan": "Revert dev-only routes and Unity entry; disable Hokm__EnableFakePhoneLogin immediately; no destructive database rollback.",
       "migration_plan": "No migration; existing migration 004 creates phone challenge columns and 006 creates nickname version.",
