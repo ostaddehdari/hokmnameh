@@ -1680,7 +1680,8 @@
         "S03-W02-T02 independent nickname/avatar/reputation/league version and ETag; S03-W03-T01 preview continuation",
         "S03-W02-T03 reusable profile HUD and S03-W03-T01 Academy flow; device RTL acceptance pending",
         "S03-W02-T03 safe-area HUD and S03-W03-T01 guest request coalescing follow-up",
-        "S03-W02-T03 HUD response ordering and S03-W03-T01 guest failure recovery follow-up"
+        "S03-W02-T03 HUD response ordering and S03-W03-T01 guest failure recovery follow-up",
+        "Owner on 2026-11-29: Unity Editor execution and downloadable Unity project first; Android deferred"
       ],
       "affected_paths": [
         "backend/src/Hokmnameh.Api/AuthService.cs",
@@ -1700,7 +1701,11 @@
         "unity/Assets/Hokmnameh/Runtime/HudRefreshGate.cs",
         "backend/tests/Hokmnameh.SmokeTests/Program.cs",
         "backend/tests/Hokmnameh.SmokeTests/Hokmnameh.SmokeTests.csproj",
-        "docs/stages/S03_W02_W03_HUD_ONBOARDING.md"
+        "docs/stages/S03_W02_W03_HUD_ONBOARDING.md",
+        "unity/Assets/Hokmnameh/Editor/HokmnamehEditorPlay.cs",
+        "unity/Assets/Hokmnameh/Editor/HokmnamehSetup.cs",
+        "docs/qa/S03_UNITY_EDITOR_ACCEPTANCE.md",
+        "README.md"
       ],
       "requirement_ids": [
         "FR-003",
@@ -1773,7 +1778,8 @@
         "isolated API domain ETag, stale write, and cross-domain independence assertions",
         "pure C# RTL/LTR geometry across narrow and wide layouts; Unity Android visual test pending",
         "pure .NET portrait/landscape safe-area checks and duplicate guest/practice callback ordering",
-        "Pure C# out-of-order HUD and guest callback-failure/retry smoke; Unity Android remains pending"
+        "Pure C# out-of-order HUD and guest callback-failure/retry smoke; Unity Android remains pending",
+        "Open downloadable Unity project in 6000.3.0f1, run Editor Play menu, attach redacted Console and Game View evidence before task completion; Android deferred"
       ],
       "rollback_plan": "Revert application through reviewed PR; keep forward-only migration and existing accounts.",
       "migration_plan": "Apply migration 006 in isolated CI via checksum verified forward-only migrator; production rollout separate.",
