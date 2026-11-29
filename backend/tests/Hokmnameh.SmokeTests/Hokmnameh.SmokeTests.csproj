@@ -16,6 +16,7 @@
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/ProfileHudLayout.cs" Link="Ui/ProfileHudLayout.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/SafeAreaLayout.cs" Link="Ui/SafeAreaLayout.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/OnboardingFlow.cs" Link="Ui/OnboardingFlow.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/HudRefreshGate.cs" Link="Ui/HudRefreshGate.cs" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Npgsql" Version="10.0.3" />
   </ItemGroup>

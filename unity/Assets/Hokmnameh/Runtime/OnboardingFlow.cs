@@ -23,7 +23,14 @@ namespace Hokmnameh.Unity
             _guestPending = false;
             var callbacks = _guestReady.ToArray();
             _guestReady.Clear();
-            if (success) foreach (var callback in callbacks) callback();
+            if (!success) return;
+            Exception failure = null!;
+            foreach (var callback in callbacks)
+            {
+                try { callback(); }
+                catch (Exception error) { if (failure == null) failure = error; }
+            }
+            if (failure != null) throw new InvalidOperationException("Guest ready callback failed", failure);
         }
 
         public bool BeginPractice()
