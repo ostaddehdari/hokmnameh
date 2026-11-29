@@ -63,6 +63,28 @@ onboarding.EndPractice();
 Assert(onboarding.RequestGuest(() => readyCallbacks++),"guest retry starts a new request");
 onboarding.CompleteGuest(false);
 Assert(readyCallbacks==2,"failed guest request never starts a room");
+var resilientGuest = new OnboardingFlow();
+var secondCallbackRan = false;
+Assert(resilientGuest.RequestGuest(() => throw new InvalidOperationException("broken callback")),
+    "guest fan-in begins before callback failure");
+Assert(!resilientGuest.RequestGuest(() => secondCallbackRan = true),
+    "second guest callback joins pending request");
+try { resilientGuest.CompleteGuest(true); throw new Exception("FAILED: guest callback failure not reported"); }
+catch (InvalidOperationException e) when (e.InnerException?.Message == "broken callback")
+{ Assert(secondCallbackRan, "one failed guest callback does not strand another"); }
+Assert(resilientGuest.RequestGuest(null), "guest request can retry after callback failure");
+resilientGuest.CompleteGuest(false);
+var hudRefresh = new HudRefreshGate();
+var olderProgress = hudRefresh.BeginProgress();
+var olderReputation = hudRefresh.BeginReputation();
+var newerProgress = hudRefresh.BeginProgress();
+Assert(!hudRefresh.IsCurrentProgress(olderProgress) && hudRefresh.IsCurrentProgress(newerProgress),
+    "late XP response cannot replace newer progress");
+Assert(hudRefresh.IsCurrentReputation(olderReputation),
+    "XP requests do not invalidate reputation responses");
+hudRefresh.Reset();
+Assert(!hudRefresh.IsCurrentProgress(newerProgress) && !hudRefresh.IsCurrentReputation(olderReputation),
+    "guest change invalidates both HUD response streams");
 var game = new HokmGame();
 game.StartRound(0);
 Assert(game.Phase == GamePhase.ChoosingTrump, "20-card preliminary deal");

@@ -23,9 +23,11 @@ namespace Hokmnameh.Unity
         private readonly MonoBehaviour _runner;
         private readonly string _baseUrl;
         private string _token = "";
+        private string _accountId = "";
         private string _roomId = "";
         private Coroutine _poller;
         private readonly OnboardingFlow _onboarding = new OnboardingFlow();
+        private readonly HudRefreshGate _hudRefresh = new HudRefreshGate();
         private bool _stopped;
         private float _lastHudRefresh = -30f;
         public string Status { get; private set; } = "Not signed in";
@@ -52,6 +54,13 @@ namespace Hokmnameh.Unity
             _runner.StartCoroutine(Request("POST", "/api/v1/identity/guest", null, data =>
             {
                 var guest = JsonUtility.FromJson<OnlineGuest>(data);
+                if (guest == null || string.IsNullOrWhiteSpace(guest.accountId) ||
+                    string.IsNullOrWhiteSpace(guest.accessToken))
+                    throw new FormatException("Guest response is incomplete");
+                _hudRefresh.Reset();
+                Progress = null;
+                Reputation = null;
+                _accountId = guest.accountId;
                 _token = guest.accessToken;
                 Status = "Signed in as " + guest.nickname;
                 RefreshHud();
@@ -62,7 +71,14 @@ namespace Hokmnameh.Unity
         public void RefreshProfile(Action onReady = null, Action onFailure = null)
         {
             if (!string.IsNullOrEmpty(_token)) _runner.StartCoroutine(Request("GET", "/api/v1/profile", null,
-                data => { Profile = JsonUtility.FromJson<OnlineProfile>(data); onReady?.Invoke(); },
+                data => {
+                    var profile = JsonUtility.FromJson<OnlineProfile>(data);
+                    if (profile == null || profile.accountId != _accountId ||
+                        string.IsNullOrWhiteSpace(profile.avatarId))
+                        throw new FormatException("Profile response is incomplete");
+                    Profile = profile;
+                    onReady?.Invoke();
+                },
                 null, onFailure));
         }
         public void SaveProfile(string nickname, string avatarId, Action onSaved = null,
@@ -73,7 +89,15 @@ namespace Hokmnameh.Unity
             { onSaved?.Invoke(); return; }
             var update = new ProfileUpdate { nickname = nickname, avatarId = avatarId };
             _runner.StartCoroutine(Request("PUT", "/api/v1/profile", JsonUtility.ToJson(update),
-                data => { Profile = JsonUtility.FromJson<OnlineProfile>(data); Status = "Profile saved"; onSaved?.Invoke(); },
+                data => {
+                    var profile = JsonUtility.FromJson<OnlineProfile>(data);
+                    if (profile == null || profile.accountId != _accountId ||
+                        string.IsNullOrWhiteSpace(profile.avatarId))
+                        throw new FormatException("Profile save response is incomplete");
+                    Profile = profile;
+                    Status = "Profile saved";
+                    onSaved?.Invoke();
+                },
                 "\"" + Profile.version + ":" + Profile.nicknameVersion + "\"", () =>
                 { RefreshProfile(); onFailure?.Invoke(); }));
         }
@@ -89,10 +113,25 @@ namespace Hokmnameh.Unity
         {
             if (string.IsNullOrEmpty(_token)) return;
             _lastHudRefresh = Time.realtimeSinceStartup;
+            var progressRequest = _hudRefresh.BeginProgress();
+            var reputationRequest = _hudRefresh.BeginReputation();
             _runner.StartCoroutine(Request("GET", "/api/v1/profile/progress", null,
-                data => Progress = JsonUtility.FromJson<OnlineProgress>(data)));
+                data => {
+                    if (!_hudRefresh.IsCurrentProgress(progressRequest)) return;
+                    var progress = JsonUtility.FromJson<OnlineProgress>(data);
+                    if (progress == null || progress.accountId != _accountId ||
+                        progress.level < 1 || progress.xp < 0)
+                        throw new FormatException("Progress response is incomplete");
+                    Progress = progress;
+                }));
             _runner.StartCoroutine(Request("GET", "/api/v1/profile/reputation", null,
-                data => Reputation = JsonUtility.FromJson<OnlineReputation>(data)));
+                data => {
+                    if (!_hudRefresh.IsCurrentReputation(reputationRequest)) return;
+                    var reputation = JsonUtility.FromJson<OnlineReputation>(data);
+                    if (reputation == null || reputation.version < 1)
+                        throw new FormatException("Reputation response is incomplete");
+                    Reputation = reputation;
+                }));
         }
         public void CreateRoom(bool practice)
         {
@@ -167,13 +206,18 @@ namespace Hokmnameh.Unity
                 else
                 {
                     try { if (!_stopped) onSuccess?.Invoke(request.downloadHandler.text); }
-                    catch (Exception e) { Status = "Invalid server response: " + e.Message; }
+                    catch (Exception e)
+                    {
+                        Status = "Invalid server response: " + e.Message;
+                        onFailure?.Invoke();
+                    }
                 }
             }
         }
         public void Stop()
         {
             _stopped = true;
+            _hudRefresh.Reset();
             _onboarding.CompleteGuest(false);
             _onboarding.EndPractice();
             _roomId = "";

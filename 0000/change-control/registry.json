@@ -1679,7 +1679,8 @@
         "Owner: continue two Works; phone login deferred; admin policy adjustment later",
         "S03-W02-T02 independent nickname/avatar/reputation/league version and ETag; S03-W03-T01 preview continuation",
         "S03-W02-T03 reusable profile HUD and S03-W03-T01 Academy flow; device RTL acceptance pending",
-        "S03-W02-T03 safe-area HUD and S03-W03-T01 guest request coalescing follow-up"
+        "S03-W02-T03 safe-area HUD and S03-W03-T01 guest request coalescing follow-up",
+        "S03-W02-T03 HUD response ordering and S03-W03-T01 guest failure recovery follow-up"
       ],
       "affected_paths": [
         "backend/src/Hokmnameh.Api/AuthService.cs",
@@ -1695,7 +1696,11 @@
         "unity/Assets/Hokmnameh/Runtime/PlayerHeader.cs",
         "unity/Assets/Hokmnameh/Runtime/ProfileHudLayout.cs",
         "unity/Assets/Hokmnameh/Runtime/SafeAreaLayout.cs",
-        "unity/Assets/Hokmnameh/Runtime/OnboardingFlow.cs"
+        "unity/Assets/Hokmnameh/Runtime/OnboardingFlow.cs",
+        "unity/Assets/Hokmnameh/Runtime/HudRefreshGate.cs",
+        "backend/tests/Hokmnameh.SmokeTests/Program.cs",
+        "backend/tests/Hokmnameh.SmokeTests/Hokmnameh.SmokeTests.csproj",
+        "docs/stages/S03_W02_W03_HUD_ONBOARDING.md"
       ],
       "requirement_ids": [
         "FR-003",
@@ -1759,14 +1764,16 @@
         "Quick start creates guest on demand before online practice",
         "Separate nickname and avatar writes advance only their own version; reputation and league read-only to players",
         "Academy practice waits for a successful nickname/avatar save; HUD badges consume independent profile/progress/reputation fields",
-        "Guest request fan-in and failed save cannot start duplicate practice rooms; HUD geometry remains inside safe area"
+        "Guest request fan-in and failed save cannot start duplicate practice rooms; HUD geometry remains inside safe area",
+        "Old HUD responses and malformed guest/profile payloads cannot replace the active account or strand onboarding"
       ],
       "test_plan": [
         "isolated PostgreSQL/API profile read, update and stale write",
         "Unity device and RTL visual check still pending",
         "isolated API domain ETag, stale write, and cross-domain independence assertions",
         "pure C# RTL/LTR geometry across narrow and wide layouts; Unity Android visual test pending",
-        "pure .NET portrait/landscape safe-area checks and duplicate guest/practice callback ordering"
+        "pure .NET portrait/landscape safe-area checks and duplicate guest/practice callback ordering",
+        "Pure C# out-of-order HUD and guest callback-failure/retry smoke; Unity Android remains pending"
       ],
       "rollback_plan": "Revert application through reviewed PR; keep forward-only migration and existing accounts.",
       "migration_plan": "Apply migration 006 in isolated CI via checksum verified forward-only migrator; production rollout separate.",
@@ -1783,23 +1790,32 @@
       "decision_id": "DEC-2026-0019",
       "title": "Generated OpenAPI and opt-in Swagger for the Hokmnameh deployment",
       "status": "IMPLEMENTING",
-      "category": ["api"],
+      "category": [
+        "api"
+      ],
       "requester": "project-owner",
       "created_at": "2026-11-28T04:50:25Z",
-      "source_refs": ["Owner request to install backend behind Nginx and expose Swagger, 2026-11-28"],
+      "source_refs": [
+        "Owner request to install backend behind Nginx and expose Swagger, 2026-11-28"
+      ],
       "affected_paths": [
         "backend/src/Hokmnameh.Api/Program.cs",
         "backend/src/Hokmnameh.Api/Hokmnameh.Api.csproj",
         "docs/API.md"
       ],
-      "requirement_ids": ["FR-003", "SEC-003"],
+      "requirement_ids": [
+        "FR-003",
+        "SEC-003"
+      ],
       "impact": {
         "player": "No gameplay behavior change",
         "compatibility": "Additive documentation URLs under /hokmnameh/swagger",
         "data": "No database migration",
         "operations": "Documentation is explicitly enabled in the deployment environment"
       },
-      "risk_flags": ["production_gateway"],
+      "risk_flags": [
+        "production_gateway"
+      ],
       "approvals": [
         {
           "role": "architecture_owner",
@@ -1818,11 +1834,19 @@
         "Generated JSON includes the implemented guest, profile and room routes",
         "Bundled Swagger UI and OpenAPI JSON respond under /hokmnameh/swagger"
       ],
-      "test_plan": ["CI .NET build", "CI HTTP smoke against generated OpenAPI and bundled UI", "VPS HTTPS checks after deployment"],
+      "test_plan": [
+        "CI .NET build",
+        "CI HTTP smoke against generated OpenAPI and bundled UI",
+        "VPS HTTPS checks after deployment"
+      ],
       "rollback_plan": "Disable Hokm:EnableSwagger or revert application image; Nginx route has a separate reversible include.",
       "migration_plan": "No database change.",
       "security_review": "Public API inventory is explicitly requested; no secrets or replay proof are documented. The Swagger endpoint is opt-in and the host rollout is separately gated.",
-      "emergency": {"enabled": false, "reason": null, "post_review_due_at": null},
+      "emergency": {
+        "enabled": false,
+        "reason": null,
+        "post_review_due_at": null
+      },
       "supersedes": null
     }
   ]
