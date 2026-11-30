@@ -109,9 +109,9 @@ assert.equal((await acceptedLead.json()).stateVersion, versionBeforePlay + 1);
 const repeated = await sendMove(tokens[0], lead);
 assert.equal(repeated.status, 409);
 assert.equal((await repeated.json()).code, 'duplicate_action');
-const stale = await sendMove(tokens[1], { ...rival, actionId: randomUUID() });
-assert.equal(stale.status, 409);
-assert.equal((await stale.json()).code, 'stale_state');
+const staleMove = await sendMove(tokens[1], { ...rival, actionId: randomUUID() });
+assert.equal(staleMove.status, 409);
+assert.equal((await staleMove.json()).code, 'stale_state');
 assert.equal(db(`SELECT count(*) FROM match_events_v1 WHERE match_id='${cutRoom.id}' AND kind='card-played'`), '1');
 // A fresh test API process starts the long V1 round with its own rate window.
 const splitRestart = spawnSync('docker', ['compose', 'restart', 'api'], { encoding: 'utf8' });
