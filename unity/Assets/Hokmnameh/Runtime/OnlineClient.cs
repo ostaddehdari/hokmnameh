@@ -10,7 +10,11 @@ namespace Hokmnameh.Unity
     [Serializable] public sealed class OnlineGuest { public string accountId; public string nickname; public string accessToken; }
     [Serializable] public sealed class OnlineRoom { public string id; public string code; public string mode; public int playerCount; public int phase; public bool started; }
     [Serializable] public sealed class OnlineJoin { public OnlineRoom room; public int seat; }
-    [Serializable] public sealed class OnlineState { public OnlineRoom room; public GameSnapshot game; public bool isYourTurn; }
+    [Serializable] public sealed class OnlineProof { public long stateVersion; public string signature; }
+    [Serializable] public sealed class OnlineState { public OnlineRoom room; public GameSnapshot game; public OnlineProof snapshotProof; public long stateVersion; public bool isYourTurn; }
+    [Serializable] public sealed class OnlinePush { public string type; public string roomId; public OnlineRoom room; public GameSnapshot state; public OnlineProof snapshotProof; public long stateVersion; }
+    [Serializable] public sealed class VersionedTrump { public int suit; public string actionId; public long stateVersion; }
+    [Serializable] public sealed class VersionedPlay { public int card; public string actionId; public long stateVersion; }
     [Serializable] public sealed class OnlineProfile { public string accountId; public string nickname; public string avatarId; public long version; public long nicknameVersion; }
     [Serializable] public sealed class ProfileUpdate { public string nickname; public string avatarId; }
     [Serializable] public sealed class OnlineProgress { public string accountId; public long xp; public int level; }
@@ -19,8 +23,7 @@ namespace Hokmnameh.Unity
     [Serializable] public sealed class DevPhoneRequest { public string phone; }
     [Serializable] public sealed class DevPhoneVerify { public string challengeId; public string phone; public string code; }
 
-    // HTTP-only polling fallback for the first four-device server integration test.
-    // Production client should subscribe to /ws/rooms/{roomId} and use HTTP for commands.
+    // Authenticated WS state push with bounded reconnect; HTTP stays the resync fallback.
     public sealed class OnlineClient
     {
         private readonly MonoBehaviour _runner;
@@ -30,6 +33,7 @@ namespace Hokmnameh.Unity
         private string _roomId = "";
         private DevPhoneChallenge _phoneChallenge;
         private Coroutine _poller;
+        private OnlineRealtime _realtime;
         private readonly OnboardingFlow _onboarding = new OnboardingFlow();
         private readonly HudRefreshGate _hudRefresh = new HudRefreshGate();
         private bool _stopped;
@@ -190,28 +194,58 @@ namespace Hokmnameh.Unity
             _runner.StartCoroutine(Request("POST", "/api/v1/rooms/join/" + Uri.EscapeDataString(code.ToUpperInvariant()),
                 null, data => SetRoom(JsonUtility.FromJson<OnlineJoin>(data))));
         }
-        public void ChooseTrump(int suit) => Command("/trump", "{\"suit\":" + suit + "}");
-        public void Play(int card) => Command("/play", "{\"card\":" + card + "}");
+        public void ChooseTrump(int suit) => Command("/trump", JsonUtility.ToJson(new VersionedTrump
+            { suit = suit, actionId = Guid.NewGuid().ToString(), stateVersion = State?.stateVersion ?? -1 }));
+        public void Play(int card) => Command("/play", JsonUtility.ToJson(new VersionedPlay
+            { card = card, actionId = Guid.NewGuid().ToString(), stateVersion = State?.stateVersion ?? -1 }));
         private void Command(string suffix, string body)
         {
-            if (string.IsNullOrEmpty(_roomId)) return;
-            _runner.StartCoroutine(Request("POST", "/api/v1/rooms/" + _roomId + suffix, body, _ => Refresh()));
+            if (string.IsNullOrEmpty(_roomId) || State == null) return;
+            _runner.StartCoroutine(Request("POST", "/api/v2/rooms/" + _roomId + suffix, body,
+                data => ApplyState(JsonUtility.FromJson<OnlineState>(data)), null, Refresh));
         }
         private void SetRoom(OnlineJoin joined)
         {
             _roomId = joined.room.id;
             InviteCode = joined.room.code;
             Status = "Room " + InviteCode + " | seat " + joined.seat;
+            State = null;
+            _realtime?.Dispose();
+            _realtime = new OnlineRealtime(_baseUrl, _roomId, _token);
             Refresh();
             if (_poller != null) _runner.StopCoroutine(_poller);
             _poller = _runner.StartCoroutine(Poll());
         }
         private IEnumerator Poll()
         {
+            bool wasConnected = false;
+            float lastFallback = -10f;
             while (!string.IsNullOrEmpty(_roomId))
             {
-                yield return new WaitForSecondsRealtime(0.75f);
-                Refresh();
+                yield return new WaitForSecondsRealtime(0.1f);
+                var realtime = _realtime;
+                if (realtime != null)
+                {
+                    while (realtime.TryRead(out var json))
+                    {
+                        try
+                        {
+                            var push = JsonUtility.FromJson<OnlinePush>(json);
+                            if (push?.type != "state" || push.roomId != _roomId || push.room?.id != _roomId) continue;
+                            ApplyState(new OnlineState { room = push.room, game = push.state,
+                                snapshotProof = push.snapshotProof, stateVersion = push.stateVersion,
+                                isYourTurn = push.state != null && push.state.turn == push.state.yourSeat &&
+                                    (push.state.phase == 1 || push.state.phase == 2) });
+                            realtime.Acknowledge(push.stateVersion);
+                        }
+                        catch (Exception) { Refresh(); }
+                    }
+                }
+                bool connected = realtime != null && realtime.IsConnected;
+                if (connected && !wasConnected) Refresh(); // Recover replaceable updates after reconnect.
+                if (!connected && Time.realtimeSinceStartup - lastFallback >= 3f)
+                { lastFallback = Time.realtimeSinceStartup; Refresh(); }
+                wasConnected = connected;
             }
         }
         public void Refresh()
@@ -219,10 +253,17 @@ namespace Hokmnameh.Unity
             if (!string.IsNullOrEmpty(_roomId))
                 _runner.StartCoroutine(Request("GET", "/api/v1/rooms/" + _roomId, null, data =>
                 {
-                    State = JsonUtility.FromJson<OnlineState>(data);
-                    if (State?.game != null && State.game.phase is 0 or 3 &&
-                        Time.realtimeSinceStartup - _lastHudRefresh >= 10f) RefreshHud();
+                    ApplyState(JsonUtility.FromJson<OnlineState>(data));
                 }));
+        }
+        private void ApplyState(OnlineState incoming)
+        {
+            if (incoming?.room?.id != _roomId ||
+                (incoming.snapshotProof != null && incoming.snapshotProof.stateVersion != incoming.stateVersion) ||
+                (State != null && incoming.stateVersion < State.stateVersion)) return;
+            State = incoming;
+            if (State.game != null && (State.game.phase == 0 || State.game.phase == 3) &&
+                Time.realtimeSinceStartup - _lastHudRefresh >= 10f) RefreshHud();
         }
         private IEnumerator Request(string method, string path, string json, Action<string> onSuccess,
             string ifMatch = null, Action onFailure = null)
@@ -262,6 +303,8 @@ namespace Hokmnameh.Unity
             _onboarding.CompleteGuest(false);
             _onboarding.EndPractice();
             _roomId = "";
+            _realtime?.Dispose();
+            _realtime = null;
             if (_poller != null) _runner.StopCoroutine(_poller);
             _poller = null;
         }

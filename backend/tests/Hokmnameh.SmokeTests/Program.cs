@@ -386,6 +386,7 @@ using var unauthorizedSocket = new CapturingSocket();
 AssertRuleError(() => privateRoom.RegisterSocket(Guid.NewGuid(), unauthorizedSocket, Guid.NewGuid()),
     "non-member WebSocket registration rejected");
 var sockets = new CapturingSocket[4];
+var socketIds = new Guid[4];
 var seatHands = new List<int[]>();
 for (int seat = 0; seat < 4; ++seat)
 {
@@ -398,7 +399,8 @@ for (int seat = 0; seat < 4; ++seat)
     Assert(owned.Length == 5, "preliminary HTTP hand has five seat=" + seat);
     seatHands.Add(owned);
     sockets[seat] = new CapturingSocket();
-    privateRoom.RegisterSocket(Guid.NewGuid(), sockets[seat], players[seat]);
+    socketIds[seat] = Guid.NewGuid();
+    privateRoom.RegisterSocket(socketIds[seat], sockets[seat], players[seat]);
 }
 Assert(seatHands.SelectMany(x => x).Distinct().Count() == 20, "HTTP preliminary hands disjoint");
 await privateRoom.BroadcastAsync();
@@ -412,6 +414,12 @@ for (int seat = 0; seat < 4; ++seat)
         "WebSocket contains only seat hand=" + seat);
     Assert(!state.TryGetProperty("hands", out _) &&
         !wsJson.RootElement.TryGetProperty("seed", out _), "WebSocket excludes secret fields seat=" + seat);
+    Assert(wsJson.RootElement.GetProperty("stateVersion").GetInt64() ==
+        wsJson.RootElement.GetProperty("snapshotProof").GetProperty("stateVersion").GetInt64(),
+        "WebSocket state version matches signed seat snapshot");
+    privateRoom.Acknowledge(socketIds[seat], wsJson.RootElement.GetProperty("stateVersion").GetInt64());
+    await privateRoom.PongAsync(socketIds[seat], CancellationToken.None);
+    Assert(sockets[seat].Messages.Last() == "{\"type\":\"pong\"}", "WebSocket heartbeat pong is bounded and contains no state");
     sockets[seat].Dispose();
 }
 using (var slow = new BlockingSocket())
@@ -457,6 +465,42 @@ using (var stateJson = JsonDocument.Parse(JsonSerializer.Serialize(concurrentRoo
         "single-writer room accepts one simultaneous card and advances state once");
 }
 var failPlayers = Enumerable.Range(0, 4).Select(_ => Guid.NewGuid()).ToArray();
+var guardedStore = new CapturingCutStore();
+var guardedPlayers = Enumerable.Range(0, 4).Select(_ => Guid.NewGuid()).ToArray();
+var guardedRoom = new GameRoom(Guid.NewGuid(), "GUARDED", "free", guardedPlayers[0], 30,
+    ClassicRules.ImmutableId, eventStore: guardedStore);
+for (int seat = 1; seat < 4; seat++) guardedRoom.Join(guardedPlayers[seat]);
+var guardedVersion = guardedStore.Events.Count;
+var trumpId = Guid.NewGuid();
+AssertCutError(() => guardedRoom.ChooseTrump(guardedPlayers[0],
+    new VersionedTrumpRequest(0, Guid.Empty, guardedVersion)), "invalid_action_id", 400);
+guardedRoom.ChooseTrump(guardedPlayers[0], new VersionedTrumpRequest(0, trumpId, guardedVersion));
+Assert(guardedStore.Events.Single(e => e.Kind == "trump-selected").ActionId == trumpId,
+    "versioned trump writes the caller action ID");
+AssertCutError(() => guardedRoom.ChooseTrump(guardedPlayers[0],
+    new VersionedTrumpRequest(0, trumpId, guardedVersion)), "duplicate_action", 409);
+AssertCutError(() => guardedRoom.Play(guardedPlayers[0],
+    new VersionedPlayRequest(0, Guid.NewGuid(), guardedVersion)), "stale_state", 409);
+var beforeMove = guardedStore.Events.Count;
+int cardZero, cardOne;
+using (var p0 = JsonDocument.Parse(JsonSerializer.Serialize(guardedRoom.State(guardedPlayers[0]), JsonOptions.Default)))
+using (var p1 = JsonDocument.Parse(JsonSerializer.Serialize(guardedRoom.State(guardedPlayers[1]), JsonOptions.Default)))
+{
+    cardZero = p0.RootElement.GetProperty("game").GetProperty("hand")[0].GetInt32();
+    cardOne = p1.RootElement.GetProperty("game").GetProperty("hand")[0].GetInt32();
+}
+var rejectedSeats = 0;
+await Task.WhenAll(Task.Run(() => guardedRoom.Play(guardedPlayers[0],
+    new VersionedPlayRequest(cardZero, Guid.NewGuid(), beforeMove))), Task.Run(() =>
+{
+    try { guardedRoom.Play(guardedPlayers[1],
+        new VersionedPlayRequest(cardOne, Guid.NewGuid(), beforeMove)); }
+    catch (CutCommandException e) when (e.Code == "stale_state") { Interlocked.Increment(ref rejectedSeats); }
+    catch (GameRuleException) { Interlocked.Increment(ref rejectedSeats); }
+}));
+Assert(rejectedSeats == 1 && guardedStore.Events.Count(e => e.Kind == "card-played") == 1 &&
+    guardedStore.Events.Count == beforeMove + 1,
+    "different seats with one state version cannot commit two card moves");
 var failRoom = new GameRoom(Guid.NewGuid(), "FAILSTOP", "free", failPlayers[0], 30,
     ClassicRules.ImmutableId, eventStore: new ThrowOnTrumpStore());
 for (int seat = 1; seat < 4; seat++) failRoom.Join(failPlayers[seat]);

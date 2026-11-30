@@ -30,10 +30,14 @@ The fake phone routes are registered only when **both** `ASPNETCORE_ENVIRONMENT=
 
 - `POST /api/v1/rooms`, header `Authorization: Bearer <token>`, JSON `{ "mode": "free" }` -> `{ room, seat }` (seat 0). Every room includes immutable `rulesetVersion`; it is captured at match creation and cannot change for that active match. Other supported mode: `practice` automatically assigns three heuristic bots.
 - `POST /api/v1/rooms/join/{8-char-room-code}`, bearer -> `{ room, seat }`. Guest may rejoin while server process remains active.
-- `GET /api/v1/rooms/{uuid}`, bearer -> seat-specific `{ room, game, turnDeadline, isYourTurn }`.
+- `GET /api/v1/rooms/{uuid}`, bearer -> seat-specific `{ room, game, snapshotProof, stateVersion, turnDeadline, isYourTurn }`.
 - `POST /api/v1/rooms/{uuid}/trump`, bearer + JSON `{ "suit": 0 }` (Spades=0 Hearts=1 Diamonds=2 Clubs=3). Only hakem can call.
 - `POST /api/v1/rooms/{uuid}/play`, bearer + JSON `{ "card": 0 }` (card 0..51: suit=floor(card/13), rank=(card mod 13)+2). Must follow led suit.
 - `GET /health/live`, `GET /health/ready`.
+
+### Versioned player commands
+
+The Unity Editor client sends `POST /api/v2/rooms/{uuid}/trump` with `{ "suit": 0, "actionId": "<UUID>", "stateVersion": 1 }` and `POST /api/v2/rooms/{uuid}/play` with `{ "card": 0, "actionId": "<UUID>", "stateVersion": 2 }`. Read the current `stateVersion` from the authenticated room state or matching WebSocket push. Use a new UUID per logical action, and resend the same UUID only when checking an uncertain result. One room lock checks membership, nonempty action ID, duplicate ID and exact expected version before applying the move. A duplicate returns typed `409 duplicate_action`, a stale version returns typed `409 stale_state`, missing/invalid ID returns `400 invalid_action_id` and a non-member receives `403 command_not_member`. After any 409, fetch the current seat state before choosing a new action. Existing v1 routes remain available for older clients and retain their unversioned semantics; they are not safe for stale-state retries.
 
 ### Opt-in E-04 Cut room (v2 creation)
 
@@ -49,7 +53,7 @@ Connect to `wss://srun.ir/hokmnameh/ws/rooms/{uuid}` using the same bearer heade
 
 Each `state` message includes only the connecting player's `hand`, other seats' `handCounts`, public trick, public scoreboard and deadline. NEVER send other players' hidden cards, undealt cards, or the random shuffle source to clients. No spectator API exists yet.
 
-State push is replaceable: an update is skipped when the previous send to that socket is still in flight; a socket whose send times out after two seconds is removed from the room subscriber set. Clients must request an authenticated seat snapshot after a gap or reconnect. Heartbeat, acknowledgement and Unity WebSocket client are still pending; the Unity prototype currently polls HTTP.
+State push is replaceable: an update is skipped when the previous send to that socket is still in flight; a socket whose send times out after two seconds is removed from the room subscriber set. The Unity Editor client connects with a bearer header, sends `{ "type": "ack", "stateVersion": 2 }` after applying a seat snapshot and sends `{ "type": "ping" }` every 15 seconds; the server responds `{ "type": "pong" }`. ACK is advisory and does not advance the game. The client reconnects with bounded backoff (up to 16 seconds) and fetches a fresh authenticated HTTP state on reconnect or during a disconnected interval. A 45-second receive timeout also triggers reconnect. The WebSocket route never accepts card/trump mutations. Unity Editor Play Mode verification remains pending; Android transport support is outside the current target.
 
 The room code is an invitation label, not a credential. All room APIs verify membership.
 
@@ -64,7 +68,7 @@ Ranked economy, resume after instance restart, OAuth/SMS, anti-fraud policies, d
 
 ## Unity HTTP fallback
 
-`OnlineClient.cs` implements minimal guest creation, room create/join and authenticated polling via UnityWebRequest. It is **not** production realtime transport and must be migrated to WebSocket push + reconnect.
+`OnlineClient.cs` creates/join rooms with UnityWebRequest, sends versioned commands over HTTP, consumes authenticated WebSocket state push and uses HTTP snapshots for reconnect/resync. The Editor has not been run in this automation environment.
 
 ## S02 private state extension (CR-2026-0010)
 
