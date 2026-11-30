@@ -155,6 +155,26 @@ for (let attempt = 0; attempt < 30; attempt++) {
   await new Promise(resolve => setTimeout(resolve, 200));
 }
 assert.ok(splitReady, 'API did not recover before V1 round');
+const recoveredRoom = await request(`/api/v1/rooms/${cutRoom.id}`, tokens[0]);
+assert.equal(recoveredRoom.stateVersion, versionBeforePlay + 1);
+assert.equal(recoveredRoom.game.hand.length, 12);
+assert.equal(recoveredRoom.game.yourSeat, 0);
+assert.equal(recoveredRoom.game.cutIndex, 17);
+const reconnected = await connectRoom(base, `/api/v1/rooms/${cutRoom.id}/ws`, tokens[0]);
+const restoredPush = await reconnected.read();
+assert.equal(restoredPush.stateVersion, versionBeforePlay + 1);
+assert.equal(restoredPush.state.yourSeat, 0);
+assert.equal(restoredPush.state.hand.length, 12);
+reconnected.close();
+const recoveredNext = await request(`/api/v1/rooms/${cutRoom.id}`, tokens[1]);
+const recoveredLed = recoveredNext.game.ledSuit;
+const recoveredLegal = recoveredNext.game.hand.filter(card => Math.floor(card / 13) === recoveredLed);
+const nextCard = (recoveredLegal.length ? recoveredLegal : recoveredNext.game.hand)[0];
+const resumedMove = await request(`/api/v2/rooms/${cutRoom.id}/play`, tokens[1], 'POST',
+  { card: nextCard, actionId: randomUUID(), stateVersion: recoveredNext.stateVersion });
+assert.equal(resumedMove.stateVersion, versionBeforePlay + 2);
+assert.equal(db(`SELECT state_version FROM match_room_checkpoints_v1 WHERE match_id='${cutRoom.id}'`),
+  String(versionBeforePlay + 2));
 const created = await request('/api/v1/rooms', tokens[0], 'POST', { mode: 'free' });
 const room = created.room;
 assert.match(room.id, /^[0-9a-f-]{36}$/i);

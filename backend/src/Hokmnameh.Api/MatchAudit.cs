@@ -53,6 +53,19 @@ public sealed class MatchAudit : IDisposable
     public MatchAudit(Guid roomId, IMatchEventStore? store = null)
     { _roomId = roomId; _store = store; }
 
+    internal void RestoreValidated(IReadOnlyList<MatchEventV1> events)
+    {
+        if (_events.Count != 0) throw new GameRuleException("Audit is already live");
+        foreach (var e in events)
+        {
+            if (e.Sequence != _events.Count + 1 || e.StateVersion != e.Sequence ||
+                e.ActionId == Guid.Empty || !_actions.Add(e.ActionId) ||
+                e.RulesetVersion != ClassicRules.ImmutableId)
+                throw new GameRuleException("Invalid restored audit envelope");
+            _events.Add(e);
+        }
+    }
+
     public void Append(CommandV1 command, int? publicValue = null, E04Round? preparedRound = null,
         RoundOutcomeV1? outcome = null)
     {

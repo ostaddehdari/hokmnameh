@@ -2213,6 +2213,77 @@
         "post_review_due_at": null
       },
       "supersedes": null
+    },
+    {
+      "id": "CR-2026-0024",
+      "decision_id": "DEC-2026-0024",
+      "title": "Fail-closed single-process room recovery after API restart",
+      "status": "IMPLEMENTING",
+      "category": [
+        "api"
+      ],
+      "requester": "project-owner",
+      "created_at": "2026-11-30T12:15:00Z",
+      "source_refs": [
+        "Owner request 2026-11-30: continue five concurrent Works from deployment-center",
+        "S04-W01-T02 and S04-W02-T01"
+      ],
+      "affected_paths": [
+        "backend/src/Hokmnameh.Api/Rooms.cs",
+        "backend/src/Hokmnameh.Api/MatchAudit.cs",
+        "backend/src/Hokmnameh.Api/PostgresMatchStore.cs",
+        "backend/tests/Hokmnameh.SmokeTests/Program.cs",
+        "tools/test-match-audit.mjs",
+        "docs/operations/S04_ROOM_CHECKPOINT.md",
+        "README.md"
+      ],
+      "requirement_ids": [
+        "FR-006",
+        "FR-018",
+        "SEC-001"
+      ],
+      "impact": {
+        "player": "Existing room can resume on authenticated GET or WebSocket after one API process restart when full audit replay is valid.",
+        "compatibility": "No public route or payload change. Existing v2 action versions remain authoritative.",
+        "data": "Read existing migration 007 checkpoint and sealed audit proof; no schema change.",
+        "operations": "Isolated CI restart only; production rollout remains separately gated."
+      },
+      "risk_flags": [
+        "hidden_information"
+      ],
+      "approvals": [
+        {
+          "role": "architecture_owner",
+          "decision": "APPROVE",
+          "at": "2026-11-30T12:15:00Z",
+          "evidence": "Scoped technical review for owner-authorized implementation; production and Editor acceptance remain pending."
+        },
+        {
+          "role": "api_consumer_owner",
+          "decision": "APPROVE",
+          "at": "2026-11-30T12:15:00Z",
+          "evidence": "Scoped technical review for owner-authorized implementation; production and Editor acceptance remain pending."
+        }
+      ],
+      "acceptance_criteria": [
+        "Validated roster, encrypted proof and event stream reconstruct seat-private state and version after process restart.",
+        "A versioned next move updates the durable checkpoint without duplicate action.",
+        "Incomplete staged replay fails closed; no cross-seat hand or entropy exposed."
+      ],
+      "test_plan": [
+        "CI warnings-as-errors and in-memory replay/checkpoint smoke.",
+        "CI isolated PostgreSQL/API process restart followed by authenticated GET, WebSocket rejoin, versioned move and DB checkpoint assertion.",
+        "Unity Editor runtime QA remains separate."
+      ],
+      "rollback_plan": "Revert lazy restore code; existing rooms return missing after restart, retain forward-only checkpoint table. No destructive DB rollback.",
+      "migration_plan": "No schema migration; use existing 007 checkpoint table.",
+      "security_review": "Roster checked against participants, proof remains encrypted at rest, replay data stays internal and the WebSocket remains authenticated/seat-private. Corrupt or incomplete replay is rejected.",
+      "emergency": {
+        "enabled": false,
+        "reason": null,
+        "post_review_due_at": null
+      },
+      "supersedes": null
     }
   ]
 }
