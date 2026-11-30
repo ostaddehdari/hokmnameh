@@ -284,6 +284,9 @@ namespace Hokmnameh.Unity
                 if (!string.IsNullOrEmpty(ifMatch)) request.SetRequestHeader("If-Match", ifMatch);
                 request.timeout = 12;
                 yield return request.SendWebRequest();
+                // Leaving the onboarding screen invalidates both success and failure
+                // callbacks; neither may revive UI work from the previous session.
+                if (_stopped) yield break;
                 if (request.result != UnityWebRequest.Result.Success)
                 {
                     Status = "HTTP " + request.responseCode + " " + request.error;

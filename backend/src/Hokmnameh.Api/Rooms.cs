@@ -73,11 +73,16 @@ public sealed class GameRoom
         _requireCut = requireCut;
         CreatedAt = _timeProvider.GetUtcNow();
         _turnSeconds = Math.Clamp(turnSeconds, 10, 120);
+        // A free room has no round events yet, but its owner and invite must survive
+        // in the durable roster before it can be advertised to other players.
+        try { _participantStore?.RegisterParticipant(Id, owner, 0, RulesetVersion); }
+        catch { _faulted = true; throw; }
         if (mode == "practice")
         {
             for (int i = 1; i < 4; i++) _bots[i] = true;
             BeginRound(0);
         }
+        else { ResetDeadline(); Checkpoint(); }
     }
 
     public RoomView View()
@@ -103,8 +108,11 @@ public sealed class GameRoom
             for (int i = 0; i < 4; i++)
                 if (!_players[i].HasValue && !_bots[i])
                 {
+                    try { _participantStore?.RegisterParticipant(Id, identity, i, RulesetVersion); }
+                    catch { _faulted = true; throw; }
                     _players[i] = identity;
                     if (_players.All(p => p.HasValue)) BeginRound(0);
+                    else Checkpoint();
                     return new JoinRoomResponse(View(), i);
                 }
             throw new GameRuleException("Room full");

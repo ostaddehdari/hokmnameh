@@ -298,10 +298,19 @@ var cutPlayers = Enumerable.Range(0, 4).Select(_ => Guid.NewGuid()).ToArray();
 var cutStore = new CapturingCutStore();
 var cutRoom = new GameRoom(Guid.NewGuid(), "CUTROOM", "free", cutPlayers[0], 30,
     ClassicRules.ImmutableId, cutClock, cutStore, requireCut: true);
-for (int i = 1; i < 4; ++i) cutRoom.Join(cutPlayers[i]);
-Assert(cutStore.Checkpoints.Single().StateVersion == 0 &&
-    cutStore.Checkpoints.Single().Seats.SequenceEqual(cutPlayers.Select(x => (Guid?)x)) &&
-    cutStore.Checkpoints.Single().TurnDeadline == cutClock.GetUtcNow().AddSeconds(8),
+Assert(cutStore.Checkpoints.Count == 1 && cutStore.Checkpoints[0].StateVersion == 0 &&
+    cutStore.Checkpoints[0].Seats[0] == cutPlayers[0] &&
+    cutStore.Checkpoints[0].Seats.Skip(1).All(seat => seat == null),
+    "empty free room has a durable owner before the first join");
+for (int i = 1; i < 4; ++i)
+{
+    cutRoom.Join(cutPlayers[i]);
+    Assert(cutStore.Checkpoints.Last().Seats[i] == cutPlayers[i],
+        "each accepted seat is included in the durable room roster");
+}
+Assert(cutStore.Checkpoints.Last().StateVersion == 0 &&
+    cutStore.Checkpoints.Last().Seats.SequenceEqual(cutPlayers.Select(x => (Guid?)x)) &&
+    cutStore.Checkpoints.Last().TurnDeadline == cutClock.GetUtcNow().AddSeconds(8),
     "pending cut checkpoint stores version, roster and deadline without cards");
 using (var pendingJson = JsonDocument.Parse(JsonSerializer.Serialize(cutRoom.State(cutPlayers[3]), JsonOptions.Default)))
 {

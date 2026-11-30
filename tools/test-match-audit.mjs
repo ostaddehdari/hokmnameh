@@ -47,8 +47,14 @@ for (let i = 0; i < 4; i++) identities.push(await request('/api/v1/identity/gues
 const tokens = identities.map(x => x.accessToken);
 const cutCreated = await request('/api/v2/rooms', tokens[0], 'POST', { mode: 'free' });
 const cutRoom = cutCreated.room;
-for (let seat = 1; seat < 4; seat++)
+assert.equal(db(`SELECT state_version FROM match_room_checkpoints_v1 WHERE match_id='${cutRoom.id}'`), '0');
+assert.equal(db(`SELECT count(*) FROM match_participants WHERE match_id='${cutRoom.id}'`), '1');
+for (let seat = 1; seat < 4; seat++) {
   await request(`/api/v1/rooms/join/${cutRoom.code}`, tokens[seat], 'POST');
+  assert.equal(db(`SELECT count(*) FROM match_participants WHERE match_id='${cutRoom.id}'`), String(seat + 1));
+  assert.equal(db(`SELECT seat${seat} FROM match_room_checkpoints_v1 WHERE match_id='${cutRoom.id}'`),
+    identities[seat].accountId);
+}
 const cutPath = `/api/v2/rooms/${cutRoom.id}/cut`;
 const cutPending = await request(`/api/v1/rooms/${cutRoom.id}`, tokens[3]);
 assert.equal(cutPending.room.cutPhase, 'CUT_PENDING');
