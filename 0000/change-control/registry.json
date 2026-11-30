@@ -2023,6 +2023,95 @@
         "post_review_due_at": null
       },
       "supersedes": null
+    },
+    {
+      "id": "CR-2026-0022",
+      "decision_id": "DEC-2026-0022",
+      "title": "Versioned room actions and Unity Editor WebSocket state transport",
+      "status": "IMPLEMENTING",
+      "category": [
+        "api",
+        "ux"
+      ],
+      "requester": "project-owner",
+      "created_at": "2026-11-30T09:26:33.514819Z",
+      "source_refs": [
+        "Owner request to advance five Works and continue Unity Editor first",
+        "S04-W01-T01; S04-W02-T01"
+      ],
+      "affected_paths": [
+        "backend/src/Hokmnameh.Api/Rooms.cs",
+        "backend/src/Hokmnameh.Api/Program.cs",
+        "backend/tests/Hokmnameh.SmokeTests/",
+        "unity/Assets/Hokmnameh/Runtime/OnlineClient.cs",
+        "unity/Assets/Hokmnameh/Runtime/OnlineRealtime.cs",
+        "docs/API.md",
+        "backend/src/Hokmnameh.Api/MatchAudit.cs"
+      ],
+      "requirement_ids": [
+        "FR-018",
+        "SEC-001"
+      ],
+      "impact": {
+        "player": "Versioned card/trump actions reject stale or duplicate commands; Unity Editor receives seat-private state updates live and resyncs over HTTP.",
+        "compatibility": "Additive v2 command routes and top-level stateVersion; legacy v1 stays available. Unity now requires WebSocket support in Editor.",
+        "data": "No schema migration; existing append-only events store caller action IDs.",
+        "operations": "Do not deploy publicly until Editor run, CI and operations acceptance are complete."
+      },
+      "risk_flags": [
+        "hidden_information"
+      ],
+      "approvals": [
+        {
+          "role": "architecture_owner",
+          "decision": "APPROVE",
+          "at": "2026-11-30T09:26:33.514819Z",
+          "evidence": "Owner authorized implementation; ProjectMaker scoped design review for this role only. Runtime/production acceptance not asserted."
+        },
+        {
+          "role": "api_consumer_owner",
+          "decision": "APPROVE",
+          "at": "2026-11-30T09:26:33.514819Z",
+          "evidence": "Owner authorized implementation; ProjectMaker scoped design review for this role only. Runtime/production acceptance not asserted."
+        },
+        {
+          "role": "product_owner",
+          "decision": "APPROVE",
+          "at": "2026-11-30T09:26:33.514819Z",
+          "evidence": "Owner authorized implementation; ProjectMaker scoped design review for this role only. Runtime/production acceptance not asserted."
+        },
+        {
+          "role": "ux_owner",
+          "decision": "APPROVE",
+          "at": "2026-11-30T09:26:33.514819Z",
+          "evidence": "Owner authorized implementation; ProjectMaker scoped design review for this role only. Runtime/production acceptance not asserted."
+        },
+        {
+          "role": "accessibility_owner",
+          "decision": "APPROVE",
+          "at": "2026-11-30T09:26:33.514819Z",
+          "evidence": "Owner authorized implementation; ProjectMaker scoped design review for this role only. Runtime/production acceptance not asserted."
+        }
+      ],
+      "acceptance_criteria": [
+        "Same-version concurrent card requests cannot both commit, including different-seat requests.",
+        "A repeated action ID or stale version returns typed 409.",
+        "Authenticated Unity state push acknowledges version, heartbeats and reconnects with HTTP resync; no foreign hand exposed."
+      ],
+      "test_plan": [
+        "CI .NET warnings-as-errors and single-writer smoke for duplicate/stale and different-seat race.",
+        "CI seat-private WebSocket snapshots, pong and bounded send smoke.",
+        "Unity 6.3 Editor Play Mode reconnect and request race still pending locally."
+      ],
+      "rollback_plan": "Revert v2 route and realtime Unity client change, retain v1 legacy commands and HTTP state endpoint; no DB rollback.",
+      "migration_plan": "No migration.",
+      "security_review": "Per-seat authenticated socket remains read-only for game actions; ACK and ping carry no hidden hands, WS bearer is a header only, not a URL. No seed or foreign hand emitted. Editor runtime audit pending.",
+      "emergency": {
+        "enabled": false,
+        "reason": null,
+        "post_review_due_at": null
+      },
+      "supersedes": null
     }
   ]
 }

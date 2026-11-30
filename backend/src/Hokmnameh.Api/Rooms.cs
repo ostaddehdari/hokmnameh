@@ -16,6 +16,8 @@ public sealed record JoinRoomResponse(RoomView Room, int Seat);
 public sealed record SetTrumpRequest(int Suit);
 public sealed record PlayCardRequest(int Card);
 public sealed record CutCardRequest(int CutIndex, Guid ActionId, long StateVersion);
+public sealed record VersionedTrumpRequest(int Suit, Guid ActionId, long StateVersion);
+public sealed record VersionedPlayRequest(int Card, Guid ActionId, long StateVersion);
 
 public sealed class CutCommandException(string code, int statusCode) : Exception(code)
 {
@@ -28,6 +30,7 @@ internal sealed class ClientSocket(WebSocket socket, int seat)
     public WebSocket Socket { get; } = socket;
     public int Seat { get; } = seat;
     public SemaphoreSlim WriteLock { get; } = new(1, 1);
+    public long LastAckVersion = -1;
 }
 
 public sealed class GameRoom
@@ -113,6 +116,7 @@ public sealed class GameRoom
             var seat = SeatOf(identity) ?? throw new GameRuleException("Not a room member");
             var signed = _game.Round > 0 ? _audit.Sign(Id, seat, _game.Snapshot(seat)) : null;
             return new { room = View(), game = signed?.Snapshot, snapshotProof = signed == null ? null : new { signed.StateVersion, signed.Signature },
+                stateVersion = _audit.StateVersion,
                 cutStateVersion = _pendingCutRound == null ? (long?)null : _audit.StateVersion,
                 isYourCut = _pendingCutRound != null && seat == CutterSeat(_pendingHakem),
                 turnDeadline = _pendingCutRound == null ? (DateTimeOffset?)_turnDeadline : null,
@@ -151,6 +155,19 @@ public sealed class GameRoom
             ResetDeadline();
         }
     }
+    public void ChooseTrump(Guid identity, VersionedTrumpRequest command)
+    {
+        lock (_lock)
+        {
+            EnsurePlayerCommand(identity, command.ActionId, command.StateVersion);
+            int seat = SeatOf(identity)!.Value;
+            if (_requireCut && _game.Phase == GamePhase.ChoosingTrump && _timeProvider.GetUtcNow() >= _turnDeadline)
+                throw new CutCommandException("trump_deadline_expired", 410);
+            if (_requireCut) DealTrump(seat, command.Suit, "trump-staged", command.ActionId);
+            else { _game.ChooseTrump(seat, command.Suit); Record(seat, "trump-selected", command.Suit, actionId: command.ActionId); }
+            ResetDeadline();
+        }
+    }
     public void Play(Guid identity, int card)
     {
         lock (_lock)
@@ -163,14 +180,34 @@ public sealed class GameRoom
             ResetDeadline();
         }
     }
+    public void Play(Guid identity, VersionedPlayRequest command)
+    {
+        lock (_lock)
+        {
+            EnsurePlayerCommand(identity, command.ActionId, command.StateVersion);
+            int seat = SeatOf(identity)!.Value;
+            _game.Play(seat, command.Card);
+            Record(seat, "card-played", command.Card, actionId: command.ActionId);
+            if (_game.Phase == GamePhase.Waiting || _game.Phase == GamePhase.Finished) CloseRound();
+            ResetDeadline();
+        }
+    }
+    private void EnsurePlayerCommand(Guid identity, Guid actionId, long stateVersion)
+    {
+        EnsureHealthy();
+        if (SeatOf(identity) == null) throw new CutCommandException("command_not_member", 403);
+        if (actionId == Guid.Empty) throw new CutCommandException("invalid_action_id", 400);
+        if (_audit.ContainsAction(actionId)) throw new CutCommandException("duplicate_action", 409);
+        if (stateVersion != _audit.StateVersion) throw new CutCommandException("stale_state", 409);
+    }
     private void ResetDeadline() => _turnDeadline = _timeProvider.GetUtcNow().AddSeconds(
         _requireCut && _game.Phase == GamePhase.ChoosingTrump ? 20 : _turnSeconds);
-    private void DealTrump(int seat, int suit, string kind)
+    private void DealTrump(int seat, int suit, string kind, Guid? actionId = null)
     {
         // The transition and both cursors are independent audit events for authority replay.
         try
         {
-            _game.SelectTrump(seat, suit); Record(seat, kind, suit);
+            _game.SelectTrump(seat, suit); Record(seat, kind, suit, actionId: actionId);
             _game.AdvanceDeal(); Record(-1, "deal-second", E04DealPlan.Cursor(1));
             _game.AdvanceDeal(); Record(-1, "deal-final", E04DealPlan.Cursor(2));
         }
@@ -296,6 +333,30 @@ public sealed class GameRoom
         }
     }
     public void RemoveSocket(Guid socketId) => _clients.TryRemove(socketId, out _);
+    public void Acknowledge(Guid socketId, long version)
+    {
+        if (!_clients.TryGetValue(socketId, out var client)) return;
+        lock (_lock)
+        {
+            if (version >= 0 && version <= _audit.StateVersion && version > client.LastAckVersion)
+                client.LastAckVersion = version;
+        }
+    }
+    public async Task PongAsync(Guid socketId, CancellationToken ct)
+    {
+        if (!_clients.TryGetValue(socketId, out var client) || client.Socket.State != WebSocketState.Open) return;
+        if (!await client.WriteLock.WaitAsync(0, ct)) return;
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(2));
+            var payload = Encoding.UTF8.GetBytes("{\"type\":\"pong\"}");
+            await client.Socket.SendAsync(new ArraySegment<byte>(payload), WebSocketMessageType.Text, true, timeout.Token);
+        }
+        catch (WebSocketException) { _clients.TryRemove(socketId, out _); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { _clients.TryRemove(socketId, out _); }
+        finally { client.WriteLock.Release(); }
+    }
     public async Task BroadcastAsync(CancellationToken ct = default)
     {
         foreach (var kv in _clients)
@@ -309,6 +370,7 @@ public sealed class GameRoom
                 var signed = _game.Round > 0 ? _audit.Sign(Id, client.Seat, _game.Snapshot(client.Seat)) : null;
                 payload = new { type = "state", roomId = Id, state = signed?.Snapshot,
                     snapshotProof = signed == null ? null : new { signed.StateVersion, signed.Signature },
+                    stateVersion = _audit.StateVersion,
                     room = View(), cutStateVersion = _pendingCutRound == null ? (long?)null : _audit.StateVersion,
                     isYourCut = _pendingCutRound != null && client.Seat == CutterSeat(_pendingHakem),
                     turnDeadline = _pendingCutRound == null ? (DateTimeOffset?)_turnDeadline : null };

@@ -39,6 +39,7 @@ public sealed class MatchAudit : IDisposable
     private readonly HashSet<Guid> _actions = new();
     public long StateVersion => _events.Count;
     public IReadOnlyList<MatchEventV1> Events => _events.AsReadOnly();
+    public bool ContainsAction(Guid actionId) => _actions.Contains(actionId);
 
     public MatchAudit() : this(Guid.Empty) { }
     public MatchAudit(Guid roomId, IMatchEventStore? store = null)

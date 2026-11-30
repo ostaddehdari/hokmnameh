@@ -354,6 +354,29 @@ api.MapPost("/api/v1/rooms/{roomId:guid}/play", async (Guid roomId, PlayCardRequ
     return Results.Ok(room.State(identity.AccountId));
 }).RequireRateLimiting("authenticated-command");
 
+// Versioned commands share the room authority with v1; stale views and repeated action IDs fail closed.
+api.MapPost("/api/v2/rooms/{roomId:guid}/trump", async (Guid roomId, VersionedTrumpRequest body,
+    HttpRequest req, AuthService auth, RoomDirectory rooms, CancellationToken ct) =>
+{
+    var identity = await auth.ValidateAsync(req, ct);
+    if (identity == null) return Results.Unauthorized();
+    var room = rooms.Get(roomId);
+    room.ChooseTrump(identity.AccountId, body);
+    await room.BroadcastAsync(ct);
+    return Results.Ok(room.State(identity.AccountId));
+}).RequireRateLimiting("authenticated-command");
+
+api.MapPost("/api/v2/rooms/{roomId:guid}/play", async (Guid roomId, VersionedPlayRequest body,
+    HttpRequest req, AuthService auth, RoomDirectory rooms, CancellationToken ct) =>
+{
+    var identity = await auth.ValidateAsync(req, ct);
+    if (identity == null) return Results.Unauthorized();
+    var room = rooms.Get(roomId);
+    room.Play(identity.AccountId, body);
+    await room.BroadcastAsync(ct);
+    return Results.Ok(room.State(identity.AccountId));
+}).RequireRateLimiting("authenticated-command");
+
 api.MapGet("/ws/rooms/{roomId:guid}", async (Guid roomId, HttpContext context, AuthService auth,
     RoomDirectory rooms, CancellationToken ct) =>
 {
@@ -371,13 +394,24 @@ api.MapGet("/ws/rooms/{roomId:guid}", async (Guid roomId, HttpContext context, A
     try
     {
         await room.BroadcastAsync(ct);
-        // Mutations only via authenticated HTTP commands; WS transport is state push only.
+        // Mutations only via authenticated HTTP commands; client ping and state ACK are control frames.
         var buffer = new byte[1024];
         while (socket.State == WebSocketState.Open)
         {
             var result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), ct);
             if (result.MessageType == WebSocketMessageType.Close) break;
-            if (result.Count > 1024) break;
+            if (result.MessageType != WebSocketMessageType.Text || !result.EndOfMessage || result.Count > 1024) break;
+            try
+            {
+                using var frame = System.Text.Json.JsonDocument.Parse(buffer.AsMemory(0, result.Count));
+                var root = frame.RootElement;
+                if (!root.TryGetProperty("type", out var kind) || kind.ValueKind != System.Text.Json.JsonValueKind.String) break;
+                if (kind.GetString() == "ack" && root.TryGetProperty("stateVersion", out var version) &&
+                    version.TryGetInt64(out var number)) room.Acknowledge(connectionId, number);
+                else if (kind.GetString() == "ping") await room.PongAsync(connectionId, ct);
+                else break;
+            }
+            catch (System.Text.Json.JsonException) { break; }
         }
     }
     catch (WebSocketException) { }
@@ -402,8 +436,8 @@ app.Use(async (ctx, next) =>
             ctx.Response.ContentType = "application/problem+json";
             await ctx.Response.WriteAsync(System.Text.Json.JsonSerializer.Serialize(new
             {
-                type = "https://srun.ir/hokmnameh/problems/cut-command",
-                title = "Cut command rejected", status = e.StatusCode, code = e.Code
+                type = "https://srun.ir/hokmnameh/problems/room-command",
+                title = "Room command rejected", status = e.StatusCode, code = e.Code
             }));
         }
     }
