@@ -48,22 +48,30 @@ namespace Hokmnameh.Unity
             try
             {
                 var ct = _lifetime.Token;
-                await _writer.WaitAsync(ct).ConfigureAwait(false);
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deadline.CancelAfter(TimeSpan.FromSeconds(5));
+                await _writer.WaitAsync(deadline.Token).ConfigureAwait(false);
                 try
                 {
                     var socket = _socket;
                     if (socket?.State == WebSocketState.Open)
                     {
                         var bytes = Encoding.UTF8.GetBytes(text);
-                        await socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, ct)
+                        await socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, deadline.Token)
                             .ConfigureAwait(false);
                     }
                 }
                 finally { _writer.Release(); }
             }
-            catch (OperationCanceledException) { }
-            catch (WebSocketException) { _connected = false; }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+            catch (OperationCanceledException) { _connected = false; AbortCurrentSocket(); }
+            catch (WebSocketException) { _connected = false; AbortCurrentSocket(); }
             catch (ObjectDisposedException) { _connected = false; }
+        }
+
+        private void AbortCurrentSocket()
+        {
+            try { _socket?.Abort(); } catch (ObjectDisposedException) { }
         }
 
         private async Task RunAsync()
