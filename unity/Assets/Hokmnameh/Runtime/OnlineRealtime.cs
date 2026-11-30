@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Concurrent;
 using System.IO;
@@ -16,7 +17,7 @@ namespace Hokmnameh.Unity
         private readonly ConcurrentQueue<string> _states = new ConcurrentQueue<string>();
         private readonly SemaphoreSlim _writer = new SemaphoreSlim(1, 1);
         private readonly CancellationTokenSource _lifetime = new CancellationTokenSource();
-        private ClientWebSocket _socket;
+        private ClientWebSocket? _socket;
         private volatile bool _connected;
         public bool IsConnected => _connected;
 
@@ -29,7 +30,12 @@ namespace Hokmnameh.Unity
             _ = RunAsync();
         }
 
-        public bool TryRead(out string message) => _states.TryDequeue(out message);
+        public bool TryRead(out string message)
+        {
+            if (_states.TryDequeue(out var value)) { message = value; return true; }
+            message = string.Empty;
+            return false;
+        }
 
         public void Acknowledge(long stateVersion)
         {

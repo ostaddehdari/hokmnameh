@@ -2045,7 +2045,8 @@
         "backend/tests/Hokmnameh.SmokeTests/",
         "unity/Assets/Hokmnameh/Runtime/OnlineClient.cs",
         "unity/Assets/Hokmnameh/Runtime/OnlineRealtime.cs",
-        "docs/API.md"
+        "docs/API.md",
+        "backend/src/Hokmnameh.Api/MatchAudit.cs"
       ],
       "requirement_ids": [
         "FR-018",

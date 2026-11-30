@@ -52,7 +52,6 @@ public sealed class GameRoom
     private int _pendingHakem;
     private DateTimeOffset _cutDeadline;
     private readonly HashSet<Guid> _cutActions = new();
-    private readonly HashSet<Guid> _playerActions = new();
     public Guid Id { get; }
     public string Code { get; }
     public string Mode { get; }
@@ -166,7 +165,6 @@ public sealed class GameRoom
                 throw new CutCommandException("trump_deadline_expired", 410);
             if (_requireCut) DealTrump(seat, command.Suit, "trump-staged", command.ActionId);
             else { _game.ChooseTrump(seat, command.Suit); Record(seat, "trump-selected", command.Suit, actionId: command.ActionId); }
-            _playerActions.Add(command.ActionId);
             ResetDeadline();
         }
     }
@@ -190,7 +188,6 @@ public sealed class GameRoom
             int seat = SeatOf(identity)!.Value;
             _game.Play(seat, command.Card);
             Record(seat, "card-played", command.Card, actionId: command.ActionId);
-            _playerActions.Add(command.ActionId);
             if (_game.Phase == GamePhase.Waiting || _game.Phase == GamePhase.Finished) CloseRound();
             ResetDeadline();
         }
@@ -200,7 +197,7 @@ public sealed class GameRoom
         EnsureHealthy();
         if (SeatOf(identity) == null) throw new CutCommandException("command_not_member", 403);
         if (actionId == Guid.Empty) throw new CutCommandException("invalid_action_id", 400);
-        if (_playerActions.Contains(actionId)) throw new CutCommandException("duplicate_action", 409);
+        if (_audit.ContainsAction(actionId)) throw new CutCommandException("duplicate_action", 409);
         if (stateVersion != _audit.StateVersion) throw new CutCommandException("stale_state", 409);
     }
     private void ResetDeadline() => _turnDeadline = _timeProvider.GetUtcNow().AddSeconds(

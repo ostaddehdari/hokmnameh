@@ -480,6 +480,8 @@ Assert(guardedStore.Events.Single(e => e.Kind == "trump-selected").ActionId == t
 AssertCutError(() => guardedRoom.ChooseTrump(guardedPlayers[0],
     new VersionedTrumpRequest(0, trumpId, guardedVersion)), "duplicate_action", 409);
 AssertCutError(() => guardedRoom.Play(guardedPlayers[0],
+    new VersionedPlayRequest(0, trumpId, guardedStore.Events.Count)), "duplicate_action", 409);
+AssertCutError(() => guardedRoom.Play(guardedPlayers[0],
     new VersionedPlayRequest(0, Guid.NewGuid(), guardedVersion)), "stale_state", 409);
 var beforeMove = guardedStore.Events.Count;
 int cardZero, cardOne;
