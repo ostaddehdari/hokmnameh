@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createDecipheriv, createHash, randomUUID } from 'node:crypto';
+import { connectRoom } from './ws-probe.mjs';
 
 const base = 'http://127.0.0.1:5080/hokmnameh';
 async function request(path, token, method = 'GET', body) {
@@ -54,6 +55,7 @@ assert.equal(cutPending.room.cutPhase, 'CUT_PENDING');
 assert.equal(cutPending.cutStateVersion, 0);
 assert.equal(cutPending.isYourCut, true);
 assert.equal(cutPending.game, null);
+assert.equal(db(`SELECT state_version FROM match_room_checkpoints_v1 WHERE match_id='${cutRoom.id}'`), '0');
 const cutCommand = { cutIndex: 17, actionId: randomUUID(), stateVersion: cutPending.cutStateVersion };
 async function expectCutError(token, body, status, code) {
   const response = await fetch(base + cutPath, { method: 'POST',
@@ -81,6 +83,7 @@ assert.equal(JSON.stringify(otherCutState).toLowerCase().includes('seed'), false
 assert.equal(db(`SELECT count(*) FROM match_participants WHERE match_id='${cutRoom.id}'`), '4');
 assert.equal(db(`SELECT count(*) FROM round_cut_actions_v1 WHERE match_id='${cutRoom.id}'`), '1');
 assert.equal(db(`SELECT count(*) FROM round_proofs_v1 WHERE match_id='${cutRoom.id}'`), '1');
+assert.equal(db(`SELECT state_version FROM match_room_checkpoints_v1 WHERE match_id='${cutRoom.id}'`), '3');
 assert.equal(db(`SELECT string_agg(kind || ':' || coalesce(public_value::text,''),',' ORDER BY sequence)
  FROM match_events_v1 WHERE match_id='${cutRoom.id}'`),
  'cut-selected:17,round-started:1,deal-initial:20');
@@ -92,6 +95,24 @@ assert.equal(db(`SELECT string_agg(kind || ':' || coalesce(public_value::text,''
  FROM match_events_v1 WHERE match_id='${cutRoom.id}'`),
  'cut-selected:17,round-started:1,deal-initial:20,trump-staged:2,deal-second:36,deal-final:52');
 assert.equal(replay(cutRoom.id).phase, stagedRoom.game.phase);
+assert.equal(db(`SELECT state_version FROM match_room_checkpoints_v1 WHERE match_id='${cutRoom.id}'`),
+  String(stagedRoom.stateVersion));
+const wsPath = `/ws/rooms/${cutRoom.id}`;
+const ws0 = await connectRoom(base, wsPath, tokens[0]);
+const firstPush = await ws0.read();
+const ws1 = await connectRoom(base, wsPath, tokens[1]);
+const partnerPush = await ws1.read();
+assert.equal((await ws0.read()).stateVersion, firstPush.stateVersion);
+assert.equal(firstPush.type, 'state');
+assert.equal(firstPush.stateVersion, stagedRoom.stateVersion);
+assert.equal(firstPush.state.yourSeat, 0);
+assert.equal(partnerPush.state.yourSeat, 1);
+assert.equal(partnerPush.stateVersion, firstPush.stateVersion);
+assert.equal(partnerPush.state.hand.filter(card => firstPush.state.hand.includes(card)).length, 0);
+assert.equal(JSON.stringify(firstPush).toLowerCase().includes('seed'), false);
+ws0.send({ type: 'ack', stateVersion: firstPush.stateVersion });
+ws0.send({ type: 'ping' });
+assert.equal((await ws0.read()).type, 'pong');
 const versionedPlayPath = `/api/v2/rooms/${cutRoom.id}/play`;
 const versionBeforePlay = stagedRoom.stateVersion;
 const lead = { card: stagedRoom.game.hand[0], actionId: randomUUID(), stateVersion: versionBeforePlay };
@@ -113,6 +134,17 @@ const staleMove = await sendMove(tokens[1], { ...rival, actionId: randomUUID() }
 assert.equal(staleMove.status, 409);
 assert.equal((await staleMove.json()).code, 'stale_state');
 assert.equal(db(`SELECT count(*) FROM match_events_v1 WHERE match_id='${cutRoom.id}' AND kind='card-played'`), '1');
+assert.equal(db(`SELECT state_version FROM match_room_checkpoints_v1 WHERE match_id='${cutRoom.id}'`),
+  String(versionBeforePlay + 1));
+assert.equal((await ws0.read()).stateVersion, versionBeforePlay + 1);
+assert.equal((await ws1.read()).stateVersion, versionBeforePlay + 1);
+ws0.close(); ws1.close();
+const resumedWs = await connectRoom(base, wsPath, tokens[0]);
+const resumedState = await resumedWs.read();
+assert.equal(resumedState.state.yourSeat, 0);
+assert.equal(resumedState.stateVersion, versionBeforePlay + 1);
+assert.equal(resumedState.state.hand.length, 12);
+resumedWs.close();
 // A fresh test API process starts the long V1 round with its own rate window.
 const splitRestart = spawnSync('docker', ['compose', 'restart', 'api'], { encoding: 'utf8' });
 assert.equal(splitRestart.status, 0, 'isolated V2/V1 split restart failed');

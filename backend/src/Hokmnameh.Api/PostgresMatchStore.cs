@@ -9,7 +9,7 @@ namespace Hokmnameh.Api;
 
 // The event ledger and encrypted proof commit in the same PostgreSQL transaction.
 // Match actors are fail-stopped if persistence fails. Replay data is internal-only.
-public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStore
+public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStore, IMatchCheckpointStore
 {
     private readonly string _connectionString;
     private readonly byte[] _key;
@@ -59,6 +59,40 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
             if (participant.ExecuteNonQuery() != 1) throw new GameRuleException("Match seat already belongs to another account");
         }
         tx.Commit();
+    }
+
+    public void SaveCheckpoint(RoomCheckpointV1 checkpoint)
+    {
+        if (checkpoint.MatchId == Guid.Empty || checkpoint.Seats.Length != 4 ||
+            checkpoint.Seats[0] == null || checkpoint.StateVersion < 0 ||
+            checkpoint.TurnDeadline.Offset != TimeSpan.Zero || checkpoint.TurnDeadline == default ||
+            checkpoint.InviteCode.Length != 8 || checkpoint.GameMode != _mode)
+            throw new GameRuleException("Invalid room checkpoint envelope");
+        using var c = new NpgsqlConnection(_connectionString); c.Open();
+        using var cmd = new NpgsqlCommand("""
+            INSERT INTO match_room_checkpoints_v1(match_id,state_version,invite_code,game_mode,
+                requires_cut,seat0,seat1,seat2,seat3,turn_deadline)
+            SELECT m.id,@version,@code,@mode,@cut,@seat0,@seat1,@seat2,@seat3,@deadline
+            FROM recorded_matches m WHERE m.id=@id AND m.audit_sequence=@version
+            ON CONFLICT(match_id) DO UPDATE SET state_version=EXCLUDED.state_version,
+                invite_code=EXCLUDED.invite_code,game_mode=EXCLUDED.game_mode,
+                requires_cut=EXCLUDED.requires_cut,seat0=EXCLUDED.seat0,seat1=EXCLUDED.seat1,
+                seat2=EXCLUDED.seat2,seat3=EXCLUDED.seat3,turn_deadline=EXCLUDED.turn_deadline,
+                updated_at=now()
+            WHERE match_room_checkpoints_v1.state_version<=EXCLUDED.state_version
+            RETURNING state_version
+            """, c);
+        cmd.Parameters.AddWithValue("id", checkpoint.MatchId);
+        cmd.Parameters.AddWithValue("version", checkpoint.StateVersion);
+        cmd.Parameters.AddWithValue("code", checkpoint.InviteCode);
+        cmd.Parameters.AddWithValue("mode", checkpoint.GameMode);
+        cmd.Parameters.AddWithValue("cut", checkpoint.RequiresCut);
+        for (var seat = 0; seat < 4; seat++)
+            cmd.Parameters.Add("seat" + seat, NpgsqlDbType.Uuid).Value =
+                (object?)checkpoint.Seats[seat] ?? DBNull.Value;
+        cmd.Parameters.AddWithValue("deadline", checkpoint.TurnDeadline);
+        if (cmd.ExecuteScalar() is not long version || version != checkpoint.StateVersion)
+            throw new GameRuleException("Stale durable room checkpoint");
     }
 
     public void Append(Guid roomId, CommandV1 command, int? publicValue, E04Round? preparedRound,

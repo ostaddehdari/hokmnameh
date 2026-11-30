@@ -31,6 +31,12 @@ Assert(!DevPhoneAuth.IsEnabled("Production", true) &&
     !DevPhoneAuth.IsEnabled("Development", false) &&
     DevPhoneAuth.IsEnabled("Development", true),
     "fixed-code routes require both Development and explicit opt-in");
+Assert(DevPhoneEndpointGuard.IsLocalDevelopmentUrl("http://127.0.0.1:5081/hokmnameh") &&
+    DevPhoneEndpointGuard.IsLocalDevelopmentUrl("http://localhost:5081/hokmnameh") &&
+    !DevPhoneEndpointGuard.IsLocalDevelopmentUrl("https://srun.ir/hokmnameh") &&
+    !DevPhoneEndpointGuard.IsLocalDevelopmentUrl("http://127.0.0.1.evil.example/hokmnameh") &&
+    !DevPhoneEndpointGuard.IsLocalDevelopmentUrl("http://user@127.0.0.1:5081/hokmnameh"),
+    "Unity demo phone menu accepts only local HTTP API URLs");
 await new DisabledPhoneVerificationSender().SendAsync("+989123456789", "12345", CancellationToken.None);
 Console.WriteLine("PASS: placeholder sender completes without outbound delivery");
 foreach (var width in new[] { 280f, 320f, 504f, 1280f })
@@ -293,6 +299,10 @@ var cutStore = new CapturingCutStore();
 var cutRoom = new GameRoom(Guid.NewGuid(), "CUTROOM", "free", cutPlayers[0], 30,
     ClassicRules.ImmutableId, cutClock, cutStore, requireCut: true);
 for (int i = 1; i < 4; ++i) cutRoom.Join(cutPlayers[i]);
+Assert(cutStore.Checkpoints.Single().StateVersion == 0 &&
+    cutStore.Checkpoints.Single().Seats.SequenceEqual(cutPlayers.Select(x => (Guid?)x)) &&
+    cutStore.Checkpoints.Single().TurnDeadline == cutClock.GetUtcNow().AddSeconds(8),
+    "pending cut checkpoint stores version, roster and deadline without cards");
 using (var pendingJson = JsonDocument.Parse(JsonSerializer.Serialize(cutRoom.State(cutPlayers[3]), JsonOptions.Default)))
 {
     var pending = pendingJson.RootElement;
@@ -311,6 +321,9 @@ AssertCutError(() => cutRoom.Cut(cutPlayers[3], chosenCut with { StateVersion = 
 AssertCutError(() => cutRoom.Cut(cutPlayers[3], chosenCut with { CutIndex = 0 }), "invalid_cut_index", 400);
 Assert(cutStore.Events.Count == 0, "rejected cut commands never enter audit");
 cutRoom.Cut(cutPlayers[3], chosenCut);
+Assert(cutStore.Checkpoints.Last().StateVersion == 3 &&
+    cutStore.Checkpoints.Last().TurnDeadline == cutClock.GetUtcNow().AddSeconds(20),
+    "cut checkpoint advances to committed audit version and trump deadline");
 Assert(cutStore.Events.Count == 3 && cutStore.Events[0].Kind == "cut-selected" &&
     cutStore.Events[0].ActionId == chosenCutAction && cutStore.Events[0].ActorSeat == 3 &&
     cutStore.Events[0].PublicValue == 17 && cutStore.Events[1].Kind == "round-started" &&
@@ -328,6 +341,9 @@ using (var replayCut = new ReplayBundleV1(cutRoom.Id, ClassicRules.ImmutableId,
         "authorized cut can be reconstructed from audit and encrypted proof contract");
 }
 cutRoom.ChooseTrump(cutPlayers[0], 2);
+Assert(cutStore.Checkpoints.Last().StateVersion == 6 &&
+    cutStore.Checkpoints.Last().TurnDeadline == cutClock.GetUtcNow().AddSeconds(30),
+    "completed staged deal checkpoints its final version");
 var reconnectVersion = cutStore.Events.Count;
 _ = cutRoom.State(cutPlayers[0]);
 _ = cutRoom.State(cutPlayers[3]);
@@ -665,10 +681,12 @@ sealed class ThrowOnTrumpStore : IMatchEventStore
     }
 }
 
-sealed class CapturingCutStore : IMatchEventStore
+sealed class CapturingCutStore : IMatchEventStore, IMatchCheckpointStore
 {
     public List<MatchEventV1> Events { get; } = new();
     public List<ReplayRoundSecretV1> Proofs { get; } = new();
+    public List<RoomCheckpointV1> Checkpoints { get; } = new();
+    public void SaveCheckpoint(RoomCheckpointV1 checkpoint) => Checkpoints.Add(checkpoint);
     public void Append(Guid roomId, CommandV1 command, int? publicValue, E04Round? preparedRound,
         RoundOutcomeV1? outcome)
     {

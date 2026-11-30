@@ -43,6 +43,7 @@ public sealed class GameRoom
     private readonly HokmGame _game;
     private readonly MatchAudit _audit;
     private readonly IMatchParticipantStore? _participantStore;
+    private readonly IMatchCheckpointStore? _checkpointStore;
     private bool _faulted;
     private readonly TimeProvider _timeProvider;
     private DateTimeOffset _turnDeadline;
@@ -66,6 +67,7 @@ public sealed class GameRoom
         _game = new HokmGame(id);
         _audit = new MatchAudit(id, eventStore);
         _participantStore = eventStore as IMatchParticipantStore;
+        _checkpointStore = eventStore as IMatchCheckpointStore;
         RulesetVersion = rulesetVersion;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _requireCut = requireCut;
@@ -153,6 +155,7 @@ public sealed class GameRoom
             if (_requireCut) DealTrump(seat, suit, "trump-staged");
             else { _game.ChooseTrump(seat, suit); Record(seat, "trump-selected", suit); }
             ResetDeadline();
+            Checkpoint();
         }
     }
     public void ChooseTrump(Guid identity, VersionedTrumpRequest command)
@@ -166,6 +169,7 @@ public sealed class GameRoom
             if (_requireCut) DealTrump(seat, command.Suit, "trump-staged", command.ActionId);
             else { _game.ChooseTrump(seat, command.Suit); Record(seat, "trump-selected", command.Suit, actionId: command.ActionId); }
             ResetDeadline();
+            Checkpoint();
         }
     }
     public void Play(Guid identity, int card)
@@ -178,6 +182,7 @@ public sealed class GameRoom
             if (_game.Phase == GamePhase.Waiting || _game.Phase == GamePhase.Finished)
                 CloseRound();
             ResetDeadline();
+            Checkpoint();
         }
     }
     public void Play(Guid identity, VersionedPlayRequest command)
@@ -190,6 +195,7 @@ public sealed class GameRoom
             Record(seat, "card-played", command.Card, actionId: command.ActionId);
             if (_game.Phase == GamePhase.Waiting || _game.Phase == GamePhase.Finished) CloseRound();
             ResetDeadline();
+            Checkpoint();
         }
     }
     private void EnsurePlayerCommand(Guid identity, Guid actionId, long stateVersion)
@@ -218,6 +224,16 @@ public sealed class GameRoom
     {
         if (_faulted) throw new InvalidOperationException("Match authority is quarantined after audit failure");
     }
+    private void Checkpoint()
+    {
+        if (_checkpointStore == null) return;
+        try
+        {
+            _checkpointStore.SaveCheckpoint(new RoomCheckpointV1(Id, _audit.StateVersion, Code, Mode,
+                _requireCut, (Guid?[])_players.Clone(), _pendingCutRound == null ? _turnDeadline : _cutDeadline));
+        }
+        catch { _faulted = true; throw; }
+    }
     private void Record(int seat, string kind, int? value = null, E04Round? proof = null,
         Guid? actionId = null, RoundOutcomeV1? outcome = null)
     {
@@ -245,12 +261,13 @@ public sealed class GameRoom
             _pendingCutRound = prepared;
             _pendingHakem = hakem;
             _cutDeadline = _timeProvider.GetUtcNow().AddSeconds(8);
+            Checkpoint();
             return;
         }
         using (prepared)
         {
             Record(-1, "round-started", _game.Round + 1, prepared);
-            try { _game.StartRound(hakem, prepared); ResetDeadline(); }
+            try { _game.StartRound(hakem, prepared); ResetDeadline(); Checkpoint(); }
             catch { _faulted = true; throw; }
         }
     }
@@ -284,6 +301,7 @@ public sealed class GameRoom
         }
         catch { _faulted = true; throw; }
         finally { pending.Dispose(); _pendingCutRound = null; }
+        Checkpoint();
     }
 
     public bool Tick()
@@ -319,7 +337,7 @@ public sealed class GameRoom
                 if (_game.Phase == GamePhase.Waiting || _game.Phase == GamePhase.Finished)
                     CloseRound();
             }
-            ResetDeadline(); return true;
+            ResetDeadline(); Checkpoint(); return true;
         }
     }
 
