@@ -44,6 +44,8 @@ namespace Hokmnameh.Unity
         public OnlineReputation Reputation { get; private set; }
         public OnlineState State { get; private set; }
         public string InviteCode { get; private set; } = "";
+        public string TransportStatus => string.IsNullOrEmpty(_roomId) ? "No room" :
+            _realtime != null && _realtime.IsConnected ? "Live WebSocket" : "HTTP resync / reconnecting";
         public OnlineClient(MonoBehaviour runner, string baseUrl)
         {
             _runner = runner; _baseUrl = baseUrl.TrimEnd('/');
@@ -51,6 +53,8 @@ namespace Hokmnameh.Unity
         public void RequestDevPhone(string phone)
         {
             if (_stopped) return;
+            if (!DevPhoneEndpointGuard.IsLocalDevelopmentUrl(_baseUrl))
+            { Status = "Demo phone requires a local HTTP API"; return; }
             _phoneChallenge = null;
             _runner.StartCoroutine(Request("POST", "/api/v1/identity/dev-phone/request",
                 JsonUtility.ToJson(new DevPhoneRequest { phone = phone }), data =>

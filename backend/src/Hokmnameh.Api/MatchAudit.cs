@@ -30,6 +30,14 @@ public interface IMatchParticipantStore
     void RegisterParticipant(Guid roomId, Guid accountId, int seat, string rulesetVersion);
 }
 
+public sealed record RoomCheckpointV1(Guid MatchId, long StateVersion, string InviteCode, string GameMode,
+    bool RequiresCut, Guid?[] Seats, DateTimeOffset TurnDeadline);
+
+public interface IMatchCheckpointStore
+{
+    void SaveCheckpoint(RoomCheckpointV1 checkpoint);
+}
+
 public sealed class MatchAudit : IDisposable
 {
     private readonly Guid _roomId;

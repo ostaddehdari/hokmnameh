@@ -56,7 +56,11 @@ namespace Hokmnameh.Unity
             }
         }
         private void Awake() { Screen.sleepTimeout = SleepTimeout.NeverSleep; }
-        private void OnDestroy() { _host?.Dispose(); _client?.Dispose(); Screen.sleepTimeout = SleepTimeout.SystemSetting; }
+        private void OnDestroy()
+        {
+            _host?.Dispose(); _client?.Dispose(); _online?.Stop();
+            Screen.sleepTimeout = SleepTimeout.SystemSetting;
+        }
         private void OnGUI()
         {
             if (_title == null)
@@ -108,19 +112,23 @@ namespace Hokmnameh.Unity
             }
             GUILayout.Label("API URL (use local 127.0.0.1 for dev phone login)", _body);
             _onlineUrl = GUILayout.TextField(_onlineUrl, GUILayout.Height(44));
-            if (GUILayout.Button("Online guest (beta HTTP)", GUILayout.Height(70)))
+            if (GUILayout.Button("Online guest (live)", GUILayout.Height(70)))
             {
                 _online = new OnlineClient(this, _onlineUrl);
                 _phoneDemo = false;
                 _mode = Mode.Online;
                 _online.CreateGuest();
             }
+            bool localDemo = DevPhoneEndpointGuard.IsLocalDevelopmentUrl(_onlineUrl);
+            GUI.enabled = localDemo;
             if (GUILayout.Button("Dev phone login (local API only)", GUILayout.Height(54)))
             {
                 _online = new OnlineClient(this, _onlineUrl);
                 _phoneDemo = true;
                 _mode = Mode.Online;
             }
+            GUI.enabled = true;
+            if (!localDemo) GUILayout.Label("Use a local HTTP URL to enable demo phone login.", _body);
             GUILayout.Label("Enter host phone's local IPv4 address", _body);
             _hostIp = GUILayout.TextField(_hostIp, GUILayout.Height(48));
             if (GUILayout.Button("Join local game", GUILayout.Height(70)))
@@ -138,6 +146,8 @@ namespace Hokmnameh.Unity
         private void DrawOnlineControls()
         {
             GUILayout.Label(_online?.Status ?? "Offline", _body);
+            if (!string.IsNullOrEmpty(_online?.InviteCode))
+                GUILayout.Label(_online.TransportStatus, _body);
             if (_phoneDemo && _online?.Profile == null)
             {
                 GUILayout.Label("Development only. No SMS is sent.", _body);

@@ -31,6 +31,11 @@
       "version": "006_profile_domains",
       "file": "006_profile_domains.sql",
       "sha256": "deec24305e8ba5647c3c9832f222103e37e73b8ceb8b724d9e54be08c9284541"
+    },
+    {
+      "version": "007_room_checkpoint",
+      "file": "007_room_checkpoint.sql",
+      "sha256": "0992186b52260ea200489e6ca40caa89d7696fd5736cdd884bbf45fb8e6742b7"
     }
   ]
 }

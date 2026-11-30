@@ -20,6 +20,7 @@
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/OnboardingFlow.cs" Link="Ui/OnboardingFlow.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/HudRefreshGate.cs" Link="Ui/HudRefreshGate.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/OnlineRealtime.cs" Link="Ui/OnlineRealtime.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/DevPhoneEndpointGuard.cs" Link="Ui/DevPhoneEndpointGuard.cs" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Npgsql" Version="10.0.3" />
   </ItemGroup>
