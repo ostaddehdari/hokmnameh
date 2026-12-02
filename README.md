@@ -48,7 +48,7 @@ Open `unity/` with Unity **6000.3.0f1** in Unity Hub. Choose `Hokmnameh > Play P
 
 ## Roadmap and limitations
 
-**Not yet implemented:** user login via SMS, ranked ladders, coins, sponsorship billing, social systems, live room rejoin after restart, strong bots/ISMCTS, production hosting telemetry, Redis/Valkey orchestration, 1000+ player load certification, LAN cryptographic authentication, and final UI/UX. Online rooms write versioned events, encrypted round proofs and versioned room metadata checkpoints to PostgreSQL. An internal operator CLI can reconstruct the match for audit, but automatic live room restore is still pending. This is an engineering bootstrap, not a completed game.
+**Not yet implemented:** user login via SMS, ranked ladders, coins, sponsorship billing, social systems, strong bots/ISMCTS, production hosting telemetry, Redis/Valkey orchestration, 1000+ player load certification, LAN cryptographic authentication, and final UI/UX. Online rooms write versioned events, encrypted round proofs and versioned room metadata checkpoints to PostgreSQL. A room can be rebuilt on first authenticated request after a single-process restart if the full event stream is valid; an incomplete staged deal fails closed, and automatic multi-node recovery is not supported. See [`docs/operations/S04_ROOM_CHECKPOINT.md`](docs/operations/S04_ROOM_CHECKPOINT.md). This is an engineering bootstrap, not a completed game.
 
 ## Stage S01 implementation (2026-11-20)
 

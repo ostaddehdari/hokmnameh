@@ -95,6 +95,53 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
             throw new GameRuleException("Stale durable room checkpoint");
     }
 
+    internal static RoomCheckpointV1? LoadCheckpoint(string connectionString, Guid roomId)
+    {
+        using var c = new NpgsqlConnection(connectionString); c.Open();
+        using var cmd = new NpgsqlCommand("""
+            SELECT cp.state_version,cp.invite_code,cp.game_mode,cp.requires_cut,
+                cp.seat0,cp.seat1,cp.seat2,cp.seat3,cp.turn_deadline
+            FROM match_room_checkpoints_v1 cp JOIN recorded_matches m ON m.id=cp.match_id
+            WHERE cp.match_id=@id AND cp.state_version<=m.audit_sequence
+            """, c);
+        cmd.Parameters.AddWithValue("id", roomId);
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) return null;
+        var seats = new Guid?[4];
+        for (var i = 0; i < 4; i++) seats[i] = reader.IsDBNull(4 + i) ? null : reader.GetGuid(4 + i);
+        var checkpoint = new RoomCheckpointV1(roomId, reader.GetInt64(0), reader.GetString(1).Trim(),
+            reader.GetString(2), reader.GetBoolean(3), seats, reader.GetFieldValue<DateTimeOffset>(8));
+        reader.Close();
+        using var roster = new NpgsqlCommand(
+            "SELECT seat,account_id FROM match_participants WHERE match_id=@id ORDER BY seat", c);
+        roster.Parameters.AddWithValue("id", roomId);
+        using var participants = roster.ExecuteReader();
+        var seen = 0;
+        while (participants.Read())
+        {
+            var seat = participants.GetInt16(0);
+            if (seat is < 0 or > 3 || seats[seat] != participants.GetGuid(1))
+                throw new GameRuleException("Checkpoint roster mismatch");
+            seen++;
+        }
+        if (seen != seats.Count(s => s.HasValue) || checkpoint.InviteCode != roomId.ToString("N")[..8].ToUpperInvariant())
+            throw new GameRuleException("Invalid checkpoint identity");
+        return checkpoint;
+    }
+
+    internal static Guid? FindCheckpointByCode(string connectionString, string code)
+    {
+        using var c = new NpgsqlConnection(connectionString); c.Open();
+        using var cmd = new NpgsqlCommand(
+            "SELECT match_id FROM match_room_checkpoints_v1 WHERE invite_code=@code LIMIT 2", c);
+        cmd.Parameters.AddWithValue("code", code.ToUpperInvariant());
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) return null;
+        var id = reader.GetGuid(0);
+        if (reader.Read()) throw new GameRuleException("Ambiguous room code");
+        return id;
+    }
+
     public void Append(Guid roomId, CommandV1 command, int? publicValue, E04Round? preparedRound,
         RoundOutcomeV1? outcome)
     {

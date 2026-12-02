@@ -372,6 +372,48 @@ using (var incomplete = new ReplayBundleV1(cutRoom.Id, ClassicRules.ImmutableId,
     cutStore.Proofs.Select(p => new ReplayRoundSecretV1(p.Round, (byte[])p.Seed.Clone(),
         (byte[])p.Nonce.Clone(), p.Commitment, p.Cut, p.Algorithm)).ToArray()))
     AssertRuleError(() => MatchReplay.Rebuild(incomplete), "incomplete staged cursor fails closed");
+var resumedId = Guid.NewGuid();
+var resumedPlayers = Enumerable.Range(0, 4).Select(_ => Guid.NewGuid()).ToArray();
+var resumedStore = new CapturingCutStore();
+var originalRoom = new GameRoom(resumedId, resumedId.ToString("N")[..8].ToUpperInvariant(),
+    "free", resumedPlayers[0], 30, ClassicRules.ImmutableId, cutClock, resumedStore);
+for (int seat = 1; seat < 4; seat++) originalRoom.Join(resumedPlayers[seat]);
+originalRoom.ChooseTrump(resumedPlayers[0], 1);
+var originalState = JsonSerializer.Serialize(originalRoom.State(resumedPlayers[0]), JsonOptions.Default);
+using (var replayResume = new ReplayBundleV1(resumedId, ClassicRules.ImmutableId,
+    resumedStore.Events.Count, resumedStore.Events, resumedStore.Proofs.Select(p =>
+        new ReplayRoundSecretV1(p.Round, (byte[])p.Seed.Clone(), (byte[])p.Nonce.Clone(),
+            p.Commitment, p.Cut, p.Algorithm)).ToArray()))
+{
+    var recoveredRoom = GameRoom.Restore(resumedStore.Checkpoints.Last(), replayResume, 30, resumedStore, cutClock);
+    using var before = JsonDocument.Parse(originalState);
+    using var after = JsonDocument.Parse(JsonSerializer.Serialize(recoveredRoom.State(resumedPlayers[0]), JsonOptions.Default));
+    Assert(after.RootElement.GetProperty("stateVersion").GetInt64() ==
+        before.RootElement.GetProperty("stateVersion").GetInt64() &&
+        after.RootElement.GetProperty("game").GetProperty("hand").ToString() ==
+        before.RootElement.GetProperty("game").GetProperty("hand").ToString() &&
+        after.RootElement.GetProperty("turnDeadline").ToString() ==
+        before.RootElement.GetProperty("turnDeadline").ToString(),
+        "restored room preserves version, private hand and turn deadline");
+    var firstCard = after.RootElement.GetProperty("game").GetProperty("hand")[0].GetInt32();
+    recoveredRoom.Play(resumedPlayers[0], new VersionedPlayRequest(firstCard, Guid.NewGuid(),
+        after.RootElement.GetProperty("stateVersion").GetInt64()));
+    Assert(resumedStore.Events.Last().Kind == "card-played" &&
+        resumedStore.Checkpoints.Last().StateVersion == resumedStore.Events.Count,
+        "restored room continues one versioned move");
+    using var afterMove = new ReplayBundleV1(resumedId, ClassicRules.ImmutableId,
+        resumedStore.Events.Count, resumedStore.Events, resumedStore.Proofs.Select(p =>
+            new ReplayRoundSecretV1(p.Round, (byte[])p.Seed.Clone(), (byte[])p.Nonce.Clone(),
+                p.Commitment, p.Cut, p.Algorithm)).ToArray());
+    var checkpointBehind = GameRoom.Restore(resumedStore.Checkpoints[^2], afterMove, 30,
+        resumedStore, cutClock);
+    Assert(JsonSerializer.Serialize(checkpointBehind.State(resumedPlayers[0]), JsonOptions.Default)
+        .Contains($"\"stateVersion\":{resumedStore.Events.Count}"),
+        "replay bridges a committed event ahead of its metadata checkpoint");
+    AssertRuleError(() => GameRoom.Restore(resumedStore.Checkpoints.Last() with
+        { InviteCode = "BADCODE0" }, afterMove, 30, resumedStore, cutClock),
+        "corrupt checkpoint identity cannot be restored");
+}
 var fallbackClock = new ManualTimeProvider(DateTimeOffset.Parse("2026-01-02T00:00:00Z"));
 var fallbackCutPlayers = Enumerable.Range(0, 4).Select(_ => Guid.NewGuid()).ToArray();
 var fallbackCutStore = new CapturingCutStore();

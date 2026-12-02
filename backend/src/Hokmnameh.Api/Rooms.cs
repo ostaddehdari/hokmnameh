@@ -85,6 +85,57 @@ public sealed class GameRoom
         else { ResetDeadline(); Checkpoint(); }
     }
 
+    private GameRoom(RoomCheckpointV1 checkpoint, ReplayBundleV1 bundle, ReplayResultV1 replay,
+        int turnSeconds, IMatchEventStore store, TimeProvider timeProvider)
+    {
+        if (checkpoint.MatchId != bundle.MatchId || checkpoint.GameMode is not ("free" or "practice") ||
+            checkpoint.Seats.Length != 4 || checkpoint.Seats[0] == null ||
+            checkpoint.StateVersion > replay.StateVersion || bundle.Ruleset != ClassicRules.ImmutableId ||
+            checkpoint.InviteCode != checkpoint.MatchId.ToString("N")[..8].ToUpperInvariant())
+            throw new GameRuleException("Invalid recoverable room checkpoint");
+        Id = checkpoint.MatchId; Code = checkpoint.InviteCode; Mode = checkpoint.GameMode;
+        RulesetVersion = bundle.Ruleset; _requireCut = checkpoint.RequiresCut;
+        _timeProvider = timeProvider; CreatedAt = timeProvider.GetUtcNow();
+        _turnSeconds = Math.Clamp(turnSeconds, 10, 120);
+        Array.Copy(checkpoint.Seats, _players, 4);
+        if (Mode == "practice") for (var i = 1; i < 4; i++) _bots[i] = true;
+        _game = replay.Game;
+        _audit = new MatchAudit(Id, store);
+        _audit.RestoreValidated(bundle.Events);
+        _participantStore = store as IMatchParticipantStore;
+        _checkpointStore = store as IMatchCheckpointStore;
+        foreach (var e in bundle.Events.Where(e => e.Kind == "cut-selected")) _cutActions.Add(e.ActionId);
+
+        var roundStart = -1;
+        for (var i = 0; i < bundle.Events.Count; i++)
+            if (bundle.Events[i].Kind == "round-started") roundStart = i;
+        if (roundStart > 0 && bundle.Events[roundStart - 1].Kind == "cut-fallback")
+        {
+            var cutter = CutterSeat(_game.Hakem);
+            if (_players[cutter].HasValue) _humanAutoPlayed[cutter] = true;
+        }
+        for (var i = roundStart + 1; i < bundle.Events.Count; i++)
+        {
+            var e = bundle.Events[i];
+            if (e.Kind is "card-auto-played" or "trump-fallback" or "trump-staged-fallback")
+                if (e.ActorSeat is >= 0 and <= 3 && _players[e.ActorSeat].HasValue)
+                    _humanAutoPlayed[e.ActorSeat] = true;
+        }
+        _turnDeadline = checkpoint.StateVersion == replay.StateVersion ? checkpoint.TurnDeadline :
+            bundle.Events.Count == 0 ? timeProvider.GetUtcNow() :
+            bundle.Events[^1].Timestamp.AddSeconds(_requireCut && _game.Phase == GamePhase.ChoosingTrump ? 20 : _turnSeconds);
+        if (_game.Round == 0 && _requireCut &&
+            (Mode == "practice" || _players.All(player => player.HasValue)))
+            BeginRound(0); // No seed/proof was committed; issue a fresh pending cut.
+    }
+
+    internal static GameRoom Restore(RoomCheckpointV1 checkpoint, ReplayBundleV1 bundle,
+        int turnSeconds, IMatchEventStore store, TimeProvider? timeProvider = null)
+    {
+        var replay = MatchReplay.Rebuild(bundle);
+        return new GameRoom(checkpoint, bundle, replay, turnSeconds, store, timeProvider ?? TimeProvider.System);
+    }
+
     public RoomView View()
     {
         lock (_lock) return new RoomView(Id, Code, Mode, RulesetVersion, _players.Count(p => p.HasValue) + _bots.Count(b => b),
@@ -429,6 +480,7 @@ public static class JsonOptions
 
 public sealed class RoomDirectory(IConfiguration config)
 {
+    private readonly object _restoreLock = new();
     private readonly ConcurrentDictionary<Guid, GameRoom> _rooms = new();
     private readonly ConcurrentDictionary<string, Guid> _codes = new(StringComparer.OrdinalIgnoreCase);
     private readonly int _turnSeconds = config.GetValue<int?>("Hokm:TurnSeconds") ?? 30;
@@ -459,8 +511,32 @@ public sealed class RoomDirectory(IConfiguration config)
         _codes[code] = id;
         return room;
     }
-    public GameRoom Get(Guid id) => _rooms.TryGetValue(id, out var value) ? value : throw new KeyNotFoundException("Room missing");
-    public GameRoom GetByCode(string code) => _codes.TryGetValue(code, out var id) ? Get(id) : throw new KeyNotFoundException("Room code missing");
+    public GameRoom Get(Guid id)
+    {
+        if (_rooms.TryGetValue(id, out var live)) return live;
+        lock (_restoreLock)
+        {
+            if (_rooms.TryGetValue(id, out live)) return live;
+            if (string.IsNullOrEmpty(_connectionString) || string.IsNullOrEmpty(_auditKey))
+                throw new KeyNotFoundException("Room missing");
+            var checkpoint = PostgresMatchStore.LoadCheckpoint(_connectionString, id) ??
+                throw new KeyNotFoundException("Room missing");
+            var store = new PostgresMatchStore(_connectionString, _auditKey, checkpoint.GameMode);
+            using var bundle = store.LoadReplay(id);
+            live = GameRoom.Restore(checkpoint, bundle, _turnSeconds, store);
+            if (live.RulesetVersion != _rulesetVersion) throw new GameRuleException("Unsupported restored ruleset");
+            _rooms[id] = live;
+            _codes[live.Code] = id;
+            return live;
+        }
+    }
+    public GameRoom GetByCode(string code)
+    {
+        if (_codes.TryGetValue(code, out var id)) return Get(id);
+        if (string.IsNullOrEmpty(_connectionString)) throw new KeyNotFoundException("Room code missing");
+        var found = PostgresMatchStore.FindCheckpointByCode(_connectionString, code);
+        return found.HasValue ? Get(found.Value) : throw new KeyNotFoundException("Room code missing");
+    }
     public IEnumerable<GameRoom> ActiveRooms() => _rooms.Values;
 }
 
