@@ -296,7 +296,8 @@ using (var audit = new MatchAudit())
 var cutClock = new ManualTimeProvider(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
 var cutPlayers = Enumerable.Range(0, 4).Select(_ => Guid.NewGuid()).ToArray();
 var cutStore = new CapturingCutStore();
-var cutRoom = new GameRoom(Guid.NewGuid(), "CUTROOM", "free", cutPlayers[0], 30,
+var cutRoomId = Guid.NewGuid();
+var cutRoom = new GameRoom(cutRoomId, cutRoomId.ToString("N")[..8].ToUpperInvariant(), "free", cutPlayers[0], 30,
     ClassicRules.ImmutableId, cutClock, cutStore, requireCut: true);
 Assert(cutStore.Checkpoints.Count == 1 && cutStore.Checkpoints[0].StateVersion == 0 &&
     cutStore.Checkpoints[0].Seats[0] == cutPlayers[0] &&
@@ -312,6 +313,10 @@ Assert(cutStore.Checkpoints.Last().StateVersion == 0 &&
     cutStore.Checkpoints.Last().Seats.SequenceEqual(cutPlayers.Select(x => (Guid?)x)) &&
     cutStore.Checkpoints.Last().TurnDeadline == cutClock.GetUtcNow().AddSeconds(8),
     "pending cut checkpoint stores version, roster and deadline without cards");
+using (var pendingBundle = new ReplayBundleV1(cutRoom.Id, ClassicRules.ImmutableId,
+    0, Array.Empty<MatchEventV1>(), Array.Empty<ReplayRoundSecretV1>()))
+    AssertRuleError(() => GameRoom.Restore(cutStore.Checkpoints.Last(), pendingBundle, cutStore, 30, cutClock),
+        "pending cut without sealed seed is quarantined after restart");
 using (var pendingJson = JsonDocument.Parse(JsonSerializer.Serialize(cutRoom.State(cutPlayers[3]), JsonOptions.Default)))
 {
     var pending = pendingJson.RootElement;
@@ -348,8 +353,20 @@ using (var replayCut = new ReplayBundleV1(cutRoom.Id, ClassicRules.ImmutableId,
     var recoveredCut = MatchReplay.Rebuild(replayCut);
     Assert(recoveredCut.Game.CutIndex == 17 && recoveredCut.Game.Phase == GamePhase.ChoosingTrump,
         "authorized cut can be reconstructed from audit and encrypted proof contract");
+    var restored = GameRoom.Restore(cutStore.Checkpoints.Last(), replayCut, cutStore, 30, cutClock);
+    using var restoredState = JsonDocument.Parse(JsonSerializer.Serialize(restored.State(cutPlayers[3]), JsonOptions.Default));
+    Assert(restoredState.RootElement.GetProperty("stateVersion").GetInt64() == 3 &&
+        restoredState.RootElement.GetProperty("game").GetProperty("yourSeat").GetInt32() == 3 &&
+        restoredState.RootElement.GetProperty("turnDeadline").GetDateTimeOffset() ==
+            cutStore.Checkpoints.Last().TurnDeadline,
+        "restored authority keeps version, seat isolation and deadline");
+    AssertCutError(() => restored.Cut(cutPlayers[3], chosenCut), "cut_not_pending", 409);
+    AssertRuleError(() => restored.State(Guid.NewGuid()), "restored room denies non-member state");
+    restored.ChooseTrump(cutPlayers[0], new VersionedTrumpRequest(2, Guid.NewGuid(), 3));
+    Assert(cutStore.Events.Count == 6 && cutStore.Checkpoints.Last().StateVersion == 6,
+        "restored actor advances durable sequence without replaying prior events");
+    cutRoom = restored;
 }
-cutRoom.ChooseTrump(cutPlayers[0], 2);
 Assert(cutStore.Checkpoints.Last().StateVersion == 6 &&
     cutStore.Checkpoints.Last().TurnDeadline == cutClock.GetUtcNow().AddSeconds(30),
     "completed staged deal checkpoints its final version");

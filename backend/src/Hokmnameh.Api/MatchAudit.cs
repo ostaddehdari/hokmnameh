@@ -53,6 +53,20 @@ public sealed class MatchAudit : IDisposable
     public MatchAudit(Guid roomId, IMatchEventStore? store = null)
     { _roomId = roomId; _store = store; }
 
+    // Rehydrate the authority cursor without appending already committed events.
+    internal static MatchAudit Restore(Guid roomId, IMatchEventStore store, IReadOnlyList<MatchEventV1> events)
+    {
+        var audit = new MatchAudit(roomId, store);
+        foreach (var e in events)
+        {
+            if (e.Sequence != audit.StateVersion + 1 || e.StateVersion != e.Sequence ||
+                e.ActionId == Guid.Empty || !audit._actions.Add(e.ActionId))
+                throw new GameRuleException("Invalid restored audit cursor");
+            audit._events.Add(e);
+        }
+        return audit;
+    }
+
     public void Append(CommandV1 command, int? publicValue = null, E04Round? preparedRound = null,
         RoundOutcomeV1? outcome = null)
     {
