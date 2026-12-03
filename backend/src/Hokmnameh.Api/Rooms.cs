@@ -85,6 +85,57 @@ public sealed class GameRoom
         else { ResetDeadline(); Checkpoint(); }
     }
 
+    internal static GameRoom Restore(RoomCheckpointV1 checkpoint, ReplayBundleV1 bundle,
+        IMatchEventStore store, int turnSeconds, TimeProvider? timeProvider = null)
+    {
+        if (checkpoint.MatchId != bundle.MatchId)
+            throw new GameRuleException("Checkpoint and replay match IDs differ");
+        var replay = MatchReplay.Rebuild(bundle);
+        return new GameRoom(checkpoint, replay, bundle.Events, store, turnSeconds, timeProvider);
+    }
+
+    private GameRoom(RoomCheckpointV1 checkpoint, ReplayResultV1 replay,
+        IReadOnlyList<MatchEventV1> events, IMatchEventStore store, int turnSeconds, TimeProvider? timeProvider)
+    {
+        if (checkpoint.MatchId == Guid.Empty || checkpoint.Seats.Length != 4 ||
+            checkpoint.Seats[0] == null || checkpoint.Seats.Where(x => x.HasValue).Distinct().Count() !=
+                checkpoint.Seats.Count(x => x.HasValue) ||
+            checkpoint.StateVersion != replay.StateVersion || checkpoint.TurnDeadline.Offset != TimeSpan.Zero ||
+            checkpoint.InviteCode.Length != 8 || checkpoint.InviteCode !=
+                checkpoint.MatchId.ToString("N")[..8].ToUpperInvariant() ||
+            checkpoint.GameMode is not ("free" or "practice") ||
+            (checkpoint.GameMode == "practice" && checkpoint.Seats.Skip(1).Any(x => x.HasValue)) ||
+            (checkpoint.GameMode == "free" && replay.Game.Round > 0 && checkpoint.Seats.Any(x => !x.HasValue)) ||
+            replay.Game.Phase == GamePhase.Finished ||
+            // The prepared E-04 seed for a pending cut is not persisted yet.
+            (checkpoint.RequiresCut && replay.Game.Phase == GamePhase.Waiting &&
+                checkpoint.Seats.All(x => x.HasValue)))
+            throw new GameRuleException("Room cannot be safely restored");
+        Id = checkpoint.MatchId; Code = checkpoint.InviteCode; Mode = checkpoint.GameMode;
+        RulesetVersion = ClassicRules.ImmutableId;
+        _players = (Guid?[])checkpoint.Seats.Clone();
+        if (Mode == "practice") for (var i = 1; i < 4; i++) _bots[i] = true;
+        _game = replay.Game;
+        _audit = MatchAudit.Restore(Id, store, events);
+        _participantStore = store as IMatchParticipantStore;
+        _checkpointStore = store as IMatchCheckpointStore;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        CreatedAt = _timeProvider.GetUtcNow();
+        _turnSeconds = Math.Clamp(turnSeconds, 10, 120);
+        _requireCut = checkpoint.RequiresCut;
+        _turnDeadline = checkpoint.TurnDeadline;
+        var lastRoundStart = events.ToList().FindLastIndex(e => e.Kind == "round-started");
+        foreach (var e in events.Skip(lastRoundStart + 1))
+            if (e.Kind == "card-auto-played" && e.ActorSeat >= 0 && !_bots[e.ActorSeat])
+                _humanAutoPlayed[e.ActorSeat] = true;
+        // A cut fallback belongs to the current round even though it precedes round-started.
+        if (lastRoundStart > 0 && events[lastRoundStart - 1].Kind == "cut-fallback")
+        {
+            var cutter = (replay.Game.Hakem + 3) % 4;
+            if (!_bots[cutter]) _humanAutoPlayed[cutter] = true;
+        }
+    }
+
     public RoomView View()
     {
         lock (_lock) return new RoomView(Id, Code, Mode, RulesetVersion, _players.Count(p => p.HasValue) + _bots.Count(b => b),
@@ -427,14 +478,48 @@ public static class JsonOptions
     public static readonly JsonSerializerOptions Default = new() { IncludeFields = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 }
 
-public sealed class RoomDirectory(IConfiguration config)
+public sealed class RoomDirectory
 {
     private readonly ConcurrentDictionary<Guid, GameRoom> _rooms = new();
     private readonly ConcurrentDictionary<string, Guid> _codes = new(StringComparer.OrdinalIgnoreCase);
-    private readonly int _turnSeconds = config.GetValue<int?>("Hokm:TurnSeconds") ?? 30;
-    private readonly string _rulesetVersion = ResolveRulesetVersion(config);
-    private readonly string? _connectionString = config.GetConnectionString("Postgres");
-    private readonly string? _auditKey = config.GetValue<string>("Hokm:AuditKeyBase64");
+    private readonly int _turnSeconds;
+    private readonly string _rulesetVersion;
+    private readonly string? _connectionString;
+    private readonly string? _auditKey;
+
+    public RoomDirectory(IConfiguration config, ILogger<RoomDirectory>? logger = null)
+    {
+        _turnSeconds = config.GetValue<int?>("Hokm:TurnSeconds") ?? 30;
+        _rulesetVersion = ResolveRulesetVersion(config);
+        _connectionString = config.GetConnectionString("Postgres");
+        _auditKey = config.GetValue<string>("Hokm:AuditKeyBase64");
+        if (string.IsNullOrEmpty(_connectionString) || string.IsNullOrEmpty(_auditKey)) return;
+        foreach (var mode in new[] { "free", "practice" })
+        {
+            var store = new PostgresMatchStore(_connectionString, _auditKey, mode);
+            foreach (var checkpoint in store.LoadCheckpoints())
+            {
+                try
+                {
+                    using var bundle = store.LoadReplay(checkpoint.MatchId);
+                    if (bundle.AuditSequence != checkpoint.StateVersion)
+                        throw new GameRuleException("Checkpoint is behind the event ledger");
+                    var room = GameRoom.Restore(checkpoint, bundle, store, _turnSeconds);
+                    if (!_rooms.TryAdd(room.Id, room) || !_codes.TryAdd(room.Code, room.Id))
+                    {
+                        _rooms.TryRemove(room.Id, out _);
+                        throw new GameRuleException("Duplicate recovered room code");
+                    }
+                }
+                catch (Exception e)
+                {
+                    // Fail closed per room. Never reveal proof/hand/seed in diagnostics.
+                    logger?.LogWarning("Room recovery quarantined {RoomId}: {ErrorType}",
+                        checkpoint.MatchId, e.GetType().Name);
+                }
+            }
+        }
+    }
 
     private static string ResolveRulesetVersion(IConfiguration config)
     {

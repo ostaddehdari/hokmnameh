@@ -161,6 +161,19 @@ for (let attempt = 0; attempt < 30; attempt++) {
   await new Promise(resolve => setTimeout(resolve, 200));
 }
 assert.ok(splitReady, 'API did not recover before V1 round');
+const restoredCut = await request(`/api/v1/rooms/${cutRoom.id}`, tokens[0]);
+assert.equal(restoredCut.stateVersion, versionBeforePlay + 1);
+assert.equal(restoredCut.game.hand.length, 12);
+assert.equal(restoredCut.game.cutIndex, 17);
+assert.equal((await request(`/api/v1/rooms/${cutRoom.id}`, tokens[1])).game.hand
+  .filter(card => restoredCut.game.hand.includes(card)).length, 0);
+const repeatedAfterRestart = await sendMove(tokens[0], lead);
+assert.equal(repeatedAfterRestart.status, 409);
+assert.equal((await repeatedAfterRestart.json()).code, 'duplicate_action');
+const restoredWs = await connectRoom(base, wsPath, tokens[0]);
+assert.equal((await restoredWs.read()).stateVersion, restoredCut.stateVersion);
+restoredWs.close();
+console.log('PASS: cut room resumed after API restart with private seat, version and action history');
 const created = await request('/api/v1/rooms', tokens[0], 'POST', { mode: 'free' });
 const room = created.room;
 assert.match(room.id, /^[0-9a-f-]{36}$/i);

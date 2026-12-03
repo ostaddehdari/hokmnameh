@@ -95,6 +95,31 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
             throw new GameRuleException("Stale durable room checkpoint");
     }
 
+    // Internal startup inventory only. All candidates still require a complete,
+    // independently verified replay at exactly the checkpointed sequence.
+    internal IReadOnlyList<RoomCheckpointV1> LoadCheckpoints()
+    {
+        using var c = new NpgsqlConnection(_connectionString); c.Open();
+        using var cmd = new NpgsqlCommand("""
+            SELECT cp.match_id,cp.state_version,cp.invite_code,cp.game_mode,cp.requires_cut,
+                   cp.seat0,cp.seat1,cp.seat2,cp.seat3,cp.turn_deadline
+            FROM match_room_checkpoints_v1 cp
+            JOIN recorded_matches m ON m.id=cp.match_id
+            WHERE cp.game_mode=@mode ORDER BY cp.updated_at,cp.match_id
+            """, c);
+        cmd.Parameters.AddWithValue("mode", _mode);
+        using var reader = cmd.ExecuteReader();
+        var result = new List<RoomCheckpointV1>();
+        while (reader.Read())
+        {
+            var seats = new Guid?[4];
+            for (var i = 0; i < 4; i++) seats[i] = reader.IsDBNull(5 + i) ? null : reader.GetGuid(5 + i);
+            result.Add(new RoomCheckpointV1(reader.GetGuid(0), reader.GetInt64(1), reader.GetString(2),
+                reader.GetString(3), reader.GetBoolean(4), seats, reader.GetFieldValue<DateTimeOffset>(9)));
+        }
+        return result;
+    }
+
     public void Append(Guid roomId, CommandV1 command, int? publicValue, E04Round? preparedRound,
         RoundOutcomeV1? outcome)
     {
