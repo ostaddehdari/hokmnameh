@@ -70,8 +70,10 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     var sender = new IpPanelPatternSender(providerHttp,otpConfig);
     var otp = new PhoneOtpAuth(accounts,new AdminSettingsStore(otpConfig),sender,otpConfig);
     var challenge = await otp.RequestAsync("+12025550124",prior.AccountId,CancellationToken.None);
+    using var requestPayload = JsonDocument.Parse(providerCapture.Body);
     Assert(providerCapture.Authorization == "ci-sender-not-real" &&
-        providerCapture.Body.Contains("+12025550124"),"real OTP uses provider adapter and guest identity");
+        requestPayload.RootElement.GetProperty("recipients")[0].GetString() == "+12025550124",
+        "real OTP uses provider adapter and guest identity");
     try { await otp.VerifyAsync(new DevPhoneVerify(challenge.ChallengeId,challenge.Phone,"12345"),CancellationToken.None);
         throw new Exception("FAILED: fixed code accepted for real OTP"); }
     catch (DevPhoneException e) when (e.Code == "invalid_code") { }
