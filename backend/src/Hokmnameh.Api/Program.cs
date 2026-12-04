@@ -52,6 +52,7 @@ builder.Services.AddSingleton<IPhoneVerificationSender, DisabledPhoneVerificatio
 builder.Services.AddSingleton<DevPhoneAuth>();
 builder.Services.AddSingleton<AdminPortal>();
 builder.Services.AddSingleton<AdminSettingsStore>();
+builder.Services.AddHttpClient<IpPanelPatternSender>();
 builder.Services.AddSingleton(sp => new PlayerProfileService(sp.GetRequiredService<IConfiguration>()
     .GetConnectionString("Postgres") ?? throw new InvalidOperationException("PostgreSQL required")));
 builder.Services.AddSingleton(sp => new XpLedger(sp.GetRequiredService<IConfiguration>()

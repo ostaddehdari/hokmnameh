@@ -40,6 +40,13 @@ using (var http = new HttpClient(patternHandler))
         payload.RootElement.GetProperty("recipients")[0].GetString() == "+12025550123" &&
         payload.RootElement.GetProperty("params").GetProperty("verify_code").GetString() == "123456",
         "IPPanel pattern adapter sends one recipient and configured code variable");
+    await sender.SendWithSettingsAsync(new AdminDeliverySettings("ci-admin-key", "+983000505",
+        "admin-pattern", "admin_code", "+989123456789"), "654321", CancellationToken.None);
+    using var adminPayload = JsonDocument.Parse(patternHandler.Body);
+    Assert(patternHandler.Authorization == "ci-admin-key" &&
+        adminPayload.RootElement.GetProperty("recipients")[0].GetString() == "+989123456789" &&
+        adminPayload.RootElement.GetProperty("params").GetProperty("admin_code").GetString() == "654321",
+        "IPPanel admin OTP uses stored pattern and administrator phone");
 }
 Assert(DevPhoneAuth.Normalize("09123456789") == "+989123456789" &&
     DevPhoneAuth.Normalize("+989123456789") == "+989123456789" &&
