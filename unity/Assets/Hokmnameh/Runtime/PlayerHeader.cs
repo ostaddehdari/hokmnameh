@@ -56,9 +56,7 @@ namespace Hokmnameh.Unity
             if (area.width < 280) return;
             var layout=ProfileHudLayout.Create(area.width,rtl);
             Rect At(HudRect r) => new Rect(area.x+r.X,area.y+r.Y,r.Width,r.Height);
-            var number=1;
-            if (avatarId != null && avatarId.StartsWith("avatar-",StringComparison.Ordinal))
-                int.TryParse(avatarId.Substring(7),out number);
+            var number=StarterAvatarId.ParseOrDefault(avatarId);
             _avatar.Draw(At(layout.Avatar),number);
             _name.Draw(At(layout.Name),nickname,rtl);
             _level.Draw(At(layout.Level),level);

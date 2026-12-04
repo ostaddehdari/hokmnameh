@@ -37,6 +37,13 @@ Assert(DevPhoneEndpointGuard.IsLocalDevelopmentUrl("http://127.0.0.1:5081/hokmna
     !DevPhoneEndpointGuard.IsLocalDevelopmentUrl("http://127.0.0.1.evil.example/hokmnameh") &&
     !DevPhoneEndpointGuard.IsLocalDevelopmentUrl("http://user@127.0.0.1:5081/hokmnameh"),
     "Unity demo phone menu accepts only local HTTP API URLs");
+Assert(StarterAvatarId.ParseOrDefault("avatar-08") == 8 &&
+    StarterAvatarId.ParseOrDefault("avatar-01") == 1 &&
+    StarterAvatarId.ParseOrDefault("avatar-") == 1 &&
+    StarterAvatarId.ParseOrDefault("bad") == 1 &&
+    StarterAvatarId.ParseOrDefault(null!) == 1 &&
+    StarterAvatarId.ParseOrDefault("avatar-99") == 1,
+    "Unity profile avatar falls back safely for malformed or missing IDs");
 await new DisabledPhoneVerificationSender().SendAsync("+989123456789", "12345", CancellationToken.None);
 Console.WriteLine("PASS: placeholder sender completes without outbound delivery");
 foreach (var width in new[] { 280f, 320f, 504f, 1280f })

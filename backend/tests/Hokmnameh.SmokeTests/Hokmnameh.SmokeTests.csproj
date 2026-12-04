@@ -16,6 +16,7 @@
     <Compile Include="../../src/Hokmnameh.Api/PostgresMatchStore.cs" Link="Api/PostgresMatchStore.cs" />
     <Compile Include="../../src/Hokmnameh.Api/MatchReplay.cs" Link="Api/MatchReplay.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/ProfileHudLayout.cs" Link="Ui/ProfileHudLayout.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/StarterAvatarId.cs" Link="Ui/StarterAvatarId.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/SafeAreaLayout.cs" Link="Ui/SafeAreaLayout.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/OnboardingFlow.cs" Link="Ui/OnboardingFlow.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/HudRefreshGate.cs" Link="Ui/HudRefreshGate.cs" />

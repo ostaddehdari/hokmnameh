@@ -105,6 +105,18 @@ namespace Hokmnameh.Unity
             {
                 _practice = new HokmGame(); _practice.StartRound(0); _mode = Mode.Practice;
             }
+            if (GUILayout.Button("Quick start online bot practice", GUILayout.Height(70)))
+            {
+                _online = new OnlineClient(this, _onlineUrl);
+                _phoneDemo = false;
+                _mode = Mode.Online;
+                var session = _online;
+                session.CreateGuest(() =>
+                {
+                    var profile = session.Profile;
+                    if (profile != null) session.StartPractice(profile.nickname, profile.avatarId);
+                });
+            }
             if (GUILayout.Button("Host local game (1 + 3 phones)", GUILayout.Height(70)))
             {
                 try { _host = new LanHost(); _host.Start(); _mode = Mode.Host; }
@@ -148,7 +160,11 @@ namespace Hokmnameh.Unity
             GUILayout.Label(_online?.Status ?? "Offline", _body);
             if (!string.IsNullOrEmpty(_online?.InviteCode))
                 GUILayout.Label(_online.TransportStatus, _body);
-            if (_phoneDemo && _online?.Profile == null)
+            if (_online != null && DevPhoneEndpointGuard.IsLocalDevelopmentUrl(_onlineUrl) &&
+                !_phoneDemo && _online.Profile != null &&
+                GUILayout.Button("Attach demo phone to this guest", GUILayout.Height(44)))
+                _phoneDemo = true;
+            if (_phoneDemo)
             {
                 GUILayout.Label("Development only. No SMS is sent.", _body);
                 _phoneNumber = GUILayout.TextField(_phoneNumber, GUILayout.Height(44));
@@ -164,8 +180,7 @@ namespace Hokmnameh.Unity
                 if (_seenProfileVersion != profile.version || _seenNicknameVersion != profile.nicknameVersion)
                 {
                     _nickname = profile.nickname;
-                    int.TryParse(profile.avatarId.Substring(7), out _avatarChoice);
-                    _avatarChoice = Math.Max(1, Math.Min(8, _avatarChoice));
+                    _avatarChoice = StarterAvatarId.ParseOrDefault(profile.avatarId);
                     _seenProfileVersion = profile.version;
                     _seenNicknameVersion = profile.nicknameVersion;
                 }
