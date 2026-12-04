@@ -38,6 +38,7 @@ services:
       ConnectionStrings__Postgres: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-hokmnameh};Username=${POSTGRES_USER:-hokm_app};Password=${POSTGRES_PASSWORD}"
       Hokm__TurnSeconds: "30"
       Hokm__AuditKeyBase64: ${HOKM_AUDIT_KEY_BASE64:-}
+      Hokm__Admin__AccessSecret: ${HOKM_ADMIN_ACCESS_SECRET:-}
       Hokm__IpPanel__ApiKey: ${HOKM_IPPANEL_API_KEY:-}
       Hokm__IpPanel__FromNumber: ${HOKM_IPPANEL_FROM_NUMBER:-}
       Hokm__IpPanel__PatternCode: ${HOKM_IPPANEL_PATTERN_CODE:-}

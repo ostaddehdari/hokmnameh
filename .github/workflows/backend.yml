@@ -111,6 +111,7 @@ jobs:
           done
           HOKM_DEV_PHONE_BASE=http://127.0.0.1:5081/hokmnameh node tools/test-dev-phone.mjs
           export ASPNETCORE_ENVIRONMENT=Production ASPNETCORE_URLS=http://127.0.0.1:5082
+          export Hokm__Admin__AccessSecret=disposable-ci-only-secret-of-adequate-length
           dotnet run --project backend/src/Hokmnameh.Api/Hokmnameh.Api.csproj -c Release \
             --no-build --no-launch-profile >"$RUNNER_TEMP/prod-phone-api.log" 2>&1 &
           prod_pid=$!
@@ -122,6 +123,14 @@ jobs:
           test "$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
             -H 'Content-Type: application/json' -d '{"phone":"+12025550123"}' \
             http://127.0.0.1:5082/hokmnameh/api/v1/identity/dev-phone/request)" = 404
+          curl -fsS http://127.0.0.1:5082/hokmnameh/modirhokm/ | grep -q 'مدیریت حکمنامه'
+          test "$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
+            --data-urlencode 'secret=wrong' --data-urlencode 'code=12345' \
+            http://127.0.0.1:5082/hokmnameh/modirhokm/login)" = 401
+          test "$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
+            --data-urlencode 'secret=disposable-ci-only-secret-of-adequate-length' \
+            --data-urlencode 'code=12345' \
+            http://127.0.0.1:5082/hokmnameh/modirhokm/login)" = 302
 
   database-migrations:
     name: PostgreSQL migration contract
@@ -144,7 +153,7 @@ jobs:
           ./deploy/scripts/migrate.sh
           ./deploy/scripts/migrate.sh
           docker compose exec -T postgres sh -c \
-            'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atqc "SELECT count(*) FROM public.schema_migrations"' | grep -qx '7'
+            'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atqc "SELECT count(*) FROM public.schema_migrations"' | grep -qx '8'
           docker compose exec -T postgres sh -c \
             'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atqc "SELECT count(*) FROM public.accounts"' | grep -qx '0'
       - name: Reject an edited migration checksum
@@ -221,6 +230,10 @@ jobs:
           set -euo pipefail
           curl -fsS http://127.0.0.1:5080/hokmnameh/ \
             | python3 -c 'import sys; assert "<title>حکمنامه" in sys.stdin.read()'
+          curl -fsS http://127.0.0.1:5080/hokmnameh/modirhokm/ | grep -q 'ورود غیرفعال است'
+          test "$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
+            --data-urlencode 'secret=any' --data-urlencode 'code=12345' \
+            http://127.0.0.1:5080/hokmnameh/modirhokm/login)" = 503
           curl -fsS http://127.0.0.1:5080/hokmnameh/swagger/v1/swagger.json \
             | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["openapi"].startswith("3."); p=d["paths"]; assert "/hokmnameh/api/v1/identity/guest" in p and "/hokmnameh/api/v2/rooms/{roomId}/cut" in p; print("OpenAPI paths:",len(p))'
           curl -fsS http://127.0.0.1:5080/hokmnameh/swagger/index.html \
