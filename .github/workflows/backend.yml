@@ -219,6 +219,8 @@ jobs:
       - name: Verify generated OpenAPI and bundled Swagger UI
         run: |
           set -euo pipefail
+          curl -fsS http://127.0.0.1:5080/hokmnameh/ \
+            | python3 -c 'import sys; assert "<title>حکمنامه" in sys.stdin.read()'
           curl -fsS http://127.0.0.1:5080/hokmnameh/swagger/v1/swagger.json \
             | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["openapi"].startswith("3."); p=d["paths"]; assert "/hokmnameh/api/v1/identity/guest" in p and "/hokmnameh/api/v2/rooms/{roomId}/cut" in p; print("OpenAPI paths:",len(p))'
           curl -fsS http://127.0.0.1:5080/hokmnameh/swagger/index.html \

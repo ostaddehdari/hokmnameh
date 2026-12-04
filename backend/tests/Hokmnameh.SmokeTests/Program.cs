@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
+using Microsoft.Extensions.Configuration;
 
 void Assert(bool condition, string name) { if (!condition) throw new Exception("FAILED: " + name); Console.WriteLine("PASS: " + name); }
 void AssertRuleError(Action action, string name)
@@ -19,6 +20,26 @@ void AssertCutError(Action action, string code, int status)
     {
         Assert(e.Code == code && e.StatusCode == status, "typed cut error " + code);
     }
+}
+var patternHandler = new PatternCaptureHandler();
+using (var http = new HttpClient(patternHandler))
+{
+    var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>
+    {
+        ["Hokm:IpPanel:ApiKey"] = "ci-secret-not-real",
+        ["Hokm:IpPanel:FromNumber"] = "+983000505",
+        ["Hokm:IpPanel:PatternCode"] = "ci-pattern",
+        ["Hokm:IpPanel:CodeVariable"] = "verify_code"
+    }).Build();
+    var sender = new IpPanelPatternSender(http, config);
+    await sender.SendAsync("+12025550123", "123456", CancellationToken.None);
+    using var payload = JsonDocument.Parse(patternHandler.Body);
+    Assert(patternHandler.Uri == "https://edge.ippanel.com/v1/api/send" &&
+        patternHandler.Authorization == "ci-secret-not-real" &&
+        payload.RootElement.GetProperty("sending_type").GetString() == "pattern" &&
+        payload.RootElement.GetProperty("recipients")[0].GetString() == "+12025550123" &&
+        payload.RootElement.GetProperty("params").GetProperty("verify_code").GetString() == "123456",
+        "IPPanel pattern adapter sends one recipient and configured code variable");
 }
 Assert(DevPhoneAuth.Normalize("09123456789") == "+989123456789" &&
     DevPhoneAuth.Normalize("+989123456789") == "+989123456789" &&
@@ -44,6 +65,13 @@ Assert(StarterAvatarId.ParseOrDefault("avatar-08") == 8 &&
     StarterAvatarId.ParseOrDefault(null!) == 1 &&
     StarterAvatarId.ParseOrDefault("avatar-99") == 1,
     "Unity profile avatar falls back safely for malformed or missing IDs");
+Assert(ProfileHudText.Nickname(null!,true) == "مهمان" &&
+    ProfileHudText.Nickname("آزمایش حکم",true) == "آزمایش حکم" &&
+    ProfileHudText.Level(4,true) == "سطح 4" &&
+    ProfileHudText.Reputation(25,true) == "اعتبار 25" &&
+    ProfileHudText.Level(0,false) == "Lv 1" &&
+    ProfileHudText.Reputation(-1,false) == "Rep 0",
+    "independent HUD labels use correct RTL locale and bounded values");
 await new DisabledPhoneVerificationSender().SendAsync("+989123456789", "12345", CancellationToken.None);
 Console.WriteLine("PASS: placeholder sender completes without outbound delivery");
 foreach (var width in new[] { 280f, 320f, 504f, 1280f })
@@ -736,4 +764,19 @@ sealed class BrokenRandomNumberGenerator : RandomNumberGenerator
 {
     public override void GetBytes(byte[] data) => throw new CryptographicException("Simulated entropy failure");
     public override void GetNonZeroBytes(byte[] data) => throw new CryptographicException("Simulated entropy failure");
+}
+
+sealed class PatternCaptureHandler : HttpMessageHandler
+{
+    public string Body { get; private set; } = "";
+    public string Uri { get; private set; } = "";
+    public string Authorization { get; private set; } = "";
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        Uri = request.RequestUri?.ToString() ?? "";
+        Authorization = request.Headers.GetValues("Authorization").Single();
+        Body = await request.Content!.ReadAsStringAsync(ct);
+        return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        { Content = new StringContent("{\"meta\":{\"status\":true}}") };
+    }
 }

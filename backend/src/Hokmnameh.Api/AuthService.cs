@@ -7,6 +7,8 @@ namespace Hokmnameh.Api;
 
 public sealed record GuestIdentity(Guid AccountId, string Nickname, string AccessToken, DateTimeOffset ExpiresAt);
 public sealed record Identity(Guid AccountId, string Nickname);
+public sealed record AccountSession(Guid Id, Guid? DeviceId, DateTime CreatedAt,
+    DateTime ExpiresAt, DateTime? LastSeenAt, bool Current);
 public sealed class AuthService
 {
     private readonly string _connectionString;
@@ -76,11 +78,8 @@ public sealed class AuthService
     }
     public async Task<Identity?> ValidateAsync(HttpRequest request, CancellationToken ct)
     {
-        var authorization = request.Headers.Authorization.ToString();
-        if (!authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) return null;
-        var token = authorization.Substring(7).Trim();
-        if (token.Length < 40 || token.Length > 256) return null;
-        byte[] hash = SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token));
+        var hash = TokenHash(request);
+        if (hash == null) return null;
         await using var c = new NpgsqlConnection(_connectionString);
         await c.OpenAsync(ct);
         const string sql = """
@@ -98,11 +97,8 @@ public sealed class AuthService
 
     public async Task<bool> LogoutAsync(HttpRequest request, CancellationToken ct)
     {
-        var authorization = request.Headers.Authorization.ToString();
-        if (!authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) return false;
-        var token = authorization.Substring(7).Trim();
-        if (token.Length < 40 || token.Length > 256) return false;
-        var hash = SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token));
+        var hash = TokenHash(request);
+        if (hash == null) return false;
         await using var c = new NpgsqlConnection(_connectionString);
         await c.OpenAsync(ct);
         await using var cmd = new NpgsqlCommand("""
@@ -111,5 +107,51 @@ public sealed class AuthService
             """, c);
         cmd.Parameters.AddWithValue("hash", hash);
         return await cmd.ExecuteNonQueryAsync(ct) == 1;
+    }
+
+    public async Task<IReadOnlyList<AccountSession>> ListSessionsAsync(Guid accountId,
+        HttpRequest request, CancellationToken ct)
+    {
+        var hash = TokenHash(request) ?? throw new InvalidOperationException("Bearer required");
+        await using var c = new NpgsqlConnection(_connectionString);
+        await c.OpenAsync(ct);
+        await using var cmd = new NpgsqlCommand("""
+            SELECT id,device_id,created_at,expires_at,last_seen_at,token_hash=@hash
+            FROM auth_sessions
+            WHERE account_id=@account AND revoked_at IS NULL AND expires_at>now()
+            ORDER BY (token_hash=@hash) DESC,created_at DESC,id DESC LIMIT 100
+            """, c);
+        cmd.Parameters.AddWithValue("account", accountId);
+        cmd.Parameters.AddWithValue("hash", hash);
+        var sessions = new List<AccountSession>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            sessions.Add(new AccountSession(reader.GetGuid(0),
+                reader.IsDBNull(1) ? null : reader.GetGuid(1), reader.GetDateTime(2),
+                reader.GetDateTime(3), reader.IsDBNull(4) ? null : reader.GetDateTime(4),
+                reader.GetBoolean(5)));
+        return sessions;
+    }
+
+    public async Task<bool> RevokeSessionAsync(Guid accountId, Guid sessionId, CancellationToken ct)
+    {
+        await using var c = new NpgsqlConnection(_connectionString);
+        await c.OpenAsync(ct);
+        await using var cmd = new NpgsqlCommand("""
+            UPDATE auth_sessions SET revoked_at=now(),revoked_reason='user-session-revoke'
+            WHERE id=@session AND account_id=@account AND revoked_at IS NULL AND expires_at>now()
+            """, c);
+        cmd.Parameters.AddWithValue("session", sessionId);
+        cmd.Parameters.AddWithValue("account", accountId);
+        return await cmd.ExecuteNonQueryAsync(ct) == 1;
+    }
+
+    private static byte[]? TokenHash(HttpRequest request)
+    {
+        var authorization = request.Headers.Authorization.ToString();
+        if (!authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) return null;
+        var token = authorization.Substring(7).Trim();
+        if (token.Length < 40 || token.Length > 256) return null;
+        return SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token));
     }
 }
