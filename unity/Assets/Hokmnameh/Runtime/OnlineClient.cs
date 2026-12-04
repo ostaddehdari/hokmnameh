@@ -75,21 +75,51 @@ namespace Hokmnameh.Unity
             _runner.StartCoroutine(Request("POST", "/api/v1/identity/dev-phone/verify",
                 JsonUtility.ToJson(body), data =>
                 {
-                    var identity = JsonUtility.FromJson<OnlineGuest>(data);
-                    if (identity == null || string.IsNullOrWhiteSpace(identity.accountId) ||
-                        string.IsNullOrWhiteSpace(identity.accessToken))
-                        throw new FormatException("Phone identity is incomplete");
-                    if (!string.IsNullOrEmpty(_accountId) && identity.accountId != _accountId)
-                        throw new FormatException("Phone verification changed the guest account");
-                    _phoneChallenge = null;
-                    _hudRefresh.Reset();
-                    Profile = null; Progress = null; Reputation = null;
-                    _accountId = identity.accountId;
-                    _token = identity.accessToken;
-                    Status = "Dev phone signed in as " + identity.nickname;
-                    RefreshProfile();
-                    RefreshHud();
+                    ApplyPhoneIdentity(data, "Demo phone verified");
                 }));
+        }
+        public void RequestPhone(string phone)
+        {
+            if (_stopped) return;
+            if (!Uri.TryCreate(_baseUrl, UriKind.Absolute, out var uri) ||
+                uri.Scheme != Uri.UriSchemeHttps)
+            { Status = "Verified phone needs an HTTPS API"; return; }
+            _phoneChallenge = null;
+            _runner.StartCoroutine(Request("POST", "/api/v1/identity/phone/request",
+                JsonUtility.ToJson(new DevPhoneRequest { phone = phone }), data =>
+                {
+                    var value = JsonUtility.FromJson<DevPhoneChallenge>(data);
+                    if (value == null || string.IsNullOrWhiteSpace(value.challengeId) ||
+                        string.IsNullOrWhiteSpace(value.phone))
+                        throw new FormatException("Phone challenge is incomplete");
+                    _phoneChallenge = value;
+                    Status = "Verification code sent. Check your SMS.";
+                }));
+        }
+        public void VerifyPhone(string code)
+        {
+            if (_stopped || _phoneChallenge == null) return;
+            _runner.StartCoroutine(Request("POST", "/api/v1/identity/phone/verify",
+                JsonUtility.ToJson(new DevPhoneVerify { challengeId = _phoneChallenge.challengeId,
+                    phone = _phoneChallenge.phone, code = code }),
+                data => ApplyPhoneIdentity(data, "Phone verified")));
+        }
+        private void ApplyPhoneIdentity(string data, string status)
+        {
+            var identity = JsonUtility.FromJson<OnlineGuest>(data);
+            if (identity == null || string.IsNullOrWhiteSpace(identity.accountId) ||
+                string.IsNullOrWhiteSpace(identity.accessToken))
+                throw new FormatException("Phone identity is incomplete");
+            if (!string.IsNullOrEmpty(_accountId) && identity.accountId != _accountId)
+                throw new FormatException("Phone verification changed the guest account");
+            _phoneChallenge = null;
+            _hudRefresh.Reset();
+            Profile = null; Progress = null; Reputation = null;
+            _accountId = identity.accountId;
+            _token = identity.accessToken;
+            Status = status;
+            RefreshProfile();
+            RefreshHud();
         }
         public void CreateGuest(Action onReady = null)
         {
