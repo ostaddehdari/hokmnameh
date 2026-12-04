@@ -36,6 +36,11 @@
       "version": "007_room_checkpoint",
       "file": "007_room_checkpoint.sql",
       "sha256": "0992186b52260ea200489e6ca40caa89d7696fd5736cdd884bbf45fb8e6742b7"
+    },
+    {
+      "version": "008_admin_ip_panel_settings",
+      "file": "008_admin_ip_panel_settings.sql",
+      "sha256": "894fe07c73b64868947b9dc25da105adf796b685e052b1a651dbf3628fb73a95"
     }
   ]
 }

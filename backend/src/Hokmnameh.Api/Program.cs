@@ -50,6 +50,8 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<AuthService>();
 builder.Services.AddSingleton<IPhoneVerificationSender, DisabledPhoneVerificationSender>();
 builder.Services.AddSingleton<DevPhoneAuth>();
+builder.Services.AddSingleton<AdminPortal>();
+builder.Services.AddSingleton<AdminSettingsStore>();
 builder.Services.AddSingleton(sp => new PlayerProfileService(sp.GetRequiredService<IConfiguration>()
     .GetConnectionString("Postgres") ?? throw new InvalidOperationException("PostgreSQL required")));
 builder.Services.AddSingleton(sp => new XpLedger(sp.GetRequiredService<IConfiguration>()
@@ -77,6 +79,10 @@ builder.Services.AddRateLimiter(options =>
         FixedWindow(RatePartition(context), 120, TimeSpan.FromMinutes(1)));
     options.AddPolicy("websocket-connect", context =>
         FixedWindow(RatePartition(context), 20, TimeSpan.FromMinutes(1)));
+    options.AddPolicy("admin-login", context =>
+        FixedWindow(RatePartition(context), 5, TimeSpan.FromMinutes(15)));
+    options.AddPolicy("admin-write", context =>
+        FixedWindow(RatePartition(context), 10, TimeSpan.FromMinutes(15)));
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.OnRejected = async (context, cancellationToken) =>
     {
@@ -95,6 +101,7 @@ builder.Services.AddRateLimiter(options =>
     };
 });
 var app = builder.Build();
+app.Services.GetRequiredService<AdminPortal>().Map(app);
 app.UseForwardedHeaders();
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });
 app.UseRateLimiter();
