@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
+using NpgsqlTypes;
 
 namespace Hokmnameh.Api;
 
@@ -30,8 +31,15 @@ public sealed class AuthService
         catch { return false; }
     }
     public Task<GuestIdentity> CreateGuestAsync(CancellationToken ct) => CreateGuestAsync(ct, true);
+    public Task<GuestIdentity> CreateGuestAsync(HttpRequest request, CancellationToken ct) =>
+        CreateGuestAsync(ct, true, DeviceId(request));
     internal Task<GuestIdentity> CreateGuestAccountOnlyAsync(CancellationToken ct) => CreateGuestAsync(ct, false);
-    private async Task<GuestIdentity> CreateGuestAsync(CancellationToken ct, bool issueSession)
+    public static Guid? DeviceId(HttpRequest request)
+    {
+        var text = request.Headers["X-Hokm-Device-Id"].ToString();
+        return text.Length == 36 && Guid.TryParse(text, out var id) && id != Guid.Empty ? id : null;
+    }
+    private async Task<GuestIdentity> CreateGuestAsync(CancellationToken ct, bool issueSession, Guid? deviceId = null)
     {
         var id = Guid.NewGuid();
         var token = issueSession ? Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
@@ -67,10 +75,11 @@ public sealed class AuthService
         }
         if (issueSession)
         {
-            await using var cmd = new NpgsqlCommand("INSERT INTO auth_sessions(account_id,token_hash,expires_at) VALUES (@id,@hash,@expires)", c, tx);
+            await using var cmd = new NpgsqlCommand("INSERT INTO auth_sessions(account_id,token_hash,expires_at,device_id) VALUES (@id,@hash,@expires,@device)", c, tx);
             cmd.Parameters.AddWithValue("id", id);
             cmd.Parameters.AddWithValue("hash", SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token)));
             cmd.Parameters.AddWithValue("expires", expires);
+            cmd.Parameters.Add("device", NpgsqlDbType.Uuid).Value = (object?)deviceId ?? DBNull.Value;
             await cmd.ExecuteNonQueryAsync(ct);
         }
         await tx.CommitAsync(ct);
@@ -83,7 +92,7 @@ public sealed class AuthService
         await using var c = new NpgsqlConnection(_connectionString);
         await c.OpenAsync(ct);
         const string sql = """
-          SELECT a.id, p.nickname FROM auth_sessions s
+          SELECT a.id, p.nickname, s.id, s.last_seen_at FROM auth_sessions s
           JOIN accounts a ON a.id=s.account_id
           JOIN profiles p ON p.account_id=a.id
           WHERE s.token_hash=@hash AND s.expires_at>now() AND s.revoked_at IS NULL
@@ -92,7 +101,21 @@ public sealed class AuthService
         await using var cmd = new NpgsqlCommand(sql, c);
         cmd.Parameters.AddWithValue("hash", hash);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct) ? new Identity(reader.GetGuid(0), reader.GetString(1)) : null;
+        if (!await reader.ReadAsync(ct)) return null;
+        var identity = new Identity(reader.GetGuid(0), reader.GetString(1));
+        var sessionId = reader.GetGuid(2);
+        var stale = reader.IsDBNull(3) || reader.GetDateTime(3) < DateTime.UtcNow.AddMinutes(-5);
+        await reader.DisposeAsync();
+        if (stale)
+        {
+            await using var touch = new NpgsqlCommand("""
+                UPDATE auth_sessions SET last_seen_at=now() WHERE id=@id AND revoked_at IS NULL
+                  AND (last_seen_at IS NULL OR last_seen_at<now()-interval '5 minutes')
+                """, c);
+            touch.Parameters.AddWithValue("id", sessionId);
+            await touch.ExecuteNonQueryAsync(ct);
+        }
+        return identity;
     }
 
     public async Task<bool> LogoutAsync(HttpRequest request, CancellationToken ct)

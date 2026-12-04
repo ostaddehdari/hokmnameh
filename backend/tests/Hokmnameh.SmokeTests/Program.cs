@@ -6,6 +6,7 @@ using System.Text;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Configuration;
+using Microsoft.AspNetCore.Http;
 
 void Assert(bool condition, string name) { if (!condition) throw new Exception("FAILED: " + name); Console.WriteLine("PASS: " + name); }
 void AssertRuleError(Action action, string name)
@@ -80,9 +81,17 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     using var delivered = JsonDocument.Parse(providerCapture.Body);
     var code = delivered.RootElement.GetProperty("params").GetProperty("verify_code").GetString()!;
     Assert(code.Length == 6 && code != "12345", "production OTP is six random digits");
-    var verified = await otp.VerifyAsync(new DevPhoneVerify(challenge.ChallengeId,challenge.Phone,code),CancellationToken.None);
+    var testDevice = Guid.Parse("00000000-0000-4000-8000-000000000123");
+    var verified = await otp.VerifyAsync(new DevPhoneVerify(challenge.ChallengeId,challenge.Phone,code),testDevice,CancellationToken.None);
     Assert(verified.AccountId == prior.AccountId && verified.Nickname == challenge.Phone,
         "verified phone upgrades the guest account without changing its ID");
+    var identityRequest = new DefaultHttpContext();
+    identityRequest.Request.Headers.Authorization = "Bearer " + verified.AccessToken;
+    Assert((await accounts.ValidateAsync(identityRequest.Request,CancellationToken.None))?.AccountId == prior.AccountId,
+        "new phone session resolves to the same account");
+    var ownSessions = await accounts.ListSessionsAsync(prior.AccountId,identityRequest.Request,CancellationToken.None);
+    Assert(ownSessions.Any(x=>x.Current && x.DeviceId == testDevice && x.LastSeenAt != null),
+        "device-scoped session records throttled last access");
     try { await otp.VerifyAsync(new DevPhoneVerify(challenge.ChallengeId,challenge.Phone,code),CancellationToken.None);
         throw new Exception("FAILED: replayed OTP accepted"); }
     catch (DevPhoneException e) when (e.Code == "invalid_challenge") { }

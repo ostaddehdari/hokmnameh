@@ -28,6 +28,7 @@ namespace Hokmnameh.Unity
     {
         private readonly MonoBehaviour _runner;
         private readonly string _baseUrl;
+        private readonly string _deviceId;
         private string _token = "";
         private string _accountId = "";
         private string _roomId = "";
@@ -49,6 +50,15 @@ namespace Hokmnameh.Unity
         public OnlineClient(MonoBehaviour runner, string baseUrl)
         {
             _runner = runner; _baseUrl = baseUrl.TrimEnd('/');
+            const string deviceKey = "hokm-device-id-v1";
+            var saved = PlayerPrefs.GetString(deviceKey, "");
+            if (!Guid.TryParse(saved, out var id) || id == Guid.Empty)
+            {
+                saved = Guid.NewGuid().ToString("D");
+                PlayerPrefs.SetString(deviceKey, saved);
+                PlayerPrefs.Save();
+            }
+            _deviceId = saved;
         }
         public void RequestDevPhone(string phone)
         {
@@ -313,6 +323,7 @@ namespace Hokmnameh.Unity
                     request.SetRequestHeader("Content-Type", "application/json");
                 }
                 if (!string.IsNullOrEmpty(_token)) request.SetRequestHeader("Authorization", "Bearer " + _token);
+                request.SetRequestHeader("X-Hokm-Device-Id", _deviceId);
                 if (!string.IsNullOrEmpty(ifMatch)) request.SetRequestHeader("If-Match", ifMatch);
                 request.timeout = 12;
                 yield return request.SendWebRequest();
