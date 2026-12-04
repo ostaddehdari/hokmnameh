@@ -130,9 +130,9 @@ api.MapGet("/health/live", () => Results.Ok(new { status = "live", service = "ho
 api.MapGet("/health/ready", async (AuthService auth, CancellationToken ct) =>
     await auth.ReadyAsync(ct) ? Results.Ok(new { status = "ready" }) : Results.StatusCode(503));
 
-api.MapPost("/api/v1/identity/guest", async (AuthService auth, CancellationToken ct) =>
+api.MapPost("/api/v1/identity/guest", async (HttpRequest request, AuthService auth, CancellationToken ct) =>
 {
-    var guest = await auth.CreateGuestAsync(ct);
+    var guest = await auth.CreateGuestAsync(request, ct);
     return Results.Created("/hokmnameh/api/v1/identity/me", guest);
 }).RequireRateLimiting("auth-guest");
 
@@ -180,10 +180,10 @@ api.MapPost("/api/v1/identity/phone/request", async (HttpContext context,
     { return Results.Conflict(new { error = "phone_conflict" }); }
 }).RequireRateLimiting("auth-phone-otp-request");
 
-api.MapPost("/api/v1/identity/phone/verify", async (DevPhoneVerify body,
+api.MapPost("/api/v1/identity/phone/verify", async (HttpRequest request, DevPhoneVerify body,
     PhoneOtpAuth phone, CancellationToken ct) =>
 {
-    try { return Results.Ok(await phone.VerifyAsync(body, ct)); }
+    try { return Results.Ok(await phone.VerifyAsync(body, AuthService.DeviceId(request), ct)); }
     catch (DevPhoneException e) { return Results.Problem(title: e.Code, statusCode: e.Status); }
     catch (Npgsql.PostgresException e) when (e.SqlState == "23505")
     { return Results.Conflict(new { error = "phone_conflict" }); }

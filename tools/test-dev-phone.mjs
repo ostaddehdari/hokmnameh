@@ -2,10 +2,12 @@
 const base = process.env.HOKM_DEV_PHONE_BASE;
 if (!base?.startsWith('http://127.0.0.1:')) throw new Error('Local dev base required');
 const phone = '+12025550123'; // reserved fictional test number
+const deviceId = '00000000-0000-4000-8000-000000000456';
 async function call(path, body, token) {
   const response = await fetch(base + path, {
     method: body ? 'POST' : 'GET',
     headers: { ...(body ? {'Content-Type':'application/json'} : {}),
+      'X-Hokm-Device-Id': deviceId,
       ...(token ? {Authorization: 'Bearer ' + token} : {}) },
     body: body ? JSON.stringify(body) : undefined
   });
@@ -42,6 +44,8 @@ const guestSessions = await call('/api/v1/identity/sessions', null, guest.value.
 const original = guestSessions.value?.find(s => s.current);
 if (guestSessions.status !== 200 || !original?.id || !sessions.value.some(s => s.id === original.id))
   throw new Error('guest upgrade lost its original session');
+if (original.deviceId !== deviceId || !original.lastSeenAt)
+  throw new Error('guest device and last-seen tracking missing');
 const outsider = await call('/api/v1/identity/guest', {});
 if (outsider.status !== 201 || !outsider.value?.accessToken)
   throw new Error('second guest failed');

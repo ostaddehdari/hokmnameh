@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
+using NpgsqlTypes;
 
 namespace Hokmnameh.Api;
 
@@ -132,7 +133,10 @@ public sealed class PhoneOtpAuth(AuthService accounts, AdminSettingsStore settin
         return new DevPhoneChallenge(challenge, phone, expires);
     }
 
-    public async Task<GuestIdentity> VerifyAsync(DevPhoneVerify request, CancellationToken ct)
+    public Task<GuestIdentity> VerifyAsync(DevPhoneVerify request, CancellationToken ct) =>
+        VerifyAsync(request, null, ct);
+
+    public async Task<GuestIdentity> VerifyAsync(DevPhoneVerify request, Guid? deviceId, CancellationToken ct)
     {
         var phone = DevPhoneAuth.Normalize(request.Phone);
         if (!Regex.IsMatch(request.Code ?? "", @"^[0-9]{6}$"))
@@ -192,11 +196,12 @@ public sealed class PhoneOtpAuth(AuthService accounts, AdminSettingsStore settin
             .Replace('+', '-').Replace('/', '_');
         var expires = DateTimeOffset.UtcNow.AddDays(30);
         await using (var session = new NpgsqlCommand(
-            "INSERT INTO auth_sessions(account_id,token_hash,expires_at) VALUES (@account,@hash,@expires)", c, tx))
+            "INSERT INTO auth_sessions(account_id,token_hash,expires_at,device_id) VALUES (@account,@hash,@expires,@device)", c, tx))
         {
             session.Parameters.AddWithValue("account", accountId);
             session.Parameters.AddWithValue("hash", SHA256.HashData(Encoding.UTF8.GetBytes(token)));
             session.Parameters.AddWithValue("expires", expires);
+            session.Parameters.Add("device", NpgsqlDbType.Uuid).Value = (object?)deviceId ?? DBNull.Value;
             await session.ExecuteNonQueryAsync(ct);
         }
         await using (var consume = new NpgsqlCommand(
