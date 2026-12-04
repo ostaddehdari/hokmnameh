@@ -108,7 +108,8 @@ if (app.Configuration.GetValue<bool>("Hokm:EnableSwagger"))
     });
 }
 var api = app.MapGroup("/hokmnameh");
-api.MapGet("/", () => Results.Redirect("/hokmnameh/health/live"));
+api.MapGet("/", (IWebHostEnvironment env) => Results.File(
+    Path.Combine(env.WebRootPath, "landing.html"), "text/html; charset=utf-8"));
 api.MapGet("/health/live", () => Results.Ok(new { status = "live", service = "hokmnameh-api", version = "0.1.0" }));
 api.MapGet("/health/ready", async (AuthService auth, CancellationToken ct) =>
     await auth.ReadyAsync(ct) ? Results.Ok(new { status = "ready" }) : Results.StatusCode(503));
@@ -159,6 +160,22 @@ api.MapGet("/api/v1/identity/me", async (HttpRequest req, AuthService auth, Canc
 api.MapPost("/api/v1/identity/logout", async (HttpRequest req, AuthService auth, CancellationToken ct) =>
     await auth.LogoutAsync(req, ct) ? Results.NoContent() : Results.Unauthorized())
     .RequireRateLimiting("authenticated-command");
+
+api.MapGet("/api/v1/identity/sessions", async (HttpRequest req, AuthService auth, CancellationToken ct) =>
+{
+    var identity = await auth.ValidateAsync(req, ct);
+    return identity == null ? Results.Unauthorized() :
+        Results.Ok(await auth.ListSessionsAsync(identity.AccountId, req, ct));
+}).RequireRateLimiting("authenticated-command");
+
+api.MapDelete("/api/v1/identity/sessions/{sessionId:guid}", async (Guid sessionId,
+    HttpRequest req, AuthService auth, CancellationToken ct) =>
+{
+    var identity = await auth.ValidateAsync(req, ct);
+    if (identity == null) return Results.Unauthorized();
+    return await auth.RevokeSessionAsync(identity.AccountId, sessionId, ct) ?
+        Results.NoContent() : Results.NotFound();
+}).RequireRateLimiting("authenticated-command");
 
 api.MapGet("/api/v1/profile/progress", async (HttpRequest req, AuthService auth,
     XpLedger progress, CancellationToken ct) =>

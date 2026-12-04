@@ -34,4 +34,32 @@ if (second.status !== 200) throw new Error('second request failed');
 const login = await call(verifyPath, {challengeId:second.value.challengeId,phone,code:'12345'});
 if (login.status !== 200 || login.value.accountId !== guest.value.accountId)
   throw new Error('repeat phone login created another account');
-console.log('PASS: local-only fake phone guest upgrade, wrong code, one-time challenge and repeat login');
+const sessions = await call('/api/v1/identity/sessions', null, login.value.accessToken);
+if (sessions.status !== 200 || !Array.isArray(sessions.value) ||
+    sessions.value.length < 3 || sessions.value.filter(s => s.current).length !== 1)
+  throw new Error('active sessions or current marker are incomplete');
+const guestSessions = await call('/api/v1/identity/sessions', null, guest.value.accessToken);
+const original = guestSessions.value?.find(s => s.current);
+if (guestSessions.status !== 200 || !original?.id || !sessions.value.some(s => s.id === original.id))
+  throw new Error('guest upgrade lost its original session');
+const outsider = await call('/api/v1/identity/guest', {});
+if (outsider.status !== 201 || !outsider.value?.accessToken)
+  throw new Error('second guest failed');
+const outsiderSessions = await call('/api/v1/identity/sessions', null, outsider.value.accessToken);
+const outsiderId = outsiderSessions.value?.find(s => s.current)?.id;
+if (outsiderSessions.status !== 200 || !outsiderId ||
+    sessions.value.some(s => s.id === outsiderId))
+  throw new Error('session listing crossed accounts');
+async function revoke(id, token) {
+  return fetch(base + '/api/v1/identity/sessions/' + encodeURIComponent(id), {
+    method:'DELETE', headers:{Authorization:'Bearer ' + token}
+  });
+}
+if ((await revoke(outsiderId, login.value.accessToken)).status !== 404 ||
+    (await call('/api/v1/identity/me', null, outsider.value.accessToken)).status !== 200)
+  throw new Error('cross-account session revoke succeeded');
+if ((await revoke(original.id, login.value.accessToken)).status !== 204 ||
+    (await call('/api/v1/identity/me', null, guest.value.accessToken)).status !== 401 ||
+    (await call('/api/v1/identity/me', null, login.value.accessToken)).status !== 200)
+  throw new Error('selected session revoke did not isolate the target');
+console.log('PASS: local-only phone guest upgrade, single-use challenge, own-session list and scoped revoke');

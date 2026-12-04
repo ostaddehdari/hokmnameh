@@ -1,6 +1,7 @@
 # Hokmnameh HTTP / WebSocket API v0.1
 
 Public base path: `/hokmnameh` (`https://srun.ir/hokmnameh` after server deployment).
+The root `/hokmnameh/` serves a Persian introduction landing page. It does not collect phone numbers or claim that public player registration is available.
 When `Hokm:EnableSwagger=true`, the generated OpenAPI document is at
 `/hokmnameh/swagger/v1/swagger.json` and bundled Swagger UI is at
 `/hokmnameh/swagger/`. The document covers the implemented HTTP and WebSocket
@@ -14,6 +15,7 @@ of server deployment or production readiness.
 - `GET /api/v1/identity/me` with header `Authorization: Bearer <accessToken>` -> identity.
 - Guest tokens are long-lived (30 days) for the prototype. Store in Android keystore/secure storage in a production client, provide rotation/revocation and abuse controls before launch.
 - `POST /api/v1/identity/logout` revokes the current bearer session (204); a revoked or unknown token returns 401.
+- `GET /api/v1/identity/sessions` lists at most 100 unexpired, unrevoked sessions belonging to the bearer account, with session ID, optional device ID, timestamps and a `current` marker. It never returns token hashes. `DELETE /api/v1/identity/sessions/{sessionId}` revokes one of that account's sessions (204); an unknown or other account's ID returns 404. The revoked token immediately returns 401; no cross-account revocation is allowed. A session ID is not a hardware fingerprint.
 - `GET /api/v1/profile/progress` requires a valid bearer and returns only that account's `accountId`, `xp`, and `level`. XP is issued in the same transaction as an audited `round-closed` event for eligible human participants. Mode and total daily caps use the Tehran calendar day and the active versioned policy; ranked is disabled. No phone challenge route is active.
 - `GET /api/v1/profile` returns nickname, starter avatar ID, independent `nicknameVersion` and avatar `version` for the bearer. The aggregate `ETag` is `"avatarVersion:nicknameVersion"`; `PUT /api/v1/profile` accepts `{ "nickname": "بازیکن نو", "avatarId": "avatar-03" }` with `If-Match: "1:1"` and advances both versions in one transaction. It returns 412 on a stale edit, 428 when missing, 409 for an occupied nickname, and 400 for invalid fields. Avatar IDs are `avatar-01` through `avatar-08`. This changes no XP, currency, league or reputation.
 - Independent resources `GET /api/v1/profile/nickname`, `/avatar`, `/reputation`, `/league` each return their own `ETag: "version"`. `PUT /nickname` with `{ "nickname": "..." }` and `PUT /avatar` with `{ "avatarId": "avatar-07" }` require their own `If-Match` and advance only that domain version. Reputation and league are read-only to players; no client mutation route exists. A nickname collision returns 409; a stale field edit returns 412.
@@ -25,6 +27,10 @@ The fake phone routes are registered only when **both** `ASPNETCORE_ENVIRONMENT=
 - `POST /api/v1/identity/dev-phone/request` with `{ "phone": "09123456789" }` creates a five-minute challenge and returns `{ challengeId, phone: "+989123456789", expiresAt }`. There is an explicit `IPhoneVerificationSender` interface whose current implementation is disabled; **no SMS is sent** and no code is returned by the endpoint. Optionally supply an existing guest bearer to bind a previously unused phone to that guest account without losing its XP/profile. If the phone already belongs to another account, a different guest bearer is rejected (409) rather than silently discarding guest progress.
 - `POST /api/v1/identity/dev-phone/verify` with `{ "challengeId": "...", "phone": "09123456789", "code": "12345" }` consumes the challenge once and returns `{ accountId, nickname, accessToken, expiresAt }`. Five incorrect attempts lock that challenge; requesting a new one invalidates the previous challenge for the number. The phone becomes the account login identifier and prototype nickname. A second login to the same number without a guest bearer returns the original account; it does not create another user. Request and verify are each limited per IP to five calls in five minutes.
 - The Unity Editor menu can select **Dev phone login (local API only)** after changing the API URL to a locally running development API. Public `https://srun.ir/hokmnameh` does not expose this route. The production OTP provider, real phone ownership verification, account recovery and public release remain separate work.
+
+### IPPanel pattern integration preparation
+
+The source contains an IPPanel Edge pattern transport adapter for future real OTP delivery. It posts to the fixed provider endpoint with one E.164 recipient and the configured sender, pattern code and code-variable name. The API key must be supplied as a secret; no key, sender or pattern is committed. A CI fake HTTP handler checks request structure without sending an SMS. **No public OTP request/verify route is enabled by this adapter alone.** A server-side random challenge, delivery rate/cost controls, secure settings and live provider acceptance still gate public activation.
 
 ## Rooms
 

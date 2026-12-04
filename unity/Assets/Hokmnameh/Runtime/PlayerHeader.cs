@@ -20,25 +20,25 @@ namespace Hokmnameh.Unity
             var style=new GUIStyle(GUI.skin.label)
             { alignment=rtl ? TextAnchor.MiddleRight : TextAnchor.MiddleLeft, fontSize=17,
               padding=new RectOffset(8,8,2,2), clipping=TextClipping.Clip };
-            GUI.Label(frame,string.IsNullOrWhiteSpace(value) ? "Guest" : value,style);
+            GUI.Label(frame,ProfileHudText.Nickname(value,rtl),style);
         }
     }
     internal sealed class LevelBadge
     {
-        public void Draw(Rect frame, int value)
+        public void Draw(Rect frame, int value, bool rtl)
         {
             GUI.Box(frame,GUIContent.none);
             var style=new GUIStyle(GUI.skin.label) { alignment=TextAnchor.MiddleCenter,fontSize=16 };
-            GUI.Label(frame,"Lv " + Math.Max(1,value),style);
+            GUI.Label(frame,ProfileHudText.Level(value,rtl),style);
         }
     }
     internal sealed class ReputationBadge
     {
-        public void Draw(Rect frame, int value)
+        public void Draw(Rect frame, int value, bool rtl)
         {
             GUI.Box(frame,GUIContent.none);
             var style=new GUIStyle(GUI.skin.label) { alignment=TextAnchor.MiddleCenter,fontSize=16 };
-            GUI.Label(frame,"Rep " + Math.Max(0,value),style);
+            GUI.Label(frame,ProfileHudText.Reputation(value,rtl),style);
         }
     }
 
@@ -59,8 +59,8 @@ namespace Hokmnameh.Unity
             var number=StarterAvatarId.ParseOrDefault(avatarId);
             _avatar.Draw(At(layout.Avatar),number);
             _name.Draw(At(layout.Name),nickname,rtl);
-            _level.Draw(At(layout.Level),level);
-            _reputation.Draw(At(layout.Reputation),reputation);
+            _level.Draw(At(layout.Level),level,rtl);
+            _reputation.Draw(At(layout.Reputation),reputation,rtl);
         }
     }
 }
