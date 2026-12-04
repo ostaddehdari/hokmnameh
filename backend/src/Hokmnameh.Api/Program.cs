@@ -108,8 +108,11 @@ if (app.Configuration.GetValue<bool>("Hokm:EnableSwagger"))
     });
 }
 var api = app.MapGroup("/hokmnameh");
-api.MapGet("/", (IWebHostEnvironment env) => Results.File(
-    Path.Combine(env.WebRootPath, "landing.html"), "text/html; charset=utf-8"));
+using var landingStream = typeof(AuthService).Assembly.GetManifestResourceStream("Hokmnameh.Api.Landing")
+    ?? throw new InvalidOperationException("Landing resource missing from API image");
+using var landingReader = new StreamReader(landingStream);
+var landingHtml = landingReader.ReadToEnd();
+api.MapGet("/", () => Results.Content(landingHtml, "text/html; charset=utf-8"));
 api.MapGet("/health/live", () => Results.Ok(new { status = "live", service = "hokmnameh-api", version = "0.1.0" }));
 api.MapGet("/health/ready", async (AuthService auth, CancellationToken ct) =>
     await auth.ReadyAsync(ct) ? Results.Ok(new { status = "ready" }) : Results.StatusCode(503));
