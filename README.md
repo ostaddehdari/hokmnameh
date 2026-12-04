@@ -40,7 +40,8 @@ cp .env.example .env
 
 ## Unity
 
-Open `unity/` with Unity **6000.3.0f1** in Unity Hub. Choose `Hokmnameh > Play Prototype in Unity` to create/open the prototype scene and enter Play Mode. Android Build Support is not required for this Editor workflow. The UI is a functional placeholder IMGUI, not a finished visual game. See [`docs/qa/S03_UNITY_EDITOR_ACCEPTANCE.md`](docs/qa/S03_UNITY_EDITOR_ACCEPTANCE.md) for the current two-Work review.
+Open `unity/` with Unity **6000.3.0f1** in Unity Hub. Choose `Hokmnameh > Play Prototype in Unity` to create/open the prototype scene and enter Play Mode. The menu offers immediate offline practice and one-tap online guest bot practice. On a loopback Development API with the explicit demo flag, an existing guest may attach a demo phone while retaining the same account; the public API never enables that fixed-code route. Android Build Support is not required for this Editor workflow. The UI is a functional placeholder IMGUI, not a finished visual game. See [`docs/qa/S03_UNITY_EDITOR_ACCEPTANCE.md`](docs/qa/S03_UNITY_EDITOR_ACCEPTANCE.md) for Editor acceptance.
+
 
 ## API quickstart
 

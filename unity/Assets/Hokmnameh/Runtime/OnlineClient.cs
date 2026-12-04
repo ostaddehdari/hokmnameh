@@ -79,6 +79,8 @@ namespace Hokmnameh.Unity
                     if (identity == null || string.IsNullOrWhiteSpace(identity.accountId) ||
                         string.IsNullOrWhiteSpace(identity.accessToken))
                         throw new FormatException("Phone identity is incomplete");
+                    if (!string.IsNullOrEmpty(_accountId) && identity.accountId != _accountId)
+                        throw new FormatException("Phone verification changed the guest account");
                     _phoneChallenge = null;
                     _hudRefresh.Reset();
                     Profile = null; Progress = null; Reputation = null;
