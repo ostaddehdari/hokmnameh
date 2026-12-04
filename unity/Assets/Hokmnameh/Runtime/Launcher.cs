@@ -18,6 +18,7 @@ namespace Hokmnameh.Unity
         private OnlineClient _online;
         private string _onlineUrl = "https://srun.ir/hokmnameh";
         private bool _phoneDemo;
+        private bool _phoneReal;
         private string _phoneNumber = "";
         private string _verificationCode = "";
         private string _inviteCode = "";
@@ -131,12 +132,18 @@ namespace Hokmnameh.Unity
                 _mode = Mode.Online;
                 _online.CreateGuest();
             }
+            if (GUILayout.Button("Verified phone login (SMS)", GUILayout.Height(54)))
+            {
+                _online = new OnlineClient(this, _onlineUrl);
+                _phoneDemo = false; _phoneReal = true; _mode = Mode.Online;
+            }
             bool localDemo = DevPhoneEndpointGuard.IsLocalDevelopmentUrl(_onlineUrl);
             GUI.enabled = localDemo;
             if (GUILayout.Button("Dev phone login (local API only)", GUILayout.Height(54)))
             {
                 _online = new OnlineClient(this, _onlineUrl);
                 _phoneDemo = true;
+                _phoneReal = false;
                 _mode = Mode.Online;
             }
             GUI.enabled = true;
@@ -164,6 +171,19 @@ namespace Hokmnameh.Unity
                 !_phoneDemo && _online.Profile != null &&
                 GUILayout.Button("Attach demo phone to this guest", GUILayout.Height(44)))
                 _phoneDemo = true;
+            if (_online != null && !_phoneDemo && !_phoneReal && _online.Profile != null &&
+                GUILayout.Button("Attach verified phone to this guest", GUILayout.Height(44)))
+                _phoneReal = true;
+            if (_phoneReal)
+            {
+                GUILayout.Label("Phone number (09... or +98...)", _body);
+                _phoneNumber = GUILayout.TextField(_phoneNumber, GUILayout.Height(44));
+                if (GUILayout.Button("Send verification SMS", GUILayout.Height(44)))
+                    _online.RequestPhone(_phoneNumber);
+                _verificationCode = GUILayout.TextField(_verificationCode, GUILayout.Height(44));
+                if (GUILayout.Button("Verify SMS code", GUILayout.Height(44)))
+                    _online.VerifyPhone(_verificationCode);
+            }
             if (_phoneDemo)
             {
                 GUILayout.Label("Development only. No SMS is sent.", _body);
@@ -201,7 +221,7 @@ namespace Hokmnameh.Unity
             }
             if (!string.IsNullOrEmpty(_online?.InviteCode))
                 GUILayout.Label("Invite room code: " + _online.InviteCode, _body);
-            if (profile == null && !_phoneDemo)
+            if (profile == null && !_phoneDemo && !_phoneReal)
             {
                 GUILayout.Label("Preparing your guest profile...", _body);
                 if (GUILayout.Button("Retry connection", GUILayout.Height(44))) _online.CreateGuest();
@@ -287,7 +307,8 @@ namespace Hokmnameh.Unity
             _host?.Dispose(); _host = null;
             _client?.Dispose(); _client = null;
             _online?.Stop(); _online = null;
-            _practice = null; _error = ""; _mode = Mode.Menu; _phoneDemo = false;
+            _practice = null; _error = ""; _mode = Mode.Menu; _phoneDemo = false; _phoneReal = false;
+            _phoneNumber = ""; _verificationCode = "";
             _seenProfileVersion = 0;
             _seenNicknameVersion = 0;
         }

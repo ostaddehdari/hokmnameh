@@ -52,6 +52,45 @@ Assert(DevPhoneAuth.Normalize("09123456789") == "+989123456789" &&
     DevPhoneAuth.Normalize("+989123456789") == "+989123456789" &&
     DevPhoneAuth.Normalize("989123456789") == "+989123456789",
     "dev phone normalizes local and E.164 numbers");
+if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
+{
+    var otpConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>
+    {
+        ["ConnectionStrings:Postgres"] = otpDb,
+        ["Hokm:AuditKeyBase64"] = Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_KEY"),
+        ["Hokm:IpPanel:ApiKey"] = "ci-sender-not-real",
+        ["Hokm:IpPanel:FromNumber"] = "+983000505",
+        ["Hokm:IpPanel:PatternCode"] = "ci-pattern",
+        ["Hokm:IpPanel:CodeVariable"] = "verify_code"
+    }).Build();
+    var accounts = new AuthService(otpConfig);
+    var prior = await accounts.CreateGuestAsync(CancellationToken.None);
+    var providerCapture = new PatternCaptureHandler();
+    using var providerHttp = new HttpClient(providerCapture);
+    var sender = new IpPanelPatternSender(providerHttp,otpConfig);
+    var otp = new PhoneOtpAuth(accounts,new AdminSettingsStore(otpConfig),sender,otpConfig);
+    var challenge = await otp.RequestAsync("+12025550124",prior.AccountId,CancellationToken.None);
+    using var requestPayload = JsonDocument.Parse(providerCapture.Body);
+    Assert(providerCapture.Authorization == "ci-sender-not-real" &&
+        requestPayload.RootElement.GetProperty("recipients")[0].GetString() == "+12025550124",
+        "real OTP uses provider adapter and guest identity");
+    try { await otp.VerifyAsync(new DevPhoneVerify(challenge.ChallengeId,challenge.Phone,"12345"),CancellationToken.None);
+        throw new Exception("FAILED: fixed code accepted for real OTP"); }
+    catch (DevPhoneException e) when (e.Code == "invalid_code") { }
+    using var delivered = JsonDocument.Parse(providerCapture.Body);
+    var code = delivered.RootElement.GetProperty("params").GetProperty("verify_code").GetString()!;
+    Assert(code.Length == 6 && code != "12345", "production OTP is six random digits");
+    var verified = await otp.VerifyAsync(new DevPhoneVerify(challenge.ChallengeId,challenge.Phone,code),CancellationToken.None);
+    Assert(verified.AccountId == prior.AccountId && verified.Nickname == challenge.Phone,
+        "verified phone upgrades the guest account without changing its ID");
+    try { await otp.VerifyAsync(new DevPhoneVerify(challenge.ChallengeId,challenge.Phone,code),CancellationToken.None);
+        throw new Exception("FAILED: replayed OTP accepted"); }
+    catch (DevPhoneException e) when (e.Code == "invalid_challenge") { }
+    try { await otp.RequestAsync(challenge.Phone,null,CancellationToken.None);
+        throw new Exception("FAILED: cooldown bypass accepted"); }
+    catch (DevPhoneException e) when (e.Code == "sms_rate_limited") { }
+    Console.WriteLine("PASS: mock IPPanel OTP, guest upgrade, fixed-code rejection, replay and cooldown");
+}
 try { DevPhoneAuth.Normalize("12345"); throw new Exception("FAILED: invalid phone accepted"); }
 catch (DevPhoneException e) when (e.Code == "invalid_phone")
 { Console.WriteLine("PASS: invalid phone rejected"); }

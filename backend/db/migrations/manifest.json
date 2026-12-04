@@ -46,6 +46,11 @@
       "version": "009_admin_otp_phone",
       "file": "009_admin_otp_phone.sql",
       "sha256": "9d70e77103d8d822d933eca539ad9686266543d6766e303568f863e36724b240"
+    },
+    {
+      "version": "010_public_phone_otp",
+      "file": "010_public_phone_otp.sql",
+      "sha256": "46cfc3a805115febe5c1c0c5424dbf5e7db37c191f8882f9cb5ce09b69a5f480"
     }
   ]
 }

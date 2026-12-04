@@ -52,7 +52,8 @@ builder.Services.AddSingleton<IPhoneVerificationSender, DisabledPhoneVerificatio
 builder.Services.AddSingleton<DevPhoneAuth>();
 builder.Services.AddSingleton<AdminPortal>();
 builder.Services.AddSingleton<AdminSettingsStore>();
-builder.Services.AddHttpClient<IpPanelPatternSender>();
+builder.Services.AddHttpClient<IpPanelPatternSender>(client => client.Timeout = TimeSpan.FromSeconds(10));
+builder.Services.AddSingleton<PhoneOtpAuth>();
 builder.Services.AddSingleton(sp => new PlayerProfileService(sp.GetRequiredService<IConfiguration>()
     .GetConnectionString("Postgres") ?? throw new InvalidOperationException("PostgreSQL required")));
 builder.Services.AddSingleton(sp => new XpLedger(sp.GetRequiredService<IConfiguration>()
@@ -76,6 +77,10 @@ builder.Services.AddRateLimiter(options =>
         FixedWindow(RatePartition(context), 5, TimeSpan.FromMinutes(5)));
     options.AddPolicy("auth-phone-dev-verify", context =>
         FixedWindow(RatePartition(context), 5, TimeSpan.FromMinutes(5)));
+    options.AddPolicy("auth-phone-otp-request", context =>
+        FixedWindow(RatePartition(context), 5, TimeSpan.FromMinutes(5)));
+    options.AddPolicy("auth-phone-otp-verify", context =>
+        FixedWindow(RatePartition(context), 10, TimeSpan.FromMinutes(5)));
     options.AddPolicy("authenticated-command", context =>
         FixedWindow(RatePartition(context), 120, TimeSpan.FromMinutes(1)));
     options.AddPolicy("websocket-connect", context =>
@@ -161,6 +166,28 @@ if (DevPhoneAuth.IsEnabled(app.Environment.EnvironmentName,
         { return Results.Conflict(new { error = "phone_conflict" }); }
     }).RequireRateLimiting("auth-phone-dev-verify");
 }
+
+api.MapPost("/api/v1/identity/phone/request", async (HttpContext context,
+    DevPhoneRequest body, AuthService auth, PhoneOtpAuth phone, CancellationToken ct) =>
+{
+    try
+    {
+        var guest = await auth.ValidateAsync(context.Request, ct);
+        return Results.Ok(await phone.RequestAsync(body.Phone, guest?.AccountId, ct));
+    }
+    catch (DevPhoneException e) { return Results.Problem(title: e.Code, statusCode: e.Status); }
+    catch (Npgsql.PostgresException e) when (e.SqlState == "23505")
+    { return Results.Conflict(new { error = "phone_conflict" }); }
+}).RequireRateLimiting("auth-phone-otp-request");
+
+api.MapPost("/api/v1/identity/phone/verify", async (DevPhoneVerify body,
+    PhoneOtpAuth phone, CancellationToken ct) =>
+{
+    try { return Results.Ok(await phone.VerifyAsync(body, ct)); }
+    catch (DevPhoneException e) { return Results.Problem(title: e.Code, statusCode: e.Status); }
+    catch (Npgsql.PostgresException e) when (e.SqlState == "23505")
+    { return Results.Conflict(new { error = "phone_conflict" }); }
+}).RequireRateLimiting("auth-phone-otp-verify");
 
 api.MapGet("/api/v1/identity/me", async (HttpRequest req, AuthService auth, CancellationToken ct) =>
 {

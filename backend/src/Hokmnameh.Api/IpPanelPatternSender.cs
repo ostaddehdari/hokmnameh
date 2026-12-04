@@ -8,8 +8,7 @@ namespace Hokmnameh.Api;
 public sealed record AdminDeliverySettings(string ApiKey, string FromNumber, string PatternCode,
     string CodeVariable, string AdminPhone);
 
-// Provider adapter. Public OTP routes remain disabled until a separately reviewed
-// challenge service and operator-supplied secrets are ready; never send fixed demo codes.
+// Provider adapter. Never send fixed demo codes through this service.
 public sealed class IpPanelPatternSender(HttpClient client, IConfiguration config)
 {
     private static readonly Uri Endpoint = new("https://edge.ippanel.com/v1/api/send");
@@ -26,6 +25,10 @@ public sealed class IpPanelPatternSender(HttpClient client, IConfiguration confi
     public Task SendWithSettingsAsync(AdminDeliverySettings settings, string verificationCode, CancellationToken ct) =>
         SendAsync(settings.AdminPhone, verificationCode, settings.ApiKey, settings.FromNumber,
             settings.PatternCode, settings.CodeVariable, ct);
+
+    public Task SendToAsync(AdminDeliverySettings settings, string phone, string verificationCode,
+        CancellationToken ct) => SendAsync(phone, verificationCode, settings.ApiKey,
+            settings.FromNumber, settings.PatternCode, settings.CodeVariable, ct);
 
     private async Task SendAsync(string phone, string verificationCode, string? apiKey,
         string? sender, string? pattern, string? variable, CancellationToken ct)
