@@ -159,7 +159,7 @@ public sealed class PhoneOtpAuth(AuthService accounts, AdminSettingsStore settin
             attempts = reader.GetInt16(2);
         }
         if (attempts >= 5) throw new DevPhoneException("invalid_challenge", 400);
-        if (!CryptographicOperations.FixedTimeEquals(mac, Mac(request.ChallengeId, phone, request.Code)))
+        if (!CryptographicOperations.FixedTimeEquals(mac, Mac(request.ChallengeId, phone, request.Code ?? "")))
         {
             await using var fail = new NpgsqlCommand(
                 "UPDATE phone_challenges_v1 SET attempts=attempts+1 WHERE id=@id", c, tx);
