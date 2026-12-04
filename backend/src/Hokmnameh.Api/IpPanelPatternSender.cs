@@ -5,6 +5,9 @@ using Microsoft.Extensions.Configuration;
 
 namespace Hokmnameh.Api;
 
+public sealed record AdminDeliverySettings(string ApiKey, string FromNumber, string PatternCode,
+    string CodeVariable, string AdminPhone);
+
 // Provider adapter. Public OTP routes remain disabled until a separately reviewed
 // challenge service and operator-supplied secrets are ready; never send fixed demo codes.
 public sealed class IpPanelPatternSender(HttpClient client, IConfiguration config)
@@ -17,6 +20,16 @@ public sealed class IpPanelPatternSender(HttpClient client, IConfiguration confi
         var sender = config["Hokm:IpPanel:FromNumber"];
         var pattern = config["Hokm:IpPanel:PatternCode"];
         var variable = config["Hokm:IpPanel:CodeVariable"];
+        await SendAsync(phone, verificationCode, apiKey, sender, pattern, variable, ct);
+    }
+
+    public Task SendWithSettingsAsync(AdminDeliverySettings settings, string verificationCode, CancellationToken ct) =>
+        SendAsync(settings.AdminPhone, verificationCode, settings.ApiKey, settings.FromNumber,
+            settings.PatternCode, settings.CodeVariable, ct);
+
+    private async Task SendAsync(string phone, string verificationCode, string? apiKey,
+        string? sender, string? pattern, string? variable, CancellationToken ct)
+    {
         if (string.IsNullOrWhiteSpace(apiKey) || string.IsNullOrWhiteSpace(sender) ||
             string.IsNullOrWhiteSpace(pattern) || string.IsNullOrWhiteSpace(variable))
             throw new InvalidOperationException("IPPanel pattern settings are incomplete");
