@@ -73,13 +73,21 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
             INSERT INTO match_room_checkpoints_v1(match_id,state_version,invite_code,game_mode,
                 requires_cut,seat0,seat1,seat2,seat3,turn_deadline)
             SELECT m.id,@version,@code,@mode,@cut,@seat0,@seat1,@seat2,@seat3,@deadline
-            FROM recorded_matches m WHERE m.id=@id AND m.audit_sequence=@version
+            FROM recorded_matches m WHERE m.id=@id AND m.audit_sequence=@version AND m.game_mode=@mode
+              AND NOT EXISTS (
+                SELECT 1 FROM (VALUES (0,@seat0),(1,@seat1),(2,@seat2),(3,@seat3)) AS roster(seat,account_id)
+                LEFT JOIN match_participants p ON p.match_id=m.id AND p.seat=roster.seat
+                WHERE roster.account_id IS DISTINCT FROM p.account_id
+              )
             ON CONFLICT(match_id) DO UPDATE SET state_version=EXCLUDED.state_version,
                 invite_code=EXCLUDED.invite_code,game_mode=EXCLUDED.game_mode,
                 requires_cut=EXCLUDED.requires_cut,seat0=EXCLUDED.seat0,seat1=EXCLUDED.seat1,
                 seat2=EXCLUDED.seat2,seat3=EXCLUDED.seat3,turn_deadline=EXCLUDED.turn_deadline,
                 updated_at=now()
             WHERE match_room_checkpoints_v1.state_version<=EXCLUDED.state_version
+              AND match_room_checkpoints_v1.invite_code=EXCLUDED.invite_code
+              AND match_room_checkpoints_v1.game_mode=EXCLUDED.game_mode
+              AND match_room_checkpoints_v1.requires_cut=EXCLUDED.requires_cut
             RETURNING state_version
             """, c);
         cmd.Parameters.AddWithValue("id", checkpoint.MatchId);
@@ -105,7 +113,14 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
                    cp.seat0,cp.seat1,cp.seat2,cp.seat3,cp.turn_deadline
             FROM match_room_checkpoints_v1 cp
             JOIN recorded_matches m ON m.id=cp.match_id
-            WHERE cp.game_mode=@mode ORDER BY cp.updated_at,cp.match_id
+            WHERE cp.game_mode=@mode AND m.game_mode=cp.game_mode
+              AND m.audit_sequence=cp.state_version
+              AND NOT EXISTS (
+                SELECT 1 FROM (VALUES (0,cp.seat0),(1,cp.seat1),(2,cp.seat2),(3,cp.seat3)) AS roster(seat,account_id)
+                LEFT JOIN match_participants p ON p.match_id=cp.match_id AND p.seat=roster.seat
+                WHERE roster.account_id IS DISTINCT FROM p.account_id
+              )
+            ORDER BY cp.updated_at,cp.match_id
             """, c);
         cmd.Parameters.AddWithValue("mode", _mode);
         using var reader = cmd.ExecuteReader();

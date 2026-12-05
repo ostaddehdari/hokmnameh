@@ -17,6 +17,7 @@ namespace Hokmnameh.Unity
     [Serializable] public sealed class VersionedPlay { public int card; public string actionId; public long stateVersion; }
     [Serializable] public sealed class OnlineProfile { public string accountId; public string nickname; public string avatarId; public long version; public long nicknameVersion; }
     [Serializable] public sealed class ProfileUpdate { public string nickname; public string avatarId; }
+    [Serializable] public sealed class OnlineAcademy { public long completedRounds; public long practiceXp; public bool starterClaimed; public int starterCredit; }
     [Serializable] public sealed class OnlineProgress { public string accountId; public long xp; public int level; }
     [Serializable] public sealed class OnlineReputation { public int score; public long version; }
     [Serializable] public sealed class DevPhoneChallenge { public string challengeId; public string phone; public string expiresAt; }
@@ -42,6 +43,9 @@ namespace Hokmnameh.Unity
         public string Status { get; private set; } = "Not signed in";
         public OnlineProfile Profile { get; private set; }
         public OnlineProgress Progress { get; private set; }
+        public OnlineAcademy Academy { get; private set; }
+        public bool AcademyClaimPending { get; private set; }
+        private int _academyGeneration;
         public OnlineReputation Reputation { get; private set; }
         public OnlineState State { get; private set; }
         public string InviteCode { get; private set; } = "";
@@ -124,7 +128,7 @@ namespace Hokmnameh.Unity
                 throw new FormatException("Phone verification changed the guest account");
             _phoneChallenge = null;
             _hudRefresh.Reset();
-            Profile = null; Progress = null; Reputation = null;
+            Profile = null; Progress = null; Reputation = null; ResetAcademy();
             _accountId = identity.accountId;
             _token = identity.accessToken;
             Status = status;
@@ -151,6 +155,7 @@ namespace Hokmnameh.Unity
                 _hudRefresh.Reset();
                 Progress = null;
                 Reputation = null;
+                ResetAcademy();
                 _accountId = guest.accountId;
                 _token = guest.accessToken;
                 Status = "Signed in as " + guest.nickname;
@@ -204,6 +209,7 @@ namespace Hokmnameh.Unity
         {
             if (string.IsNullOrEmpty(_token)) return;
             _lastHudRefresh = Time.realtimeSinceStartup;
+            RefreshAcademy();
             var progressRequest = _hudRefresh.BeginProgress();
             var reputationRequest = _hudRefresh.BeginReputation();
             _runner.StartCoroutine(Request("GET", "/api/v1/profile/progress", null,
@@ -223,6 +229,42 @@ namespace Hokmnameh.Unity
                         throw new FormatException("Reputation response is incomplete");
                     Reputation = reputation;
                 }));
+        }
+        private void ResetAcademy()
+        {
+            ++_academyGeneration;
+            Academy = null;
+            AcademyClaimPending = false;
+        }
+        private void ApplyAcademy(string data)
+        {
+            var progress = JsonUtility.FromJson<OnlineAcademy>(data);
+            if (progress == null || progress.completedRounds < 0 || progress.practiceXp < 0 ||
+                (progress.starterClaimed ? progress.starterCredit != 200 : progress.starterCredit != 0))
+                throw new FormatException("Academy progress response is incomplete");
+            Academy = progress;
+        }
+        public void RefreshAcademy()
+        {
+            if (_stopped || string.IsNullOrEmpty(_token) || AcademyClaimPending) return;
+            int generation = ++_academyGeneration;
+            _runner.StartCoroutine(Request("GET", "/api/v1/academy/progress", null, data =>
+            {
+                if (generation == _academyGeneration) ApplyAcademy(data);
+            }));
+        }
+        public void ClaimAcademyStarter()
+        {
+            if (_stopped || AcademyClaimPending || Academy == null || Academy.starterClaimed ||
+                Academy.completedRounds == 0 || string.IsNullOrEmpty(_token)) return;
+            AcademyClaimPending = true;
+            int generation = ++_academyGeneration;
+            _runner.StartCoroutine(Request("POST", "/api/v1/academy/starter-credit/claim", null, data =>
+            {
+                if (generation != _academyGeneration) return;
+                AcademyClaimPending = false;
+                ApplyAcademy(data);
+            }, null, () => { if (generation == _academyGeneration) AcademyClaimPending = false; }));
         }
         public void CreateRoom(bool practice)
         {
@@ -307,8 +349,10 @@ namespace Hokmnameh.Unity
             if (incoming?.room?.id != _roomId ||
                 (incoming.snapshotProof != null && incoming.snapshotProof.stateVersion != incoming.stateVersion) ||
                 (State != null && incoming.stateVersion < State.stateVersion)) return;
+            var previousGame = State?.game;
             State = incoming;
-            if (State.game != null && (State.game.phase == 0 || State.game.phase == 3) &&
+            if (State.game != null && ((previousGame != null && previousGame.round != State.game.round) ||
+                State.game.phase == 0 || State.game.phase == 3) &&
                 Time.realtimeSinceStartup - _lastHudRefresh >= 10f) RefreshHud();
         }
         private IEnumerator Request(string method, string path, string json, Action<string> onSuccess,
@@ -349,6 +393,7 @@ namespace Hokmnameh.Unity
         public void Stop()
         {
             _stopped = true;
+            ResetAcademy();
             _hudRefresh.Reset();
             _onboarding.CompleteGuest(false);
             _onboarding.EndPractice();
