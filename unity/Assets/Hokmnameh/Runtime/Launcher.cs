@@ -166,7 +166,14 @@ namespace Hokmnameh.Unity
         {
             GUILayout.Label(_online?.Status ?? "Offline", _body);
             if (!string.IsNullOrEmpty(_online?.InviteCode))
-                GUILayout.Label(_online.TransportStatus, _body);
+            {
+                GUILayout.Label(_online.TransportStatus + " | Room: " + _online.InviteCode, _body);
+                var room = _online.State?.room;
+                if (room?.mode == "practice") DrawAcademyControls();
+                // Once seated, leave the profile/identity editor in the lobby so
+                // practice cards remain visible even on a narrow safe area.
+                return;
+            }
             if (_online != null && DevPhoneEndpointGuard.IsLocalDevelopmentUrl(_onlineUrl) &&
                 !_phoneDemo && _online.Profile != null &&
                 GUILayout.Button("Attach demo phone to this guest", GUILayout.Height(44)))
@@ -219,13 +226,12 @@ namespace Hokmnameh.Unity
                 if (GUILayout.Button("Save profile", GUILayout.Height(44)))
                     _online.SaveProfile(_nickname, "avatar-" + _avatarChoice.ToString("00"));
             }
-            if (!string.IsNullOrEmpty(_online?.InviteCode))
-                GUILayout.Label("Invite room code: " + _online.InviteCode, _body);
             if (profile == null && !_phoneDemo && !_phoneReal)
             {
                 GUILayout.Label("Preparing your guest profile...", _body);
                 if (GUILayout.Button("Retry connection", GUILayout.Height(44))) _online.CreateGuest();
             }
+            DrawAcademyControls();
             GUILayout.BeginHorizontal();
             GUI.enabled = profile != null;
             if (GUILayout.Button("Create free room", GUILayout.Height(44))) _online.CreateRoom(false);
@@ -237,6 +243,21 @@ namespace Hokmnameh.Unity
             GUI.enabled = profile != null;
             if (GUILayout.Button("Join room by code", GUILayout.Height(44))) _online.Join(_inviteCode);
             GUI.enabled = true;
+        }
+        private void DrawAcademyControls()
+        {
+            if (_online?.Academy != null)
+            {
+                var academy = _online.Academy;
+                GUILayout.Label("Academy | completed rounds: " + academy.completedRounds +
+                    " | practice XP: " + academy.practiceXp, _body);
+                GUILayout.Label(academy.starterClaimed ? "Starter credit recorded: " + academy.starterCredit :
+                    "Complete your first online practice round for one starter credit.", _body);
+                GUI.enabled = !academy.starterClaimed && academy.completedRounds > 0 && !_online.AcademyClaimPending;
+                if (GUILayout.Button("Claim one-time starter credit", GUILayout.Height(44))) _online.ClaimAcademyStarter();
+                GUI.enabled = true;
+                if (GUILayout.Button("Refresh academy progress", GUILayout.Height(36))) _online.RefreshAcademy();
+            }
         }
         private void DrawGame(GameSnapshot s)
         {

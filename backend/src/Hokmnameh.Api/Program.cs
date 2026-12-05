@@ -58,6 +58,8 @@ builder.Services.AddSingleton(sp => new PlayerProfileService(sp.GetRequiredServi
     .GetConnectionString("Postgres") ?? throw new InvalidOperationException("PostgreSQL required")));
 builder.Services.AddSingleton(sp => new XpLedger(sp.GetRequiredService<IConfiguration>()
     .GetConnectionString("Postgres") ?? throw new InvalidOperationException("PostgreSQL required")));
+builder.Services.AddSingleton(sp => new AcademyProgress(sp.GetRequiredService<IConfiguration>()
+    .GetConnectionString("Postgres") ?? throw new InvalidOperationException("PostgreSQL required")));
 builder.Services.AddSingleton<RoomDirectory>();
 builder.Services.AddHostedService<MatchTicker>();
 builder.Services.AddHealthChecks();
@@ -222,6 +224,23 @@ api.MapGet("/api/v1/profile/progress", async (HttpRequest req, AuthService auth,
     if (identity == null) return Results.Unauthorized();
     var value = await progress.ReadAsync(identity.AccountId, ct);
     return value == null ? Results.NotFound() : Results.Ok(value);
+}).RequireRateLimiting("authenticated-command");
+
+api.MapGet("/api/v1/academy/progress", async (HttpRequest req, AuthService auth,
+    AcademyProgress academy, CancellationToken ct) =>
+{
+    var identity = await auth.ValidateAsync(req, ct);
+    if (identity == null) return Results.Unauthorized();
+    return Results.Ok(await academy.ReadAsync(identity.AccountId, ct));
+}).RequireRateLimiting("authenticated-command");
+
+api.MapPost("/api/v1/academy/starter-credit/claim", async (HttpRequest req, AuthService auth,
+    AcademyProgress academy, CancellationToken ct) =>
+{
+    var identity = await auth.ValidateAsync(req, ct);
+    if (identity == null) return Results.Unauthorized();
+    var progress = await academy.ClaimAsync(identity.AccountId, ct);
+    return progress.StarterClaimed ? Results.Ok(progress) : Results.Conflict(progress);
 }).RequireRateLimiting("authenticated-command");
 
 api.MapGet("/api/v1/profile", async (HttpContext context, AuthService auth,

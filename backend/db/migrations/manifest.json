@@ -51,6 +51,11 @@
       "version": "010_public_phone_otp",
       "file": "010_public_phone_otp.sql",
       "sha256": "46cfc3a805115febe5c1c0c5424dbf5e7db37c191f8882f9cb5ce09b69a5f480"
+    },
+    {
+      "version": "011_academy_onboarding",
+      "file": "011_academy_onboarding.sql",
+      "sha256": "9c2a941d756deb085b976847bf1eacd07a1a4a02863837c171435ffa780f5fd1"
     }
   ]
 }

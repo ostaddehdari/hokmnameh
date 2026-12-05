@@ -151,6 +151,13 @@ assert.equal(resumedState.state.yourSeat, 0);
 assert.equal(resumedState.stateVersion, versionBeforePlay + 1);
 assert.equal(resumedState.state.hand.length, 12);
 resumedWs.close();
+// Model a process stop between participant registration and checkpoint update.
+// The inconsistent roster must not be advertised as an available room after restart.
+const interruptedJoin = (await request('/api/v1/rooms', tokens[0], 'POST', { mode: 'free' })).room;
+db(`INSERT INTO match_participants(match_id,account_id,seat)
+ VALUES ('${interruptedJoin.id}','${identities[1].accountId}',1)`);
+assert.equal(db(`SELECT count(*) FROM match_participants WHERE match_id='${interruptedJoin.id}'`), '2');
+assert.equal(db(`SELECT seat1 IS NULL FROM match_room_checkpoints_v1 WHERE match_id='${interruptedJoin.id}'`), 't');
 // A fresh test API process starts the long V1 round with its own rate window.
 const splitRestart = spawnSync('docker', ['compose', 'restart', 'api'], { encoding: 'utf8' });
 assert.equal(splitRestart.status, 0, 'isolated V2/V1 split restart failed');
@@ -161,6 +168,10 @@ for (let attempt = 0; attempt < 30; attempt++) {
   await new Promise(resolve => setTimeout(resolve, 200));
 }
 assert.ok(splitReady, 'API did not recover before V1 round');
+const interruptedLookup = await fetch(base + `/api/v1/rooms/${interruptedJoin.id}`, {
+  headers: { authorization: `Bearer ${tokens[0]}` }
+});
+assert.equal(interruptedLookup.status, 404, 'inconsistent durable seat roster was exposed after restart');
 const restoredCut = await request(`/api/v1/rooms/${cutRoom.id}`, tokens[0]);
 assert.equal(restoredCut.stateVersion, versionBeforePlay + 1);
 assert.equal(restoredCut.game.hand.length, 12);
@@ -354,3 +365,42 @@ assert.equal(revoked.status, 401);
 assert.equal(db(`SELECT revoked_reason FROM auth_sessions WHERE account_id='${temporary.accountId}'`), 'user-logout');
 console.log(JSON.stringify({ work: 'S02-W03/S02-W04', eventCount: Number(rows[1]),
   moves, encryptedProof: true, closedRoundVerified: true, replayVerified: true, status: 'PASS' }));
+
+// Academy: a free-game result or a practice XP row alone cannot unlock the starter credit.
+const academyPath = '/api/v1/academy/progress';
+const claimPath = '/api/v1/academy/starter-credit/claim';
+const academyBefore = await request(academyPath, tokens[0]);
+assert.equal(academyBefore.completedRounds, 0);
+assert.equal(academyBefore.starterClaimed, false);
+assert.equal((await fetch(base + claimPath, { method: 'POST' })).status, 401);
+assert.equal((await fetch(base + claimPath, { method: 'POST', headers: { authorization: `Bearer ${tokens[0]}` } })).status, 409);
+// Use the isolated, audited practice fixture above; first emulate an ineligible round,
+// then a second, eligible human round in the same practice match.
+db(`INSERT INTO round_results_v1(match_id,event_sequence,winning_team,eligible_seats)
+ VALUES ('${xpMatch}',1,0,0);
+ INSERT INTO match_events_v1(match_id,sequence,action_id,actor_seat,ruleset_version,happened_at,state_version,kind,public_value)
+ VALUES ('${xpMatch}',2,'${randomUUID()}',-1,'iranian-hokm-classic-v1',now(),2,'round-closed',2);
+ INSERT INTO round_results_v1(match_id,event_sequence,winning_team,eligible_seats)
+ VALUES ('${xpMatch}',2,0,1);`);
+const ineligibleCredit = spawnSync('docker', ['compose', 'exec', '-T', 'postgres', 'sh', '-c',
+  'exec psql -X -v ON_ERROR_STOP=1 -Atq -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"',
+  'sh', `INSERT INTO academy_starter_credits_v1(account_id,match_id,event_sequence)
+ VALUES ('${identities[0].accountId}','${xpMatch}',1)`], {encoding:'utf8'});
+assert.notEqual(ineligibleCredit.status,0,'DB must reject a starter credit for an ineligible seat');
+const unlocked = await request(academyPath,tokens[0]);
+assert.equal(unlocked.completedRounds, 1);
+assert.equal(unlocked.practiceXp, 10);
+const claims = await Promise.all(Array.from({length:4}, () => request(claimPath,tokens[0],'POST')));
+assert.ok(claims.every(x => x.starterClaimed && x.starterCredit === 200));
+assert.equal(db(`SELECT count(*)||':'||sum(amount) FROM academy_starter_credits_v1 WHERE account_id='${identities[0].accountId}'`),'1:200');
+db(`INSERT INTO match_events_v1(match_id,sequence,action_id,actor_seat,ruleset_version,happened_at,state_version,kind,public_value)
+ VALUES ('${xpMatch}',3,'${randomUUID()}',-1,'iranian-hokm-classic-v1',now(),3,'round-closed',3);
+ INSERT INTO round_results_v1(match_id,event_sequence,winning_team,eligible_seats)
+ VALUES ('${xpMatch}',3,1,1);`);
+const repeatCredit = await request(claimPath,tokens[0],'POST');
+assert.equal(repeatCredit.completedRounds,2);
+assert.equal(repeatCredit.starterCredit,200);
+assert.equal(db(`SELECT count(*) FROM academy_starter_credits_v1 WHERE account_id='${identities[0].accountId}'`),'1');
+assert.equal((await request(academyPath,tokens[1])).completedRounds,0);
+assert.equal((await request('/api/v1/profile/progress',tokens[0])).xp,initialProgress.xp);
+console.log('PASS: academy starter eligibility, account isolation, concurrent claim idempotency and zero repeat coins');

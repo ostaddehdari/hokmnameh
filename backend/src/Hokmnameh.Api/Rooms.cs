@@ -126,7 +126,8 @@ public sealed class GameRoom
         _turnDeadline = checkpoint.TurnDeadline;
         var lastRoundStart = events.ToList().FindLastIndex(e => e.Kind == "round-started");
         foreach (var e in events.Skip(lastRoundStart + 1))
-            if (e.Kind == "card-auto-played" && e.ActorSeat >= 0 && !_bots[e.ActorSeat])
+            if (e.Kind is "card-auto-played" or "trump-fallback" or "trump-staged-fallback" &&
+                e.ActorSeat >= 0 && !_bots[e.ActorSeat])
                 _humanAutoPlayed[e.ActorSeat] = true;
         // A cut fallback belongs to the current round even though it precedes round-started.
         if (lastRoundStart > 0 && events[lastRoundStart - 1].Kind == "cut-fallback")
