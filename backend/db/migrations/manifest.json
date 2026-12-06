@@ -56,6 +56,21 @@
       "version": "011_academy_onboarding",
       "file": "011_academy_onboarding.sql",
       "sha256": "9c2a941d756deb085b976847bf1eacd07a1a4a02863837c171435ffa780f5fd1"
+    },
+    {
+      "version": "012_cut_checkpoint",
+      "file": "012_cut_checkpoint.sql",
+      "sha256": "417ab361f3d244e15529f82db0d665255cafa081493b029a0ba514bf651c0ca4"
+    },
+    {
+      "version": "013_ranked_allocation",
+      "file": "013_ranked_allocation.sql",
+      "sha256": "1d7831c649c403ec3b26d97cc510a07294de9102a5e7a8ee5ead1c796edec11e"
+    },
+    {
+      "version": "014_behavior_appeals",
+      "file": "014_behavior_appeals.sql",
+      "sha256": "71e85295805420c4605a017e3c409e1a5aeea970f379de4607e23450eae5b9a1"
     }
   ]
 }

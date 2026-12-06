@@ -12,15 +12,19 @@ namespace Hokmnameh.Unity
     [Serializable] public sealed class OnlineRoom { public string id; public string code; public string mode; public int playerCount; public int phase; public bool started; public string cutPhase; public string cutDeadline; }
     [Serializable] public sealed class OnlineJoin { public OnlineRoom room; public int seat; }
     [Serializable] public sealed class OnlineProof { public long stateVersion; public string signature; }
-    [Serializable] public sealed class OnlineState { public OnlineRoom room; public GameSnapshot game; public OnlineProof snapshotProof; public long stateVersion; public bool isYourTurn; public string turnDeadline; }
-    [Serializable] public sealed class OnlinePush { public string type; public string roomId; public OnlineRoom room; public GameSnapshot state; public OnlineProof snapshotProof; public long stateVersion; public string turnDeadline; }
+    [Serializable] public sealed class OnlineState { public OnlineRoom room; public GameSnapshot game; public OnlineProof snapshotProof; public long stateVersion; public bool isYourTurn; public bool isYourCut; public string yourControl; public long controlEpoch; public string turnDeadline; }
+    [Serializable] public sealed class OnlinePush { public string type; public string roomId; public OnlineRoom room; public GameSnapshot state; public OnlineProof snapshotProof; public long stateVersion; public bool isYourCut; public bool isYourTurn; public string yourControl; public long controlEpoch; public string turnDeadline; }
     [Serializable] public sealed class VersionedTrump { public int suit; public string actionId; public long stateVersion; }
     [Serializable] public sealed class VersionedPlay { public int card; public string actionId; public long stateVersion; }
+    [Serializable] public sealed class VersionedCut { public int cutIndex; public string actionId; public long stateVersion; }
+    [Serializable] public sealed class VersionedSeatControl { public int controlEpoch; public string actionId; }
     [Serializable] public sealed class OnlineProfile { public string accountId; public string nickname; public string avatarId; public long version; public long nicknameVersion; }
     [Serializable] public sealed class ProfileUpdate { public string nickname; public string avatarId; }
     [Serializable] public sealed class OnlineAcademy { public long completedRounds; public long practiceXp; public bool starterClaimed; public int starterCredit; }
     [Serializable] public sealed class OnlineProgress { public string accountId; public long xp; public int level; }
     [Serializable] public sealed class OnlineReputation { public int score; public long version; }
+    [Serializable] public sealed class OnlineBehaviorIncident { public string matchId; public long eventSequence; public string happenedAt; public string category; public bool appealRequested; }
+    [Serializable] public sealed class OnlineBehaviorReview { public int explicitLeaveMatches; public string reviewTier; public OnlineBehaviorIncident[] incidents; }
     [Serializable] public sealed class DevPhoneChallenge { public string challengeId; public string phone; public string expiresAt; }
     [Serializable] public sealed class DevPhoneRequest { public string phone; }
     [Serializable] public sealed class DevPhoneVerify { public string challengeId; public string phone; public string code; }
@@ -55,6 +59,8 @@ namespace Hokmnameh.Unity
         public bool AcademyClaimPending { get; private set; }
         private int _academyGeneration;
         public OnlineReputation Reputation { get; private set; }
+        public OnlineBehaviorReview BehaviorReview { get; private set; }
+        public bool BehaviorPending { get; private set; }
         public OnlineState State { get; private set; }
         public string InviteCode { get; private set; } = "";
         private bool HasLiveSocket => _realtime != null && _realtime.IsConnected;
@@ -63,6 +69,8 @@ namespace Hokmnameh.Unity
         private bool CanSendRoomCommand => !_waitingForSnapshot && !_commandPending &&
             State != null && (HasLiveSocket || HasRecentHttpSnapshot);
         public bool CanTakeTurn => CanSendRoomCommand && State.isYourTurn;
+        public bool CanCut => CanSendRoomCommand && State.isYourCut && IsCutPending;
+        public bool CanChangeControl => CanSendRoomCommand && State.room.started && State.room.phase != (int)GamePhase.Finished;
         public bool AwaitingRoomState => !string.IsNullOrEmpty(_roomId) &&
             (_waitingForSnapshot || (!HasLiveSocket && !HasRecentHttpSnapshot));
         public bool IsCutPending => State?.room?.cutPhase == "CUT_PENDING";
@@ -283,6 +291,29 @@ namespace Hokmnameh.Unity
                 if (generation == _academyGeneration) ApplyAcademy(data);
             }));
         }
+        public void RefreshBehavior()
+        {
+            if (_stopped || BehaviorPending || string.IsNullOrEmpty(_token)) return;
+            BehaviorPending = true;
+            _runner.StartCoroutine(Request("GET", "/api/v1/behavior/review", null, data =>
+            {
+                BehaviorPending = false;
+                BehaviorReview = JsonUtility.FromJson<OnlineBehaviorReview>(data);
+            }, null, () => BehaviorPending = false));
+        }
+        public void AppealBehavior(OnlineBehaviorIncident incident, string reason)
+        {
+            if (_stopped || BehaviorPending || incident == null || incident.appealRequested ||
+                incident.category != "explicit-leave" || !Guid.TryParse(incident.matchId, out var match) ||
+                incident.eventSequence < 1 || (reason != "connection" && reason != "accidental" && reason != "other")) return;
+            BehaviorPending = true;
+            _runner.StartCoroutine(Request("POST", "/api/v1/behavior/appeals/" + match.ToString("D") + "/" +
+                incident.eventSequence.ToString(CultureInfo.InvariantCulture), "{\"reason\":\"" + reason + "\"}", data =>
+            {
+                BehaviorPending = false;
+                RefreshBehavior();
+            }, null, () => BehaviorPending = false));
+        }
         public void ClaimAcademyStarter()
         {
             if (_stopped || AcademyClaimPending || Academy == null || Academy.starterClaimed ||
@@ -296,10 +327,10 @@ namespace Hokmnameh.Unity
                 ApplyAcademy(data);
             }, null, () => { if (generation == _academyGeneration) AcademyClaimPending = false; }));
         }
-        public void CreateRoom(bool practice)
+        public void CreateRoom(bool practice, bool requireCut = false)
         {
-            if (string.IsNullOrEmpty(_token)) { CreateGuest(() => CreateRoom(practice)); return; }
-            _runner.StartCoroutine(Request("POST", "/api/v1/rooms",
+            if (string.IsNullOrEmpty(_token)) { CreateGuest(() => CreateRoom(practice, requireCut)); return; }
+            _runner.StartCoroutine(Request("POST", requireCut ? "/api/v2/rooms" : "/api/v1/rooms",
             "{\"mode\":\"" + (practice ? "practice" : "free") + "\"}", data =>
             {
                 SetRoom(JsonUtility.FromJson<OnlineJoin>(data));
@@ -316,10 +347,24 @@ namespace Hokmnameh.Unity
             { suit = suit, actionId = Guid.NewGuid().ToString(), stateVersion = State?.stateVersion ?? -1 }));
         public void Play(int card) => Command("/play", JsonUtility.ToJson(new VersionedPlay
             { card = card, actionId = Guid.NewGuid().ToString(), stateVersion = State?.stateVersion ?? -1 }));
-        private void Command(string suffix, string body)
+        public void Cut(int index)
+        {
+            if (!CanCut || index < 1 || index > 51) return;
+            Command("/cut", JsonUtility.ToJson(new VersionedCut { cutIndex = index,
+                actionId = Guid.NewGuid().ToString(), stateVersion = State.stateVersion }), false);
+        }
+        public void LeaveSeat() => ChangeSeatControl("/leave");
+        public void ReclaimSeat() => ChangeSeatControl("/reclaim");
+        private void ChangeSeatControl(string suffix)
+        {
+            if (!CanChangeControl || State.controlEpoch < 0 || State.controlEpoch > int.MaxValue) return;
+            Command(suffix, JsonUtility.ToJson(new VersionedSeatControl { controlEpoch = (int)State.controlEpoch,
+                actionId = Guid.NewGuid().ToString() }), false);
+        }
+        private void Command(string suffix, string body, bool requireTurn = true)
         {
             if (_stopped || string.IsNullOrEmpty(_roomId) || _commandPending) return;
-            if (!CanTakeTurn)
+            if (!CanSendRoomCommand || (requireTurn && !CanTakeTurn))
             {
                 if (CanSendRoomCommand) return;
                 Status = "Wait for the room to reconnect before playing.";
@@ -384,9 +429,8 @@ namespace Hokmnameh.Unity
                             if (connected && realtime.IsConnected && ApplyState(new OnlineState {
                                 room = push.room, game = push.state, snapshotProof = push.snapshotProof,
                                 stateVersion = push.stateVersion, turnDeadline = push.turnDeadline,
-                                isYourTurn = push.room.cutPhase != "CUT_PENDING" && push.state != null &&
-                                    ((push.state.phase == (int)GamePhase.ChoosingTrump && push.state.yourSeat == push.state.hakem) ||
-                                     (push.state.phase == (int)GamePhase.Playing && push.state.turn == push.state.yourSeat)) }))
+                                isYourCut = push.isYourCut, yourControl = push.yourControl, controlEpoch = push.controlEpoch,
+                                isYourTurn = push.isYourTurn }))
                             {
                                 _waitingForSnapshot = false;
                                 realtime.Acknowledge(push.stateVersion);

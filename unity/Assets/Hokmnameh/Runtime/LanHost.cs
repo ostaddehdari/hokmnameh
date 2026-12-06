@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Hokmnameh.Core;
@@ -12,155 +11,245 @@ using UnityEngine;
 
 namespace Hokmnameh.Unity
 {
-    // Prototype Android hotspot/LAN match authority. Does NOT require internet.
-    // Realtime socket IO is off the main thread; rules changes happen on Unity's main thread.
-    // This unencrypted LAN transport is for trusted local sessions only, not public use.
+    // Host is the sole authority. All gameplay mutations remain on the Unity main thread;
+    // bounded transport workers keep I/O, pairing and slow peers away from that thread.
     public sealed class LanHost : IDisposable
     {
         public const int Port = 37991;
         private sealed class Peer
         {
             public TcpClient Client;
-            public StreamWriter Writer;
+            public LanSecureChannel Channel;
             public int Seat;
-            public readonly object WriterGate = new object();
+            public int PendingCommands;
+            public readonly BlockingCollection<string> Outbox = new BlockingCollection<string>(16);
+            private int _closed;
+            public bool Closed => Volatile.Read(ref _closed) != 0;
             public void Send(LanPacket packet)
             {
-                lock (WriterGate) { Writer.WriteLine(JsonUtility.ToJson(packet)); Writer.Flush(); }
+                try { if (!Closed && !Outbox.TryAdd(JsonUtility.ToJson(packet))) Close(); }
+                catch (InvalidOperationException) { Close(); }
+            }
+            public void Close()
+            {
+                if (Interlocked.Exchange(ref _closed, 1) != 0) return;
+                Outbox.CompleteAdding();
+                Client.Close();
             }
         }
-        private readonly CancellationTokenSource _stop = new CancellationTokenSource();
         private readonly ConcurrentQueue<Action> _mainThread = new ConcurrentQueue<Action>();
+        private readonly ConcurrentDictionary<TcpClient, byte> _connections = new ConcurrentDictionary<TcpClient, byte>();
         private readonly Dictionary<int, Peer> _peers = new Dictionary<int, Peer>();
         private readonly HashSet<int> _lostSeats = new HashSet<int>();
+        private readonly byte[][] _seatSecrets = { null, LanSecureChannel.NewSecret(), LanSecureChannel.NewSecret(), LanSecureChannel.NewSecret() };
         private TcpListener _listener;
-        private DateTime _deadlineUtc = DateTime.UtcNow;
+        private volatile bool _disposed;
+        private DateTime _deadlineUtc = DateTime.UtcNow, _nextHeartbeatUtc = DateTime.UtcNow;
+        private long _version;
         public HokmGame Game { get; } = new HokmGame();
-        public int ConnectedPlayers { get { return _peers.Count + 1; } }
+        public int ConnectedPlayers => _peers.Count + 1;
         public string Status { get; private set; } = "Waiting for players";
+        public string GetJoinCode(int seat)
+        {
+            if (seat < 1 || seat > 3) throw new ArgumentOutOfRangeException(nameof(seat));
+            return LanSecureChannel.FormatCode(_seatSecrets[seat]);
+        }
+        public string JoinCodesLabel => "Seat 1: " + GetJoinCode(1) + "\nSeat 2: " + GetJoinCode(2) + "\nSeat 3: " + GetJoinCode(3);
 
         public void Start()
         {
+            if (_disposed || _listener != null) throw new InvalidOperationException("Host already started or closed");
             _listener = new TcpListener(IPAddress.Any, Port);
-            _listener.Start(3);
+            _listener.Start(8);
             Task.Run(AcceptLoop);
         }
 
         private async Task AcceptLoop()
         {
-            while (!_stop.IsCancellationRequested)
+            while (!_disposed)
             {
                 try
                 {
-                    TcpClient c = await _listener.AcceptTcpClientAsync();
-                    _mainThread.Enqueue(() => Register(c));
+                    var c = await _listener.AcceptTcpClientAsync();
+                    var remote = c.Client.RemoteEndPoint as IPEndPoint;
+                    if (_disposed || remote == null || !LanWire.IsLocalAddress(remote.Address) || _connections.Count >= 8)
+                    { c.Close(); continue; }
+                    if (!_connections.TryAdd(c, 0)) { c.Close(); continue; }
+                    if (_disposed) { c.Close(); _connections.TryRemove(c, out _); return; }
+                    Task.Run(() => Pair(c));
                 }
                 catch (ObjectDisposedException) { return; }
                 catch (SocketException) { return; }
             }
         }
-        private void Register(TcpClient c)
+        private void Pair(TcpClient c)
         {
-            if (_peers.Count >= 3 || Game.Round > 0) { c.Close(); return; }
-            int seat = 1;
-            while (_peers.ContainsKey(seat) && seat <= 3) seat++;
-            c.NoDelay = true;
-            var stream = c.GetStream();
-            var writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true };
-            var reader = new StreamReader(stream, Encoding.UTF8);
-            var peer = new Peer { Client = c, Writer = writer, Seat = seat };
-            _peers[seat] = peer;
-            _lostSeats.Remove(seat);
-            peer.Send(new LanPacket { type = "welcome", seat = seat, message = "LAN seat assigned" });
-            Task.Run(() => ReadLoop(peer, reader));
-            Status = "Players: " + ConnectedPlayers + "/4";
-            if (_peers.Count == 3) { Game.StartRound(0); _deadlineUtc = DateTime.UtcNow.AddSeconds(30); Publish(); }
+            bool handedOff = false;
+            try
+            {
+                c.NoDelay = true;
+                c.ReceiveTimeout = 6000; c.SendTimeout = 4000;
+                // Absolute timeout limits half-open/slow pairing attempts, even if bytes trickle in.
+                LanSecureChannel channel;
+                int seat;
+                using (var timer = new Timer(_ => c.Close(), null, 8000, Timeout.Infinite))
+                    channel = LanSecureChannel.Accept(c.GetStream(), _seatSecrets, out seat);
+                c.ReceiveTimeout = 25000;
+                var peer = new Peer { Client = c, Channel = channel, Seat = seat };
+                if (_disposed) return;
+                _mainThread.Enqueue(() => Register(peer));
+                handedOff = true;
+            }
+            catch (Exception) { /* do not expose pairing secrets or wire payloads */ }
+            finally
+            {
+                if (!handedOff) { c.Close(); _connections.TryRemove(c, out _); }
+            }
         }
-        private void ReadLoop(Peer peer, StreamReader reader)
+        private void Register(Peer peer)
+        {
+            // The HMAC proof established a specific seat; no packet may claim another seat.
+            if (_disposed || _peers.ContainsKey(peer.Seat) || Game.Round > 0)
+            { peer.Close(); _connections.TryRemove(peer.Client, out _); return; }
+            _peers[peer.Seat] = peer;
+            peer.Send(new LanPacket { type = "welcome", seat = peer.Seat, version = _version, message = "Paired LAN seat" });
+            Task.Run(() => WriteLoop(peer));
+            Task.Run(() => ReadLoop(peer));
+            Status = "Players: " + ConnectedPlayers + "/4";
+            if (_peers.Count == 3) { Game.StartRound(0); Changed(); }
+        }
+        private void WriteLoop(Peer peer)
+        {
+            try { foreach (string json in peer.Outbox.GetConsumingEnumerable()) peer.Channel.Write(json); }
+            catch (Exception) { /* closed socket, invalid frame or full queue */ }
+            finally { peer.Close(); }
+        }
+        private void ReadLoop(Peer peer)
         {
             try
             {
-                while (!_stop.IsCancellationRequested)
+                while (!_disposed && !peer.Closed)
                 {
-                    string line = reader.ReadLine();
-                    if (line == null) break;
-                    if (line.Length > 8192) break;
-                    _mainThread.Enqueue(() => Receive(peer, line));
+                    string json = peer.Channel.Read();
+                    if (Interlocked.Increment(ref peer.PendingCommands) > 24)
+                    { peer.Close(); break; }
+                    _mainThread.Enqueue(() =>
+                    {
+                        Interlocked.Decrement(ref peer.PendingCommands);
+                        Receive(peer, json);
+                    });
                 }
             }
-            catch (IOException) { }
-            catch (ObjectDisposedException) { }
-            _mainThread.Enqueue(() => Disconnect(peer));
+            catch (Exception) { /* invalid MAC, sequence, timeout or peer loss all fail closed */ }
+            finally
+            {
+                peer.Close();
+                _mainThread.Enqueue(() => Disconnect(peer));
+            }
         }
         private void Disconnect(Peer peer)
         {
+            _connections.TryRemove(peer.Client, out _);
             Peer existing;
             if (_peers.TryGetValue(peer.Seat, out existing) && ReferenceEquals(existing, peer))
             {
                 _peers.Remove(peer.Seat);
-                _lostSeats.Add(peer.Seat);
-                Status = "Seat " + peer.Seat + " left; bot takes over";
-                peer.Client.Close();
+                if (Game.Round > 0)
+                {
+                    _lostSeats.Add(peer.Seat);
+                    Status = "Seat " + peer.Seat + " left; bot takes over";
+                }
+                else Status = "Players: " + ConnectedPlayers + "/4";
             }
+            peer.Close();
         }
         private void Receive(Peer peer, string json)
         {
-            if (Game.Phase == GamePhase.Finished || Game.Round == 0) return;
+            if (_disposed || peer.Closed || !_peers.TryGetValue(peer.Seat, out var active) || !ReferenceEquals(active, peer)) return;
+            LanPacket packet;
+            try { packet = JsonUtility.FromJson<LanPacket>(json); }
+            catch (ArgumentException) { peer.Close(); return; }
+            if (packet == null) { peer.Close(); return; }
+            if (packet.type == "ping") return;
+            if (packet.type != "trump" && packet.type != "play") { peer.Close(); return; }
+            if (Game.Round == 0 || Game.Phase == GamePhase.Finished || _lostSeats.Contains(peer.Seat) ||
+                packet.version != _version || DateTime.UtcNow >= _deadlineUtc)
+            {
+                peer.Send(new LanPacket { type = "error", message = "Move expired; synchronizing" });
+                if (Game.Round > 0) SendState(peer);
+                return;
+            }
             try
             {
-                LanPacket packet = JsonUtility.FromJson<LanPacket>(json);
-                if (packet == null) return;
                 if (packet.type == "trump") Game.ChooseTrump(peer.Seat, packet.suit);
-                else if (packet.type == "play") Game.Play(peer.Seat, packet.card);
-                else return;
-                _deadlineUtc = DateTime.UtcNow.AddSeconds(30);
-                Publish();
+                else Game.Play(peer.Seat, packet.card);
+                Changed();
             }
-            catch (GameRuleException ex)
+            catch (GameRuleException)
             {
-                try { peer.Send(new LanPacket { type = "error", message = ex.Message }); } catch (IOException) { }
+                peer.Send(new LanPacket { type = "error", message = "Illegal move" });
+                SendState(peer);
             }
         }
         public void LocalChooseTrump(int suit)
         {
-            Game.ChooseTrump(0, suit); _deadlineUtc = DateTime.UtcNow.AddSeconds(30); Publish();
+            CheckLocalDeadline(); Game.ChooseTrump(0, suit); Changed();
         }
         public void LocalPlay(int card)
         {
-            Game.Play(0, card); _deadlineUtc = DateTime.UtcNow.AddSeconds(30); Publish();
+            CheckLocalDeadline(); Game.Play(0, card); Changed();
+        }
+        private void CheckLocalDeadline()
+        {
+            if (DateTime.UtcNow >= _deadlineUtc) throw new GameRuleException("Move expired");
+        }
+        private void Changed()
+        {
+            _version++;
+            _deadlineUtc = DateTime.UtcNow.AddSeconds(30);
+            Publish();
         }
         public void Pump()
         {
-            Action action;
-            while (_mainThread.TryDequeue(out action)) action();
+            if (_disposed) return;
+            // Limit work per frame; network traffic may not indefinitely postpone game timers.
+            for (int count = 0; count < 64 && _mainThread.TryDequeue(out var action); count++) action();
+            if (DateTime.UtcNow >= _nextHeartbeatUtc)
+            {
+                _nextHeartbeatUtc = DateTime.UtcNow.AddSeconds(5);
+                foreach (var peer in _peers.Values) peer.Send(new LanPacket { type = "heartbeat", message = Status });
+            }
             if (Game.Round == 0 || Game.Phase == GamePhase.Finished) return;
             if (Game.Phase == GamePhase.Waiting)
             {
-                Game.StartRound(Game.Hakem); _deadlineUtc = DateTime.UtcNow.AddSeconds(30); Publish(); return;
+                Game.StartRound(Game.Hakem); Changed(); return;
             }
             int seat = Game.Phase == GamePhase.ChoosingTrump ? Game.Hakem : Game.Turn;
             if (_lostSeats.Contains(seat) || DateTime.UtcNow >= _deadlineUtc)
             {
                 if (Game.Phase == GamePhase.ChoosingTrump) Game.ChooseTrump(seat, HokmBot.PickTrump(Game, seat));
                 else Game.Play(seat, HokmBot.ChooseCard(Game, seat));
-                _deadlineUtc = DateTime.UtcNow.AddSeconds(30); Publish();
+                Changed();
             }
         }
+        private void SendState(Peer peer) => peer.Send(new LanPacket
+        {
+            type = "state", version = _version, seat = peer.Seat,
+            state = JsonUtility.ToJson(Game.Snapshot(peer.Seat))
+        });
         private void Publish()
         {
-            foreach (Peer peer in _peers.Values)
-            {
-                try { peer.Send(new LanPacket { type = "state", state = JsonUtility.ToJson(Game.Snapshot(peer.Seat)) }); }
-                catch (IOException) { /* peer removed by reader on disconnect */ }
-            }
+            foreach (var peer in _peers.Values) SendState(peer);
         }
         public void Dispose()
         {
-            _stop.Cancel();
+            if (_disposed) return;
+            _disposed = true;
             try { _listener?.Stop(); } catch (SocketException) { }
-            foreach (Peer peer in _peers.Values) peer.Client.Close();
+            foreach (Peer peer in _peers.Values) peer.Close();
+            foreach (var c in _connections.Keys) c.Close();
             _peers.Clear();
-            _stop.Dispose();
+            _connections.Clear();
         }
     }
 }

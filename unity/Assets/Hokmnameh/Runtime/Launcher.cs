@@ -23,6 +23,10 @@ namespace Hokmnameh.Unity
         private string _verificationCode = "";
         private string _inviteCode = "";
         private string _hostIp = "192.168.43.1";
+        private string _lanJoinCode = "";
+        private float _cutIndex = 26f;
+        private bool _confirmLeave;
+        private bool _showBehavior;
         private string _error = "";
         private string _nickname = "";
         private int _avatarChoice = 1;
@@ -90,7 +94,20 @@ namespace Hokmnameh.Unity
                 {
                     DrawOnlineControls();
                 }
-                if (_mode == Mode.Host) GUILayout.Label(_host?.Status + " | Host IP: " + LocalIp(), _body);
+                if (_mode == Mode.Host)
+                {
+                    GUILayout.Label(_host?.Status + " | Host IP: " + LocalIp(), _body);
+                    if (_host != null && _host.Game.Round == 0)
+                    {
+                        GUILayout.Label("Share each private seat code only with its intended player.", _body);
+                        for (int seat = 1; seat < 4; seat++)
+                        {
+                            string code = _host.GetJoinCode(seat);
+                            if (GUILayout.Button("Copy joining code for seat " + seat + ": " + code, GUILayout.Height(44)))
+                                GUIUtility.systemCopyBuffer = code;
+                        }
+                    }
+                }
                 var snapshot = _mode == Mode.Practice ? _practice?.Snapshot(0) :
                     _mode == Mode.Host ? (_host?.Game.Round > 0 ? _host.Game.Snapshot(0) : null) :
                     _mode == Mode.Client ? _client?.Snapshot : _online?.State?.game;
@@ -150,12 +167,14 @@ namespace Hokmnameh.Unity
             if (!localDemo) GUILayout.Label("Use a local HTTP URL to enable demo phone login.", _body);
             GUILayout.Label("Enter host phone's local IPv4 address", _body);
             _hostIp = GUILayout.TextField(_hostIp, GUILayout.Height(48));
+            GUILayout.Label("Private seat joining code from the host", _body);
+            _lanJoinCode = GUILayout.TextField(_lanJoinCode, GUILayout.Height(48));
             if (GUILayout.Button("Join local game", GUILayout.Height(70)))
             {
                 try
                 {
                     _client = new LanClient(); _mode = Mode.Client;
-                    var task = _client.ConnectAsync(_hostIp);
+                    var task = _client.ConnectAsync(_hostIp, _lanJoinCode);
                     task.ContinueWith(t => { if (t.IsFaulted) Debug.LogError(t.Exception); });
                 }
                 catch (Exception e) { _error = e.Message; }
@@ -171,6 +190,35 @@ namespace Hokmnameh.Unity
                 var clock = _online.PhaseClockLabel;
                 if (!string.IsNullOrEmpty(clock)) GUILayout.Label(clock, _body);
                 var room = _online.State?.room;
+                if (room?.started == true && room.phase != (int)GamePhase.Finished)
+                {
+                    var priorEnabled = GUI.enabled;
+                    GUI.enabled = priorEnabled && _online.CanChangeControl;
+                    if (_online.State?.yourControl == "replacement-bot")
+                    {
+                        _confirmLeave = false;
+                        GUILayout.Label("Replacement bot is playing your seat.", _body);
+                        if (GUILayout.Button("Return to my seat", GUILayout.Height(42))) _online.ReclaimSeat();
+                    }
+                    else if (_confirmLeave)
+                    {
+                        GUILayout.Label("Confirm: let a bot finish your game. Returning remains possible.", _body);
+                        if (GUILayout.Button("Confirm leave / bot control", GUILayout.Height(42)))
+                        { _confirmLeave = false; _online.LeaveSeat(); }
+                        if (GUILayout.Button("Cancel", GUILayout.Height(36))) _confirmLeave = false;
+                    }
+                    else if (GUILayout.Button("Let a bot play my seat", GUILayout.Height(42))) _confirmLeave = true;
+                    GUI.enabled = priorEnabled;
+                }
+                if (_online.IsCutPending)
+                {
+                    GUILayout.Label("Cut position: " + Mathf.RoundToInt(_cutIndex), _body);
+                    var priorEnabled = GUI.enabled;
+                    GUI.enabled = priorEnabled && _online.CanCut;
+                    _cutIndex = GUILayout.HorizontalSlider(_cutIndex, 1, 51);
+                    if (GUILayout.Button("Cut the deck", GUILayout.Height(44))) _online.Cut(Mathf.RoundToInt(_cutIndex));
+                    GUI.enabled = priorEnabled;
+                }
                 if (room?.mode == "practice") DrawAcademyControls();
                 // Once seated, leave the profile/identity editor in the lobby so
                 // practice cards remain visible even on a narrow safe area.
@@ -234,6 +282,15 @@ namespace Hokmnameh.Unity
                 if (GUILayout.Button("Retry connection", GUILayout.Height(44))) _online.CreateGuest();
             }
             DrawAcademyControls();
+            if (profile != null)
+            {
+                if (GUILayout.Button(_showBehavior ? "Hide behavior review" : "View behavior review", GUILayout.Height(40)))
+                {
+                    _showBehavior = !_showBehavior;
+                    if (_showBehavior) _online.RefreshBehavior();
+                }
+                if (_showBehavior) DrawBehaviorReview();
+            }
             GUILayout.BeginHorizontal();
             GUI.enabled = profile != null;
             if (GUILayout.Button("Create free room", GUILayout.Height(44))) _online.CreateRoom(false);
@@ -241,6 +298,9 @@ namespace Hokmnameh.Unity
                 _online.StartPractice(_nickname, "avatar-" + _avatarChoice.ToString("00"));
             GUI.enabled = true;
             GUILayout.EndHorizontal();
+            GUI.enabled = profile != null;
+            if (GUILayout.Button("Create free room with cut (E-04)", GUILayout.Height(44))) _online.CreateRoom(false, true);
+            GUI.enabled = true;
             _inviteCode = GUILayout.TextField(_inviteCode, GUILayout.Height(44));
             GUI.enabled = profile != null;
             if (GUILayout.Button("Join room by code", GUILayout.Height(44))) _online.Join(_inviteCode);
@@ -261,6 +321,29 @@ namespace Hokmnameh.Unity
                 if (GUILayout.Button("Refresh academy progress", GUILayout.Height(36))) _online.RefreshAcademy();
             }
         }
+        private void DrawBehaviorReview()
+        {
+            var review = _online.BehaviorReview;
+            if (review == null) { GUILayout.Label("Loading behavior record...", _body); return; }
+            GUILayout.Label("Review: " + review.reviewTier + " | Explicit leaves: " + review.explicitLeaveMatches, _body);
+            GUILayout.Label("Connection interruptions do not increase the review tier.", _body);
+            if (review.incidents == null) return;
+            int shown = 0;
+            foreach (var incident in review.incidents)
+            {
+                if (incident == null || incident.category != "explicit-leave" || shown++ >= 5) continue;
+                GUILayout.Label(incident.happenedAt + (incident.appealRequested ? " | Review requested" : " | Explicit leave"), _body);
+                if (incident.appealRequested) continue;
+                bool enabled = GUI.enabled;
+                GUI.enabled = enabled && !_online.BehaviorPending;
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Connection issue")) _online.AppealBehavior(incident, "connection");
+                if (GUILayout.Button("Accidental")) _online.AppealBehavior(incident, "accidental");
+                if (GUILayout.Button("Other")) _online.AppealBehavior(incident, "other");
+                GUILayout.EndHorizontal();
+                GUI.enabled = enabled;
+            }
+        }
         private void DrawGame(GameSnapshot s)
         {
             bool online = _mode == Mode.Online;
@@ -273,7 +356,7 @@ namespace Hokmnameh.Unity
                         "Waiting for all four players...", _body);
                 return;
             }
-            bool canAct = !online || _online?.CanTakeTurn == true;
+            bool canAct = online ? _online?.CanTakeTurn == true : _mode != Mode.Client || _client?.CanAct == true;
             bool controlsWereEnabled = GUI.enabled;
             GUILayout.Label("Round " + s.round + " | Scores " + s.matchPoints[0] + " – " + s.matchPoints[1], _body);
             GUILayout.Label("Hakem seat: " + s.hakem + " | Trump: " + (s.trump < 0 ? "?" : ((Suit)s.trump).ToString()), _body);
@@ -345,6 +428,8 @@ namespace Hokmnameh.Unity
             _online?.Stop(); _online = null;
             _practice = null; _error = ""; _mode = Mode.Menu; _phoneDemo = false; _phoneReal = false;
             _phoneNumber = ""; _verificationCode = "";
+            _lanJoinCode = ""; _confirmLeave = false; _cutIndex = 26;
+            _showBehavior = false;
             _seenProfileVersion = 0;
             _seenNicknameVersion = 0;
         }

@@ -60,7 +60,10 @@ builder.Services.AddSingleton(sp => new XpLedger(sp.GetRequiredService<IConfigur
     .GetConnectionString("Postgres") ?? throw new InvalidOperationException("PostgreSQL required")));
 builder.Services.AddSingleton(sp => new AcademyProgress(sp.GetRequiredService<IConfiguration>()
     .GetConnectionString("Postgres") ?? throw new InvalidOperationException("PostgreSQL required")));
+builder.Services.AddSingleton(sp => new BehaviorReview(sp.GetRequiredService<IConfiguration>()
+    .GetConnectionString("Postgres") ?? throw new InvalidOperationException("PostgreSQL required")));
 builder.Services.AddSingleton<RoomDirectory>();
+builder.Services.AddRankedSessionAllocator();
 builder.Services.AddHostedService<MatchTicker>();
 builder.Services.AddHealthChecks();
 builder.Services.AddOpenApi("v1");
@@ -358,6 +361,21 @@ api.MapGet("/api/v1/profile/league", async (HttpContext context, AuthService aut
     return Results.Ok(value);
 }).RequireRateLimiting("authenticated-command");
 
+api.MapGet("/api/v1/behavior/review", async (HttpRequest req, AuthService auth, BehaviorReview review, CancellationToken ct) =>
+{
+    var identity = await auth.ValidateAsync(req,ct);
+    return identity == null ? Results.Unauthorized() : Results.Ok(await review.ReadAsync(identity.AccountId,ct));
+}).RequireRateLimiting("authenticated-command");
+
+api.MapPost("/api/v1/behavior/appeals/{matchId:guid}/{sequence:long}", async (Guid matchId, long sequence,
+    BehaviorAppealRequest body, HttpRequest req, AuthService auth, BehaviorReview review, CancellationToken ct) =>
+{
+    var identity = await auth.ValidateAsync(req,ct);
+    if (identity == null) return Results.Unauthorized();
+    if (body.Reason is not ("connection" or "accidental" or "other")) return Results.BadRequest();
+    return await review.AppealAsync(identity.AccountId,matchId,sequence,body.Reason,ct) ? Results.NoContent() : Results.NotFound();
+}).RequireRateLimiting("authenticated-command");
+
 api.MapPost("/api/v1/rooms", async (HttpRequest req, CreateRoomRequest body, AuthService auth,
     RoomDirectory rooms, CancellationToken ct) =>
 {
@@ -404,6 +422,29 @@ api.MapGet("/api/v1/rooms/{roomId:guid}", async (Guid roomId, HttpRequest req, A
 {
     var identity = await auth.ValidateAsync(req, ct);
     return identity == null ? Results.Unauthorized() : Results.Ok(rooms.Get(roomId).State(identity.AccountId));
+}).RequireRateLimiting("authenticated-command");
+
+// Explicit departure is a game command, not inferred from a socket disconnect.
+api.MapPost("/api/v2/rooms/{roomId:guid}/leave", async (Guid roomId, SeatControlRequest body, HttpRequest req,
+    AuthService auth, RoomDirectory rooms, CancellationToken ct) =>
+{
+    var identity = await auth.ValidateAsync(req, ct);
+    if (identity == null) return Results.Unauthorized();
+    var room = rooms.Get(roomId);
+    room.Leave(identity.AccountId, body);
+    await room.BroadcastAsync(ct);
+    return Results.Ok(room.State(identity.AccountId));
+}).RequireRateLimiting("authenticated-command");
+
+api.MapPost("/api/v2/rooms/{roomId:guid}/reclaim", async (Guid roomId, SeatControlRequest body, HttpRequest req,
+    AuthService auth, RoomDirectory rooms, CancellationToken ct) =>
+{
+    var identity = await auth.ValidateAsync(req, ct);
+    if (identity == null) return Results.Unauthorized();
+    var room = rooms.Get(roomId);
+    room.Reclaim(identity.AccountId, body);
+    await room.BroadcastAsync(ct);
+    return Results.Ok(room.State(identity.AccountId));
 }).RequireRateLimiting("authenticated-command");
 
 api.MapPost("/api/v1/rooms/{roomId:guid}/trump", async (Guid roomId, SetTrumpRequest body,
