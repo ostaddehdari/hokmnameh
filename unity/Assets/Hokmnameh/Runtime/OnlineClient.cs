@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Globalization;
 using System.Text;
 using Hokmnameh.Core;
 using UnityEngine;
@@ -8,11 +9,11 @@ using UnityEngine.Networking;
 namespace Hokmnameh.Unity
 {
     [Serializable] public sealed class OnlineGuest { public string accountId; public string nickname; public string accessToken; }
-    [Serializable] public sealed class OnlineRoom { public string id; public string code; public string mode; public int playerCount; public int phase; public bool started; }
+    [Serializable] public sealed class OnlineRoom { public string id; public string code; public string mode; public int playerCount; public int phase; public bool started; public string cutPhase; public string cutDeadline; }
     [Serializable] public sealed class OnlineJoin { public OnlineRoom room; public int seat; }
     [Serializable] public sealed class OnlineProof { public long stateVersion; public string signature; }
-    [Serializable] public sealed class OnlineState { public OnlineRoom room; public GameSnapshot game; public OnlineProof snapshotProof; public long stateVersion; public bool isYourTurn; }
-    [Serializable] public sealed class OnlinePush { public string type; public string roomId; public OnlineRoom room; public GameSnapshot state; public OnlineProof snapshotProof; public long stateVersion; }
+    [Serializable] public sealed class OnlineState { public OnlineRoom room; public GameSnapshot game; public OnlineProof snapshotProof; public long stateVersion; public bool isYourTurn; public string turnDeadline; }
+    [Serializable] public sealed class OnlinePush { public string type; public string roomId; public OnlineRoom room; public GameSnapshot state; public OnlineProof snapshotProof; public long stateVersion; public string turnDeadline; }
     [Serializable] public sealed class VersionedTrump { public int suit; public string actionId; public long stateVersion; }
     [Serializable] public sealed class VersionedPlay { public int card; public string actionId; public long stateVersion; }
     [Serializable] public sealed class OnlineProfile { public string accountId; public string nickname; public string avatarId; public long version; public long nicknameVersion; }
@@ -41,6 +42,7 @@ namespace Hokmnameh.Unity
         private bool _waitingForSnapshot = true;
         private float _lastHttpSnapshotAt = float.NegativeInfinity;
         private const float HttpSnapshotFreshnessSeconds = 6f;
+        private DateTimeOffset? _phaseDeadlineUtc;
         private OnlineRealtime _realtime;
         private readonly OnboardingFlow _onboarding = new OnboardingFlow();
         private readonly HudRefreshGate _hudRefresh = new HudRefreshGate();
@@ -60,6 +62,20 @@ namespace Hokmnameh.Unity
             Time.realtimeSinceStartup - _lastHttpSnapshotAt <= HttpSnapshotFreshnessSeconds;
         private bool CanSendRoomCommand => !_waitingForSnapshot && !_commandPending &&
             State != null && (HasLiveSocket || HasRecentHttpSnapshot);
+        public bool CanTakeTurn => CanSendRoomCommand && State.isYourTurn;
+        public bool AwaitingRoomState => !string.IsNullOrEmpty(_roomId) &&
+            (_waitingForSnapshot || (!HasLiveSocket && !HasRecentHttpSnapshot));
+        public bool IsCutPending => State?.room?.cutPhase == "CUT_PENDING";
+        public string PhaseClockLabel
+        {
+            get
+            {
+                if (AwaitingRoomState || !_phaseDeadlineUtc.HasValue) return "";
+                double left = (_phaseDeadlineUtc.Value - DateTimeOffset.UtcNow).TotalSeconds;
+                return (IsCutPending ? "Cut time" : "Turn time") + " (approx.): " +
+                    Math.Max(0, Math.Ceiling(left)).ToString(CultureInfo.InvariantCulture) + " s";
+            }
+        }
         public string TransportStatus => string.IsNullOrEmpty(_roomId) ? "No room" :
             _waitingForSnapshot ? "Synchronizing room..." :
             HasLiveSocket ? "Live WebSocket" :
@@ -303,8 +319,9 @@ namespace Hokmnameh.Unity
         private void Command(string suffix, string body)
         {
             if (_stopped || string.IsNullOrEmpty(_roomId) || _commandPending) return;
-            if (!CanSendRoomCommand)
+            if (!CanTakeTurn)
             {
+                if (CanSendRoomCommand) return;
                 Status = "Wait for the room to reconnect before playing.";
                 Refresh();
                 return;
@@ -335,6 +352,7 @@ namespace Hokmnameh.Unity
             InviteCode = joined.room.code;
             Status = "Room " + InviteCode + " | seat " + joined.seat;
             State = null;
+            _phaseDeadlineUtc = null;
             _realtime?.Dispose();
             _realtime = new OnlineRealtime(_baseUrl, _roomId, _token);
             Refresh();
@@ -365,9 +383,10 @@ namespace Hokmnameh.Unity
                             if (push?.type != "state" || push.roomId != _roomId || push.room?.id != _roomId) continue;
                             if (connected && realtime.IsConnected && ApplyState(new OnlineState {
                                 room = push.room, game = push.state, snapshotProof = push.snapshotProof,
-                                stateVersion = push.stateVersion,
-                                isYourTurn = push.state != null && push.state.turn == push.state.yourSeat &&
-                                    (push.state.phase == 1 || push.state.phase == 2) }))
+                                stateVersion = push.stateVersion, turnDeadline = push.turnDeadline,
+                                isYourTurn = push.room.cutPhase != "CUT_PENDING" && push.state != null &&
+                                    ((push.state.phase == (int)GamePhase.ChoosingTrump && push.state.yourSeat == push.state.hakem) ||
+                                     (push.state.phase == (int)GamePhase.Playing && push.state.turn == push.state.yourSeat)) }))
                             {
                                 _waitingForSnapshot = false;
                                 realtime.Acknowledge(push.stateVersion);
@@ -408,6 +427,12 @@ namespace Hokmnameh.Unity
                 (State != null && incoming.stateVersion < State.stateVersion)) return false;
             var previousGame = State?.game;
             State = incoming;
+            bool timedTurn = incoming.game != null && (incoming.game.phase == (int)GamePhase.ChoosingTrump ||
+                incoming.game.phase == (int)GamePhase.Playing);
+            string rawDeadline = IsCutPending ? incoming.room.cutDeadline : timedTurn ? incoming.turnDeadline : null;
+            _phaseDeadlineUtc = DateTimeOffset.TryParse(rawDeadline, CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var deadline)
+                ? deadline : (DateTimeOffset?)null;
             if (State.game != null && ((previousGame != null && previousGame.round != State.game.round) ||
                 State.game.phase == 0 || State.game.phase == 3) &&
                 Time.realtimeSinceStartup - _lastHudRefresh >= 10f) RefreshHud();

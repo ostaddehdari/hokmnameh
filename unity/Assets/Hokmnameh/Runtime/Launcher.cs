@@ -168,6 +168,8 @@ namespace Hokmnameh.Unity
             if (!string.IsNullOrEmpty(_online?.InviteCode))
             {
                 GUILayout.Label(_online.TransportStatus + " | Room: " + _online.InviteCode, _body);
+                var clock = _online.PhaseClockLabel;
+                if (!string.IsNullOrEmpty(clock)) GUILayout.Label(clock, _body);
                 var room = _online.State?.room;
                 if (room?.mode == "practice") DrawAcademyControls();
                 // Once seated, leave the profile/identity editor in the lobby so
@@ -261,7 +263,18 @@ namespace Hokmnameh.Unity
         }
         private void DrawGame(GameSnapshot s)
         {
-            if (s == null) { GUILayout.Label("Waiting for all four players...", _body); return; }
+            bool online = _mode == Mode.Online;
+            if (online && _online?.AwaitingRoomState == true)
+                GUILayout.Label("Synchronizing your seat. Moves are paused.", _body);
+            if (s == null)
+            {
+                if (!online || (_online?.State?.room != null && !_online.AwaitingRoomState))
+                    GUILayout.Label(online && _online.IsCutPending ? "Waiting for the cut..." :
+                        "Waiting for all four players...", _body);
+                return;
+            }
+            bool canAct = !online || _online?.CanTakeTurn == true;
+            bool controlsWereEnabled = GUI.enabled;
             GUILayout.Label("Round " + s.round + " | Scores " + s.matchPoints[0] + " – " + s.matchPoints[1], _body);
             GUILayout.Label("Hakem seat: " + s.hakem + " | Trump: " + (s.trump < 0 ? "?" : ((Suit)s.trump).ToString()), _body);
             GUILayout.Label("Your seat: " + s.yourSeat + " | Turn seat: " + s.turn, _body);
@@ -274,11 +287,13 @@ namespace Hokmnameh.Unity
             {
                 GUILayout.Label("Choose hokm:", _body);
                 GUILayout.BeginHorizontal();
+                GUI.enabled = controlsWereEnabled && canAct;
                 for (int i = 0; i < 4; ++i)
                 {
                     int suit = i;
                     if (GUILayout.Button(((Suit)i).ToString(), GUILayout.Height(64))) DoTrump(suit);
                 }
+                GUI.enabled = controlsWereEnabled;
                 GUILayout.EndHorizontal();
             }
             GUILayout.Label("Your cards (tap to play on your turn):", _body);
@@ -288,9 +303,9 @@ namespace Hokmnameh.Unity
                 int selected = card;
                 var label = ((Suit)HokmGame.SuitOf(card)).ToString() + " " + HokmGame.RankOf(card);
                 bool yourTurn = s.phase == (int)GamePhase.Playing && s.turn == s.yourSeat;
-                GUI.enabled = yourTurn;
+                GUI.enabled = controlsWereEnabled && yourTurn && canAct;
                 if (GUILayout.Button(label, GUILayout.Height(44))) DoPlay(selected);
-                GUI.enabled = true;
+                GUI.enabled = controlsWereEnabled;
             }
             GUILayout.EndScrollView();
             if (s.lastTrick.Length > 0) GUILayout.Label("Last trick: " + TrickString(s.lastTrick), _body);
