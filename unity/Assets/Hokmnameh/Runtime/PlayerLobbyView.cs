@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
+using Hokmnameh.Core;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -8,7 +11,11 @@ namespace Hokmnameh.Unity
     // Presentation only; Launcher owns routes, sessions and game authority.
     public sealed class PlayerLobbyView : MonoBehaviour
     {
-        private RectTransform _safe, _home, _academy;
+        private const string LanguagePreference = "Hokmnameh.Lobby.Persian";
+        private RectTransform _safe, _home, _academy, _homeFa, _academyFa;
+        private Texture2D _faAtlas;
+        private readonly Dictionary<string, RectInt> _faRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
+        private bool _persian, _buildingPersian, _academyOpen;
         private Font _font;
         private Rect _lastArea;
         private Vector2Int _lastScreen;
@@ -40,8 +47,8 @@ namespace Hokmnameh.Unity
 
         public void OpenHome()
         {
-            _home.gameObject.SetActive(true);
-            _academy.gameObject.SetActive(false);
+            _academyOpen = false;
+            ShowPage();
         }
 
         private void Build(Action<int> practice, Action onlinePractice, Action freePlay, Action tools)
@@ -62,28 +69,79 @@ namespace Hokmnameh.Unity
             var root = (RectTransform)transform;
             Paint(Place(root, "Backdrop", 0, 0, 1, 1), Ink);
             _safe = Place(root, "Safe area", 0, 0, 1, 1);
-            _home = Place(_safe, "Home", 0, 0, 1, 1);
-            _academy = Place(_safe, "Academy", 0, 0, 1, 1);
-            Title(_home, "HOKMNAMEH", "CHOOSE A TABLE");
-            Card(_home, "Academy", "PRACTICE WITH BOTS", .05f, .47f, .48f, .71f, () =>
+            BuildPages(practice, onlinePractice, freePlay, tools, false, out var home, out var academy);
+            _home = home; _academy = academy;
+            if (LoadPersianLabels())
             {
-                _home.gameObject.SetActive(false);
-                _academy.gameObject.SetActive(true);
-            });
-            Card(_home, "Free Play", "CASUAL ONLINE", .52f, .47f, .95f, .71f, freePlay);
-            Card(_home, "Ranked", "NOT OPEN YET", .05f, .19f, .48f, .43f, null);
-            Card(_home, "Sponsored", "NOT OPEN YET", .52f, .19f, .95f, .43f, null);
-            Card(_home, "Local play & options", null, .05f, .035f, .95f, .15f, tools);
-            Label(Place(_home, "Access", .06f, .72f, .94f, .78f), "No coin entry fee", Muted, 25);
-
-            Title(_academy, "ACADEMY", "PLAY AT YOUR PACE");
-            Card(_academy, "Beginner", "OFFLINE", .05f, .47f, .48f, .71f, () => practice(0));
-            Card(_academy, "Intermediate", "OFFLINE", .52f, .47f, .95f, .71f, () => practice(1));
-            Card(_academy, "Hard", "OFFLINE", .05f, .19f, .48f, .43f, () => practice(2));
-            Card(_academy, "Online practice", "ACADEMY PROGRESS", .52f, .19f, .95f, .43f, onlinePractice);
-            Card(_academy, "Back to tables", null, .05f, .035f, .95f, .15f, OpenHome);
+                BuildPages(practice, onlinePractice, freePlay, tools, true, out var homeFa, out var academyFa);
+                _homeFa = homeFa; _academyFa = academyFa;
+                _buildingPersian = false;
+                Card(_safe, "FA / EN", null, .05f, .722f, .24f, .781f, () =>
+                {
+                    _persian = !_persian;
+                    PlayerPrefs.SetInt(LanguagePreference, _persian ? 1 : 0);
+                    PlayerPrefs.Save();
+                    ShowPage();
+                });
+                _persian = PlayerPrefs.GetInt(LanguagePreference, 1) != 0;
+            }
             OpenHome();
             ApplySafeArea();
+        }
+
+        private bool LoadPersianLabels()
+        {
+            _faAtlas = Resources.Load<Texture2D>("Hokmnameh/LobbyFa");
+            var list = Resources.Load<TextAsset>("Hokmnameh/LobbyFaRects");
+            if (_faAtlas == null || list == null) return false;
+            foreach (var line in list.text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var fields = line.Split('|');
+                if (fields.Length != 5 ||
+                    !int.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out var x) ||
+                    !int.TryParse(fields[2], NumberStyles.None, CultureInfo.InvariantCulture, out var y) ||
+                    !int.TryParse(fields[3], NumberStyles.None, CultureInfo.InvariantCulture, out var w) ||
+                    !int.TryParse(fields[4], NumberStyles.None, CultureInfo.InvariantCulture, out var h) ||
+                    w <= 0 || h <= 0 || w > _faAtlas.width || h > _faAtlas.height ||
+                    x > _faAtlas.width - w || y > _faAtlas.height - h)
+                    return false;
+                _faRects[fields[0]] = new RectInt(x, y, w, h);
+            }
+            return _faRects.Count > 0;
+        }
+
+        private void ShowPage()
+        {
+            _home.gameObject.SetActive(!_persian && !_academyOpen);
+            _academy.gameObject.SetActive(!_persian && _academyOpen);
+            if (_homeFa != null) _homeFa.gameObject.SetActive(_persian && !_academyOpen);
+            if (_academyFa != null) _academyFa.gameObject.SetActive(_persian && _academyOpen);
+        }
+
+        private void BuildPages(Action<int> practice, Action onlinePractice, Action freePlay, Action tools,
+            bool persian, out RectTransform home, out RectTransform academy)
+        {
+            _buildingPersian = persian;
+            home = Place(_safe, persian ? "Home FA" : "Home EN", 0, 0, 1, 1);
+            academy = Place(_safe, persian ? "Academy FA" : "Academy EN", 0, 0, 1, 1);
+            Title(home, "HOKMNAMEH", "CHOOSE A TABLE");
+            Card(home, "Academy", "PRACTICE WITH BOTS", .05f, .47f, .48f, .71f, () =>
+            {
+                _academyOpen = true;
+                ShowPage();
+            });
+            Card(home, "Free Play", "CASUAL ONLINE", .52f, .47f, .95f, .71f, freePlay);
+            Card(home, "Ranked", "NOT OPEN YET", .05f, .19f, .48f, .43f, null);
+            Card(home, "Sponsored", "NOT OPEN YET", .52f, .19f, .95f, .43f, null);
+            Card(home, "Local play & options", null, .05f, .035f, .95f, .15f, tools);
+            Label(Place(home, "Access", .26f, .722f, .94f, .78f), "No coin entry fee", Muted, 25);
+
+            Title(academy, "ACADEMY", "PLAY AT YOUR PACE");
+            Card(academy, "Beginner", "OFFLINE", .05f, .47f, .48f, .71f, () => practice(HokmBot.Beginner));
+            Card(academy, "Intermediate", "OFFLINE", .52f, .47f, .95f, .71f, () => practice(HokmBot.Intermediate));
+            Card(academy, "Hard", "OFFLINE", .05f, .19f, .48f, .43f, () => practice(HokmBot.Hard));
+            Card(academy, "Online practice", "ACADEMY PROGRESS", .52f, .19f, .95f, .43f, onlinePractice);
+            Card(academy, "Back to tables", null, .05f, .035f, .95f, .15f, OpenHome);
         }
 
         private void Title(RectTransform page, string heading, string subheading)
@@ -107,7 +165,8 @@ namespace Hokmnameh.Unity
 
         private void Card(RectTransform parent, string title, string detail, float x0, float y0, float x1, float y1, Action action)
         {
-            var tile = Place(parent, title, x0, y0, x1, y1);
+            var tile = _buildingPersian ? Place(parent, title, 1f - x1, y0, 1f - x0, y1)
+                : Place(parent, title, x0, y0, x1, y1);
             var image = Paint(tile, Panel);
             image.raycastTarget = action != null;
             if (action != null)
@@ -126,7 +185,9 @@ namespace Hokmnameh.Unity
                 Label(Place(tile, "Action text", .05f, .1f, .95f, .9f), title, Paper, 32, FontStyle.Bold);
             else
             {
-                Paint(Place(tile, "Accent", .07f, .82f, .23f, .85f), action == null ? Muted : Brass);
+                var accent = _buildingPersian ? Place(tile, "Accent", .77f, .82f, .93f, .85f)
+                    : Place(tile, "Accent", .07f, .82f, .23f, .85f);
+                Paint(accent, action == null ? Muted : Brass);
                 Label(Place(tile, "Title", .07f, .34f, .93f, .77f), title, Paper, 40, FontStyle.Bold);
                 Label(Place(tile, "Detail", .06f, .1f, .94f, .32f), detail, Muted, 23);
             }
@@ -134,6 +195,20 @@ namespace Hokmnameh.Unity
 
         private void Label(RectTransform node, string value, Color tint, int size, FontStyle style = FontStyle.Normal)
         {
+            if (_buildingPersian && _faRects.TryGetValue(value, out var crop))
+            {
+                var label = Place(node, "Shaped Persian label", 0, 0, 1, 1);
+                var graphic = label.gameObject.AddComponent<RawImage>();
+                graphic.texture = _faAtlas;
+                graphic.uvRect = new Rect((float)crop.x / _faAtlas.width, (float)crop.y / _faAtlas.height,
+                    (float)crop.width / _faAtlas.width, (float)crop.height / _faAtlas.height);
+                graphic.color = tint;
+                graphic.raycastTarget = false;
+                var fit = label.gameObject.AddComponent<AspectRatioFitter>();
+                fit.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+                fit.aspectRatio = (float)crop.width / crop.height;
+                return;
+            }
             var text = node.gameObject.AddComponent<Text>();
             text.font = _font;
             text.text = value;
