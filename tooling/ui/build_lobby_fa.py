@@ -1,0 +1,63 @@
+"""Generate shaped Persian lobby labels with Vazirmatn v33.003 Bold and Pillow/libraqm."""
+import argparse
+import hashlib
+from pathlib import Path
+from PIL import Image, ImageDraw, ImageFont, features
+
+LABELS = {
+    "HOKMNAMEH": "حکمنامه",
+    "CHOOSE A TABLE": "زمین بازی را انتخاب کنید",
+    "Academy": "آکادمی",
+    "PRACTICE WITH BOTS": "تمرین با ربات‌ها",
+    "Free Play": "بازی آزاد",
+    "CASUAL ONLINE": "مسابقهٔ دوستانهٔ آنلاین",
+    "Ranked": "رتبه‌بندی",
+    "NOT OPEN YET": "هنوز فعال نیست",
+    "Sponsored": "تورنمنت اسپانسری",
+    "Local play & options": "بازی محلی و تنظیمات",
+    "No coin entry fee": "ورود بدون هزینهٔ سکه",
+    "ACADEMY": "آکادمی",
+    "PLAY AT YOUR PACE": "با سرعت خودتان تمرین کنید",
+    "Beginner": "مبتدی",
+    "OFFLINE": "آفلاین",
+    "Intermediate": "متوسط",
+    "Hard": "سخت",
+    "Online practice": "تمرین آنلاین",
+    "ACADEMY PROGRESS": "پیشرفت آکادمی",
+    "Back to tables": "بازگشت به زمین‌ها",
+}
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("font", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    digest = hashlib.sha256(args.font.read_bytes()).hexdigest()
+    if digest != "f635fdbea28f265de395ba83b4b1570dcf2f58d13c65469e61903b1c2d2ae723":
+        raise SystemExit("Expected the pinned upstream Vazirmatn Bold font.")
+    if not features.check_feature("raqm"):
+        raise SystemExit("Pillow with libraqm is required for Persian shaping.")
+    width, height = 1024, 512
+    atlas = Image.new("RGBA", (width, height), (255, 255, 255, 0))
+    draw = ImageDraw.Draw(atlas)
+    rows = []
+    for i, (key, text) in enumerate(LABELS.items()):
+        col, row = i % 3, i // 3
+        x, y = col * 336 + 8, row * 72 + 8
+        for size in range(52, 16, -1):
+            font = ImageFont.truetype(str(args.font), size, layout_engine=ImageFont.Layout.RAQM)
+            opts = {"font": font, "direction": "rtl", "language": "fa"}
+            l, t, r, b = draw.textbbox((0, 0), text, **opts)
+            w, h = r - l + 8, b - t + 8
+            if w <= 320 and h <= 55:
+                break
+        else:
+            raise ValueError(f"Label would exceed its atlas cell: {key}")
+        draw.text((x + 4 - l, y + 4 - t), text, fill=(255, 255, 255, 255), **opts)
+        rows.append(f"{key}|{x}|{height - y - h}|{w}|{h}")
+    args.output.mkdir(parents=True, exist_ok=True)
+    atlas.save(args.output / "LobbyFa.png", optimize=True)
+    (args.output / "LobbyFaRects.txt").write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+if __name__ == "__main__":
+    main()
