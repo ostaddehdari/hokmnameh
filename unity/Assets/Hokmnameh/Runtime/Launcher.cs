@@ -102,7 +102,7 @@ namespace Hokmnameh.Unity
                 if (_mode == Mode.Host)
                 {
                     GUILayout.Label(_host?.Status + " | Host IP: " + LocalIp(), _body);
-                    if (_host != null && _host.Game.Round == 0)
+                    if (_host != null && _host.Game.Round == 0 && _host.CutSeat < 0)
                     {
                         GUILayout.Label("Share each private seat code only with its intended player.", _body);
                         for (int seat = 1; seat < 4; seat++)
@@ -116,10 +116,36 @@ namespace Hokmnameh.Unity
                 var snapshot = _mode == Mode.Practice ? _practice?.Snapshot(0) :
                     _mode == Mode.Host ? (_host?.Game.Round > 0 ? _host.Game.Snapshot(0) : null) :
                     _mode == Mode.Client ? _client?.Snapshot : _online?.State?.game;
-                DrawGame(snapshot);
+                var cutSeat = _mode == Mode.Host ? _host?.CutSeat ?? -1 :
+                    _mode == Mode.Client ? _client?.CutSeat ?? -1 : -1;
+                if (cutSeat >= 0) DrawLanCut(cutSeat);
+                else if (_mode != Mode.Client || _client?.SessionEnded != true) DrawGame(snapshot);
             }
             if (!string.IsNullOrEmpty(_error)) GUILayout.Label(_error, _body);
             GUILayout.EndArea();
+        }
+        private void DrawLanCut(int cutSeat)
+        {
+            var localSeat = _mode == Mode.Host ? 0 : _client?.Seat ?? -1;
+            var commitment = _mode == Mode.Host ? _host?.CutCommitment : _client?.CutCommitment;
+            GUILayout.Label("Seat " + cutSeat + " cuts before the cards are dealt.", _body);
+            if (!string.IsNullOrEmpty(commitment))
+                GUILayout.Label("Round commitment: " + commitment.Substring(0, Math.Min(12, commitment.Length)), _body);
+            if (localSeat != cutSeat) return;
+            _cutIndex = GUILayout.HorizontalSlider(_cutIndex, 1, 51, GUILayout.Height(36));
+            var index = Mathf.RoundToInt(_cutIndex);
+            var prior = GUI.enabled;
+            GUI.enabled = prior && (_mode == Mode.Host ? _host?.CanCut == true : _client?.CanCut == true);
+            if (GUILayout.Button("Cut at " + index, GUILayout.Height(46)))
+            {
+                try
+                {
+                    if (_mode == Mode.Host) _host?.LocalCut(index);
+                    else _client?.SelectCut(index);
+                }
+                catch (GameRuleException e) { _error = e.Message; }
+            }
+            GUI.enabled = prior;
         }
         private void DrawMenu()
         {

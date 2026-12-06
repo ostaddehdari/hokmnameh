@@ -23,7 +23,12 @@ namespace Hokmnameh.Unity
         public int Seat { get; private set; } = -1;
         public GameSnapshot Snapshot { get; private set; }
         public string Status { get; private set; } = "Not connected";
-        public bool CanAct => _connected && !_commandPending && Snapshot != null && Snapshot.yourSeat == Seat &&
+        public int CutSeat { get; private set; } = -1;
+        public string CutCommitment { get; private set; } = "";
+        public bool CanCut => _connected && !_commandPending && CutSeat >= 0 && CutSeat == Seat;
+        public bool SessionEnded { get; private set; }
+        private int _cutRound;
+        public bool CanAct => _connected && !_commandPending && CutSeat < 0 && Snapshot != null && Snapshot.yourSeat == Seat &&
             ((Snapshot.phase == (int)GamePhase.ChoosingTrump && Snapshot.hakem == Seat) ||
              (Snapshot.phase == (int)GamePhase.Playing && Snapshot.turn == Seat));
 
@@ -102,12 +107,29 @@ namespace Hokmnameh.Unity
                         _nextPingUtc = DateTime.UtcNow;
                     }
                     else if (!_connected) throw new ArgumentException("Missing welcome");
+                    else if (p.type == "cut-state")
+                    {
+                        if (p.seat != Seat || p.version < _version) continue;
+                        if (p.cutSeat < 0 || p.cutSeat > 3 || p.round < 1 || p.commitment == null ||
+                            p.commitment.Length != 64 || (CutSeat >= 0 &&
+                            (_cutRound != p.round || CutCommitment != p.commitment || CutSeat != p.cutSeat)))
+                            throw new ArgumentException("Invalid cut state");
+                        if (Snapshot != null && p.round != Snapshot.round + 1)
+                            throw new ArgumentException("Unexpected cut round");
+                        CutSeat = p.cutSeat; CutCommitment = p.commitment; _cutRound = p.round;
+                        Snapshot = null; _version = p.version; _commandPending = false;
+                        Status = "Cut pending";
+                    }
                     else if (p.type == "state")
                     {
                         if (p.seat != Seat || p.version < _version) continue;
                         var state = JsonUtility.FromJson<GameSnapshot>(p.state);
                         if (state == null || state.yourSeat != Seat || state.ruleset != ClassicRules.ImmutableId)
                             throw new ArgumentException("Wrong seat or ruleset");
+                        if (CutSeat >= 0 && (p.version <= _version || state.round != _cutRound ||
+                            state.shuffleCommitment != CutCommitment))
+                            throw new ArgumentException("Dealt round does not match the announced commitment");
+                        CutSeat = -1; CutCommitment = ""; _cutRound = 0;
                         Snapshot = state; _version = p.version; _commandPending = false;
                         Status = "Local match synchronized";
                     }
@@ -128,6 +150,12 @@ namespace Hokmnameh.Unity
                 Queue(new LanPacket { type = "ping" });
             }
         }
+        public void SelectCut(int index)
+        {
+            if (!CanCut || index < 1 || index > 51) return;
+            if (Queue(new LanPacket { type = "cut", version = _version, cutIndex = index }))
+                _commandPending = true;
+        }
         public void ChooseTrump(int suit) { Send(new LanPacket { type = "trump", suit = suit }); }
         public void Play(int card) { Send(new LanPacket { type = "play", card = card }); }
         private void Send(LanPacket packet)
@@ -144,9 +172,12 @@ namespace Hokmnameh.Unity
         }
         private void EndSession()
         {
-            Status = Seat >= 1 ? "Host disconnected; local match ended" :
+            if (SessionEnded) return;
+            SessionEnded = true;
+            Status = Seat >= 1 ? "Host disconnected; local match ended. Start a new table to play again." :
                 "Pairing failed. Check local Wi-Fi, IP and your seat code; hotspot may isolate devices.";
             _connected = false; _commandPending = false; Snapshot = null; _version = -1; Seat = -1;
+            CutSeat = -1; CutCommitment = ""; _cutRound = 0;
         }
         public void Dispose()
         {

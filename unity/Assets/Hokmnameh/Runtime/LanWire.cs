@@ -11,6 +11,10 @@ namespace Hokmnameh.Unity
         public int seat = -1;
         public int card = -1;
         public int suit = -1;
+        public int cutIndex = -1;
+        public int cutSeat = -1;
+        public int round;
+        public string commitment = "";
         public long version = -1;
         public string state = "";
         public string message = "";
