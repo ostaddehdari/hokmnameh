@@ -1,0 +1,168 @@
+using System;
+using Hokmnameh.Core;
+using UnityEngine;
+
+namespace Hokmnameh.Unity
+{
+    // Private seat snapshot in, existing authority command callbacks out. No game state is advanced here.
+    internal sealed class MatchTableView
+    {
+        private readonly struct TurnStamp : IEquatable<TurnStamp>
+        {
+            private readonly int _round, _seat, _trick, _won0, _won1;
+            public TurnStamp(GameSnapshot s)
+            {
+                _round = s.round; _seat = s.turn; _trick = s.trick.Length;
+                _won0 = s.tricksWon[0]; _won1 = s.tricksWon[1];
+            }
+            public bool Equals(TurnStamp other) => _round == other._round && _seat == other._seat &&
+                _trick == other._trick && _won0 == other._won0 && _won1 == other._won1;
+        }
+
+        private int _selected = -1;
+        private TurnStamp _selectionTurn;
+        private GUIStyle _plain, _turn, _paper, _cardButton;
+        private static readonly string[] SuitNames = { "Spades", "Hearts", "Diamonds", "Clubs" };
+        private static readonly string[] SuitMarks = { "♠", "♥", "♦", "♣" };
+
+        public void ClearSelection() => _selected = -1;
+
+        public void Draw(GameSnapshot view, bool canAct, GUIStyle heading, Action<int> trump, Action<int> play)
+        {
+            InitStyles();
+            bool wasEnabled = GUI.enabled;
+            var phase = (GamePhase)view.phase;
+            var stamp = new TurnStamp(view);
+            bool playing = phase == GamePhase.Playing && view.turn == view.yourSeat && canAct;
+            int[] legal = playing ? ClassicRules.LegalCards(view.hand, view.ledSuit) : Array.Empty<int>();
+            if (!playing || !_selectionTurn.Equals(stamp) || Array.IndexOf(legal, _selected) < 0)
+                ClearSelection();
+
+            GUILayout.Label("Round " + view.round + "     Score " + view.matchPoints[0] + " : " + view.matchPoints[1], _plain,
+                GUILayout.Height(33));
+            if (phase == GamePhase.Finished)
+            {
+                GUILayout.Label("Team " + (view.winnerTeam + 1) + " wins", heading, GUILayout.Height(60));
+                GUILayout.Label("Final score " + view.matchPoints[0] + " : " + view.matchPoints[1], _plain);
+                return;
+            }
+
+            DrawSeats(GUILayoutUtility.GetRect(0f, 245f, GUILayout.ExpandWidth(true)), view);
+            var hokm = view.trump >= 0 && view.trump < SuitNames.Length ? SuitNames[view.trump] : "not chosen";
+            GUILayout.Label("Hokm: " + hokm + "     Tricks: " + view.tricksWon[0] + " : " + view.tricksWon[1], _plain,
+                GUILayout.Height(32));
+            bool choosing = phase == GamePhase.ChoosingTrump;
+            if (choosing && view.yourSeat == view.hakem)
+            {
+                GUILayout.BeginHorizontal();
+                GUI.enabled = wasEnabled && canAct;
+                for (int suit = 0; suit < 4; ++suit)
+                    if (GUILayout.Button(SuitNames[suit], GUILayout.Height(54))) trump(suit);
+                GUI.enabled = wasEnabled;
+                GUILayout.EndHorizontal();
+            }
+            GUILayout.Label(playing ? "Choose a legal card, then confirm" :
+                choosing ? "Choosing hokm" : "Waiting for the next turn", playing ? _turn : _plain, GUILayout.Height(28));
+            const int columns = 7;
+            for (int start = 0; start < view.hand.Length; start += columns)
+            {
+                GUILayout.BeginHorizontal();
+                for (int offset = 0; offset < columns; offset++)
+                {
+                    if (start + offset >= view.hand.Length)
+                    {
+                        GUILayout.Label("", _cardButton, GUILayout.Height(58), GUILayout.ExpandWidth(true));
+                        continue;
+                    }
+                    int card = view.hand[start + offset];
+                    var previousTint = GUI.backgroundColor;
+                    GUI.backgroundColor = card == _selected ? new Color32(235, 185, 89, 255) : Color.white;
+                    GUI.enabled = wasEnabled && playing && Array.IndexOf(legal, card) >= 0;
+                    if (GUILayout.Button(CardText(card), _cardButton, GUILayout.Height(58), GUILayout.ExpandWidth(true)))
+                    {
+                        _selected = card;
+                        _selectionTurn = stamp;
+                    }
+                    GUI.enabled = wasEnabled; GUI.backgroundColor = previousTint;
+                }
+                GUILayout.EndHorizontal();
+            }
+            if (phase == GamePhase.Playing)
+            {
+                GUI.enabled = wasEnabled && playing && _selected >= 0;
+                if (GUILayout.Button(_selected < 0 ? "Play selected card" : "Play " + CardText(_selected), GUILayout.Height(49)))
+                {
+                    int card = _selected;
+                    ClearSelection();
+                    play(card);
+                }
+                GUI.enabled = wasEnabled;
+            }
+        }
+
+        private void DrawSeats(Rect table, GameSnapshot s)
+        {
+            if (Event.current.type != EventType.Repaint || table.width < 10) return;
+            Fill(table, new Color32(12, 31, 33, 255));
+            Fill(new Rect(table.x + 11, table.y + 42, table.width - 22, table.height - 84),
+                new Color32(25, 72, 65, 255));
+            Fill(new Rect(table.x + 11, table.y + 42, table.width - 22, 2),
+                new Color32(189, 150, 86, 255));
+
+            var cards = s.trick.Length > 0 ? s.trick : s.lastTrick;
+            if (s.trick.Length == 0 && s.lastTrick.Length > 0)
+                GUI.Label(new Rect(table.center.x - 55, table.center.y - 11, 110, 22), "Last trick", _plain);
+
+            for (int seat = 0; seat < 4; seat++)
+            {
+                int position = (seat - s.yourSeat + 4) % 4;
+                var label = position == 0 ? "You" : position == 2 ? "Partner" : "Seat " + (seat + 1);
+                if (seat == s.hakem) label += " · Hakem";
+                if (seat != s.yourSeat) label += " · " + s.handCounts[seat];
+                int activeSeat = s.phase == (int)GamePhase.ChoosingTrump ? s.hakem : s.turn;
+                var at = position == 0 ? new Vector2(.5f, .9f) : position == 1 ? new Vector2(.18f, .24f) :
+                    position == 2 ? new Vector2(.5f, .09f) : new Vector2(.82f, .24f);
+                GUI.Label(At(table, at, Mathf.Min(150, table.width / 3), 34), label, seat == activeSeat ? _turn : _plain);
+                foreach (var played in cards)
+                {
+                    if (played.seat != seat) continue;
+                    var place = position == 0 ? new Vector2(.50f, .72f) : position == 1 ? new Vector2(.29f, .50f) :
+                        position == 2 ? new Vector2(.50f, .32f) : new Vector2(.71f, .50f);
+                    Rect card = At(table, place, 66, 39);
+                    Fill(card, new Color32(250, 239, 213, 255));
+                    GUI.Label(card, CardText(played.card), _paper);
+                }
+            }
+        }
+
+        private void InitStyles()
+        {
+            if (_plain != null) return;
+            _plain = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 17 };
+            _plain.normal.textColor = new Color32(236, 247, 241, 255);
+            _turn = new GUIStyle(_plain) { fontStyle = FontStyle.Bold };
+            _turn.normal.textColor = new Color32(255, 215, 136, 255);
+            _paper = new GUIStyle(_plain) { fontStyle = FontStyle.Bold, fontSize = 22 };
+            _paper.normal.textColor = new Color32(22, 35, 40, 255);
+            _cardButton = new GUIStyle(GUI.skin.button) { fontSize = 22, fontStyle = FontStyle.Bold };
+        }
+
+        private static Rect At(Rect table, Vector2 anchor, float width, float height) =>
+            new Rect(table.x + table.width * anchor.x - width / 2f, table.y + table.height * anchor.y - height / 2f, width, height);
+
+        private static void Fill(Rect area, Color tint)
+        {
+            var previous = GUI.color;
+            GUI.color = tint;
+            GUI.DrawTexture(area, Texture2D.whiteTexture);
+            GUI.color = previous;
+        }
+
+        private static string CardText(int card)
+        {
+            int rank = HokmGame.RankOf(card);
+            string value = rank == 14 ? "A" : rank == 13 ? "K" : rank == 12 ? "Q" : rank == 11 ? "J" : rank.ToString();
+            return value + " " + SuitMarks[HokmGame.SuitOf(card)];
+        }
+    }
+}

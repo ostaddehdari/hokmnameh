@@ -39,7 +39,8 @@ namespace Hokmnameh.Unity
         private GUIStyle _title;
         private GUIStyle _body;
         private readonly PlayerHeader _playerHeader = new PlayerHeader();
-        private Vector2 _scroll;
+        private readonly MatchTableView _matchTable = new MatchTableView();
+        private Vector2 _matchScroll;
         private Vector2 _toolsScroll;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -140,11 +141,8 @@ namespace Hokmnameh.Unity
                     GUILayout.Label("Offline practice | " + PracticeLevels[_practiceDifficulty], _body);
                 }
                 if (GUILayout.Button("← Back to menu", GUILayout.Height(46))) ResetAll();
+                _matchScroll = GUILayout.BeginScrollView(_matchScroll);
                 if (_mode == Mode.Client) GUILayout.Label(_client?.Status + " | Seat " + _client?.Seat, _body);
-                if (_mode == Mode.Online)
-                {
-                    DrawOnlineControls();
-                }
                 if (_mode == Mode.Host)
                 {
                     GUILayout.Label(_host?.Status + " | Host IP: " + LocalIp(), _body);
@@ -164,8 +162,13 @@ namespace Hokmnameh.Unity
                     _mode == Mode.Client ? _client?.Snapshot : _online?.State?.game;
                 var cutSeat = _mode == Mode.Host ? _host?.CutSeat ?? -1 :
                     _mode == Mode.Client ? _client?.CutSeat ?? -1 : -1;
-                if (cutSeat >= 0) DrawLanCut(cutSeat);
+                bool onlineTableFirst = _mode == Mode.Online && snapshot != null && _online?.State?.room?.started == true;
+                if (_mode == Mode.Online && !onlineTableFirst) DrawOnlineControls();
+                if (cutSeat >= 0) { _matchTable.ClearSelection(); DrawLanCut(cutSeat); }
                 else if (_mode != Mode.Client || _client?.SessionEnded != true) DrawGame(snapshot);
+                else _matchTable.ClearSelection();
+                if (onlineTableFirst) DrawOnlineControls(showClock: false);
+                GUILayout.EndScrollView();
             }
             if (!string.IsNullOrEmpty(_error)) GUILayout.Label(_error, _body);
             GUILayout.EndArea();
@@ -246,14 +249,14 @@ namespace Hokmnameh.Unity
             }
             GUILayout.Label("For hotspot: join host Wi-Fi, then enter host gateway IP.", _body);
         }
-        private void DrawOnlineControls()
+        private void DrawOnlineControls(bool showClock = true)
         {
             GUILayout.Label(_online?.Status ?? "Offline", _body);
             if (!string.IsNullOrEmpty(_online?.InviteCode))
             {
                 GUILayout.Label(_online.TransportStatus + " | Room: " + _online.InviteCode, _body);
                 var clock = _online.PhaseClockLabel;
-                if (!string.IsNullOrEmpty(clock)) GUILayout.Label(clock, _body);
+                if (showClock && !string.IsNullOrEmpty(clock)) GUILayout.Label(clock, _body);
                 var room = _online.State?.room;
                 if (room?.started == true && room.phase != (int)GamePhase.Finished)
                 {
@@ -416,53 +419,16 @@ namespace Hokmnameh.Unity
                 GUILayout.Label("Synchronizing your seat. Moves are paused.", _body);
             if (s == null)
             {
+                _matchTable.ClearSelection();
                 if (!online || (_online?.State?.room != null && !_online.AwaitingRoomState))
                     GUILayout.Label(online && _online.IsCutPending ? "Waiting for the cut..." :
                         "Waiting for all four players...", _body);
                 return;
             }
             bool canAct = online ? _online?.CanTakeTurn == true : _mode != Mode.Client || _client?.CanAct == true;
-            bool controlsWereEnabled = GUI.enabled;
-            GUILayout.Label("Round " + s.round + " | Scores " + s.matchPoints[0] + " – " + s.matchPoints[1], _body);
-            GUILayout.Label("Hakem seat: " + s.hakem + " | Trump: " + (s.trump < 0 ? "?" : ((Suit)s.trump).ToString()), _body);
-            GUILayout.Label("Your seat: " + s.yourSeat + " | Turn seat: " + s.turn, _body);
-            GUILayout.Label("Tricks: " + s.tricksWon[0] + " – " + s.tricksWon[1], _body);
-            if (s.phase == (int)GamePhase.Finished)
-            { GUILayout.Label("Match ended. Team " + s.winnerTeam + " won", _title); return; }
-            GUILayout.Label("Cards in other hands: " + string.Join(" / ", s.handCounts), _body);
-            GUILayout.Label("Trick: " + TrickString(s.trick), _body);
-            if (s.phase == (int)GamePhase.ChoosingTrump && s.yourSeat == s.hakem)
-            {
-                GUILayout.Label("Choose hokm:", _body);
-                GUILayout.BeginHorizontal();
-                GUI.enabled = controlsWereEnabled && canAct;
-                for (int i = 0; i < 4; ++i)
-                {
-                    int suit = i;
-                    if (GUILayout.Button(((Suit)i).ToString(), GUILayout.Height(64))) DoTrump(suit);
-                }
-                GUI.enabled = controlsWereEnabled;
-                GUILayout.EndHorizontal();
-            }
-            GUILayout.Label("Your cards (tap to play on your turn):", _body);
-            _scroll = GUILayout.BeginScrollView(_scroll, GUILayout.Height(270));
-            foreach (int card in s.hand)
-            {
-                int selected = card;
-                var label = ((Suit)HokmGame.SuitOf(card)).ToString() + " " + HokmGame.RankOf(card);
-                bool yourTurn = s.phase == (int)GamePhase.Playing && s.turn == s.yourSeat;
-                GUI.enabled = controlsWereEnabled && yourTurn && canAct;
-                if (GUILayout.Button(label, GUILayout.Height(44))) DoPlay(selected);
-                GUI.enabled = controlsWereEnabled;
-            }
-            GUILayout.EndScrollView();
-            if (s.lastTrick.Length > 0) GUILayout.Label("Last trick: " + TrickString(s.lastTrick), _body);
-        }
-        private static string TrickString(CardPlayed[] trick)
-        {
-            var text = "";
-            foreach (var p in trick) text += "[" + p.seat + ":" + ((Suit)HokmGame.SuitOf(p.card)) + HokmGame.RankOf(p.card) + "] ";
-            return text;
+            if (online && !string.IsNullOrEmpty(_online?.PhaseClockLabel))
+                GUILayout.Label(_online.PhaseClockLabel, _body, GUILayout.Height(30));
+            _matchTable.Draw(s, canAct, _title, DoTrump, DoPlay);
         }
         private void DoTrump(int suit)
         {
@@ -497,6 +463,7 @@ namespace Hokmnameh.Unity
             _showBehavior = false;
             _seenProfileVersion = 0;
             _seenNicknameVersion = 0;
+            _matchScroll = Vector2.zero; _matchTable.ClearSelection();
             _showLobbyTools = false; _lobby?.OpenHome(); SyncLobby();
         }
         private static string LocalIp()
