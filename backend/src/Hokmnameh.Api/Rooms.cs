@@ -210,8 +210,7 @@ public sealed class GameRoom
         {
             int seat = SeatOf(identity) ?? throw new GameRuleException("Not a room member");
             EnsureHealthy();
-            if (_requireCut && _game.Phase == GamePhase.ChoosingTrump && _timeProvider.GetUtcNow() >= _turnDeadline)
-                throw new CutCommandException("trump_deadline_expired", 410);
+            EnsureTurnDeadline(GamePhase.ChoosingTrump, "trump_deadline_expired");
             if (_requireCut) DealTrump(seat, suit, "trump-staged");
             else { _game.ChooseTrump(seat, suit); Record(seat, "trump-selected", suit); }
             ResetDeadline();
@@ -224,8 +223,7 @@ public sealed class GameRoom
         {
             EnsurePlayerCommand(identity, command.ActionId, command.StateVersion);
             int seat = SeatOf(identity)!.Value;
-            if (_requireCut && _game.Phase == GamePhase.ChoosingTrump && _timeProvider.GetUtcNow() >= _turnDeadline)
-                throw new CutCommandException("trump_deadline_expired", 410);
+            EnsureTurnDeadline(GamePhase.ChoosingTrump, "trump_deadline_expired");
             if (_requireCut) DealTrump(seat, command.Suit, "trump-staged", command.ActionId);
             else { _game.ChooseTrump(seat, command.Suit); Record(seat, "trump-selected", command.Suit, actionId: command.ActionId); }
             ResetDeadline();
@@ -238,6 +236,7 @@ public sealed class GameRoom
         {
             int seat = SeatOf(identity) ?? throw new GameRuleException("Not a room member");
             EnsureHealthy();
+            EnsureTurnDeadline(GamePhase.Playing, "card_deadline_expired");
             _game.Play(seat, card); Record(seat, "card-played", card);
             if (_game.Phase == GamePhase.Waiting || _game.Phase == GamePhase.Finished)
                 CloseRound();
@@ -251,6 +250,7 @@ public sealed class GameRoom
         {
             EnsurePlayerCommand(identity, command.ActionId, command.StateVersion);
             int seat = SeatOf(identity)!.Value;
+            EnsureTurnDeadline(GamePhase.Playing, "card_deadline_expired");
             _game.Play(seat, command.Card);
             Record(seat, "card-played", command.Card, actionId: command.ActionId);
             if (_game.Phase == GamePhase.Waiting || _game.Phase == GamePhase.Finished) CloseRound();
@@ -266,6 +266,14 @@ public sealed class GameRoom
         if (_audit.ContainsAction(actionId)) throw new CutCommandException("duplicate_action", 409);
         if (stateVersion != _audit.StateVersion) throw new CutCommandException("stale_state", 409);
     }
+    // Called with the room lock held. Tick and manual commands must agree on
+    // the same cutoff, even if the background worker has not run this turn yet.
+    private void EnsureTurnDeadline(GamePhase phase, string code)
+    {
+        if (_pendingCutRound == null && _game.Phase == phase && _timeProvider.GetUtcNow() >= _turnDeadline)
+            throw new CutCommandException(code, 410);
+    }
+
     private void ResetDeadline() => _turnDeadline = _timeProvider.GetUtcNow().AddSeconds(
         _requireCut && _game.Phase == GamePhase.ChoosingTrump ? 20 : _turnSeconds);
     private void DealTrump(int seat, int suit, string kind, Guid? actionId = null)
