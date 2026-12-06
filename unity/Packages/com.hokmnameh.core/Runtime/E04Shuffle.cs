@@ -126,6 +126,14 @@ namespace Hokmnameh.Core
             }
             throw new CryptographicException("E04 fallback entropy exhausted");
         }
+        // Re-cut an already committed authority round without exposing the seed or nonce.
+        public static E04Round WithCut(E04Round committed, int cutIndex)
+        {
+            if (committed == null) throw new ArgumentNullException(nameof(committed));
+            return Create(committed.MatchId, committed.RoundNumber, ClassicRules.ImmutableId,
+                committed.Seed, committed.Nonce, cutIndex);
+        }
+
         public static E04Round CreateRandom(Guid matchId, ulong roundNumber, string rulesetId)
         {
             using (var rng = RandomNumberGenerator.Create())

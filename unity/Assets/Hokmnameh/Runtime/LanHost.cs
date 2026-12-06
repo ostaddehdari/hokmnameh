@@ -46,7 +46,14 @@ namespace Hokmnameh.Unity
         private volatile bool _disposed;
         private DateTime _deadlineUtc = DateTime.UtcNow, _nextHeartbeatUtc = DateTime.UtcNow;
         private long _version;
-        public HokmGame Game { get; } = new HokmGame();
+        private readonly Guid _matchId = Guid.NewGuid();
+        private E04Round _pendingCut;
+        private int _pendingHakem;
+        public HokmGame Game { get; }
+        public LanHost() { Game = new HokmGame(_matchId); }
+        public int CutSeat => _pendingCut == null ? -1 : (_pendingHakem + 3) % 4;
+        public string CutCommitment => _pendingCut?.CommitmentHex ?? "";
+        public bool CanCut => CutSeat == 0 && DateTime.UtcNow < _deadlineUtc;
         public int ConnectedPlayers => _peers.Count + 1;
         public string Status { get; private set; } = "Waiting for players";
         public string GetJoinCode(int seat)
@@ -109,14 +116,14 @@ namespace Hokmnameh.Unity
         private void Register(Peer peer)
         {
             // The HMAC proof established a specific seat; no packet may claim another seat.
-            if (_disposed || _peers.ContainsKey(peer.Seat) || Game.Round > 0)
+            if (_disposed || _peers.ContainsKey(peer.Seat) || Game.Round > 0 || _pendingCut != null)
             { peer.Close(); _connections.TryRemove(peer.Client, out _); return; }
             _peers[peer.Seat] = peer;
             peer.Send(new LanPacket { type = "welcome", seat = peer.Seat, version = _version, message = "Paired LAN seat" });
             Task.Run(() => WriteLoop(peer));
             Task.Run(() => ReadLoop(peer));
             Status = "Players: " + ConnectedPlayers + "/4";
-            if (_peers.Count == 3) { Game.StartRound(0); Changed(); }
+            if (_peers.Count == 3) BeginCut(0);
         }
         private void WriteLoop(Peer peer)
         {
@@ -154,7 +161,7 @@ namespace Hokmnameh.Unity
             if (_peers.TryGetValue(peer.Seat, out existing) && ReferenceEquals(existing, peer))
             {
                 _peers.Remove(peer.Seat);
-                if (Game.Round > 0)
+                if (Game.Round > 0 || _pendingCut != null)
                 {
                     _lostSeats.Add(peer.Seat);
                     Status = "Seat " + peer.Seat + " left; bot takes over";
@@ -171,12 +178,24 @@ namespace Hokmnameh.Unity
             catch (ArgumentException) { peer.Close(); return; }
             if (packet == null) { peer.Close(); return; }
             if (packet.type == "ping") return;
+            if (packet.type == "cut")
+            {
+                if (_pendingCut != null && peer.Seat == CutSeat && packet.version == _version &&
+                    packet.cutIndex >= 1 && packet.cutIndex <= 51 && DateTime.UtcNow < _deadlineUtc)
+                    FinishCut(packet.cutIndex);
+                else
+                {
+                    peer.Send(new LanPacket { type = "error", message = "Cut unavailable; synchronizing" });
+                    if (Game.Round > 0 || _pendingCut != null) SendState(peer);
+                }
+                return;
+            }
             if (packet.type != "trump" && packet.type != "play") { peer.Close(); return; }
-            if (Game.Round == 0 || Game.Phase == GamePhase.Finished || _lostSeats.Contains(peer.Seat) ||
+            if (_pendingCut != null || Game.Round == 0 || Game.Phase == GamePhase.Finished || _lostSeats.Contains(peer.Seat) ||
                 packet.version != _version || DateTime.UtcNow >= _deadlineUtc)
             {
                 peer.Send(new LanPacket { type = "error", message = "Move expired; synchronizing" });
-                if (Game.Round > 0) SendState(peer);
+                if (Game.Round > 0 || _pendingCut != null) SendState(peer);
                 return;
             }
             try
@@ -191,6 +210,28 @@ namespace Hokmnameh.Unity
                 SendState(peer);
             }
         }
+        public void LocalCut(int index)
+        {
+            if (!CanCut || index < 1 || index > 51) throw new GameRuleException("Cut unavailable");
+            FinishCut(index);
+        }
+        private void BeginCut(int hakem)
+        {
+            _pendingCut = E04Shuffle.CreateRandom(_matchId, (ulong)(Game.Round + 1), ClassicRules.ImmutableId);
+            _pendingHakem = hakem;
+            _version++;
+            _deadlineUtc = DateTime.UtcNow.AddSeconds(8);
+            Publish();
+        }
+        private void FinishCut(int index)
+        {
+            var pending = _pendingCut;
+            _pendingCut = null;
+            using (pending)
+            using (var selected = E04Shuffle.WithCut(pending, index))
+                Game.StartRound(_pendingHakem, selected);
+            Changed();
+        }
         public void LocalChooseTrump(int suit)
         {
             CheckLocalDeadline(); Game.ChooseTrump(0, suit); Changed();
@@ -201,7 +242,7 @@ namespace Hokmnameh.Unity
         }
         private void CheckLocalDeadline()
         {
-            if (DateTime.UtcNow >= _deadlineUtc) throw new GameRuleException("Move expired");
+            if (_pendingCut != null || DateTime.UtcNow >= _deadlineUtc) throw new GameRuleException("Move unavailable");
         }
         private void Changed()
         {
@@ -219,10 +260,16 @@ namespace Hokmnameh.Unity
                 _nextHeartbeatUtc = DateTime.UtcNow.AddSeconds(5);
                 foreach (var peer in _peers.Values) peer.Send(new LanPacket { type = "heartbeat", message = Status });
             }
+            if (_pendingCut != null)
+            {
+                if (_lostSeats.Contains(CutSeat) || DateTime.UtcNow >= _deadlineUtc)
+                    FinishCut(_pendingCut.CutIndex);
+                return;
+            }
             if (Game.Round == 0 || Game.Phase == GamePhase.Finished) return;
             if (Game.Phase == GamePhase.Waiting)
             {
-                Game.StartRound(Game.Hakem); Changed(); return;
+                BeginCut(Game.Hakem); return;
             }
             int seat = Game.Phase == GamePhase.ChoosingTrump ? Game.Hakem : Game.Turn;
             if (_lostSeats.Contains(seat) || DateTime.UtcNow >= _deadlineUtc)
@@ -232,11 +279,21 @@ namespace Hokmnameh.Unity
                 Changed();
             }
         }
-        private void SendState(Peer peer) => peer.Send(new LanPacket
+        private void SendState(Peer peer)
         {
-            type = "state", version = _version, seat = peer.Seat,
-            state = JsonUtility.ToJson(Game.Snapshot(peer.Seat))
-        });
+            if (_pendingCut != null)
+                peer.Send(new LanPacket
+                {
+                    type = "cut-state", version = _version, seat = peer.Seat, cutSeat = CutSeat,
+                    round = Game.Round + 1, commitment = _pendingCut.CommitmentHex
+                });
+            else
+                peer.Send(new LanPacket
+                {
+                    type = "state", version = _version, seat = peer.Seat,
+                    state = JsonUtility.ToJson(Game.Snapshot(peer.Seat))
+                });
+        }
         private void Publish()
         {
             foreach (var peer in _peers.Values) SendState(peer);
@@ -245,6 +302,7 @@ namespace Hokmnameh.Unity
         {
             if (_disposed) return;
             _disposed = true;
+            _pendingCut?.Dispose(); _pendingCut = null;
             try { _listener?.Stop(); } catch (SocketException) { }
             foreach (Peer peer in _peers.Values) peer.Close();
             foreach (var c in _connections.Keys) c.Close();
