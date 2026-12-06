@@ -13,6 +13,8 @@ namespace Hokmnameh.Unity
         private enum Mode { Menu, Practice, Host, Client, Online }
         private Mode _mode;
         private HokmGame _practice;
+        private int _practiceDifficulty = HokmBot.Intermediate;
+        private static readonly string[] PracticeLevels = { "Beginner", "Intermediate", "Hard" };
         private LanHost _host;
         private LanClient _client;
         private OnlineClient _online;
@@ -57,7 +59,7 @@ namespace Hokmnameh.Unity
                 int seat = _practice.Phase == GamePhase.ChoosingTrump ? _practice.Hakem : _practice.Turn;
                 if (seat == 0) break;
                 if (_practice.Phase == GamePhase.ChoosingTrump) _practice.ChooseTrump(seat, HokmBot.PickTrump(_practice, seat));
-                else _practice.Play(seat, HokmBot.ChooseCard(_practice, seat));
+                else _practice.Play(seat, HokmBot.ChooseCard(_practice, seat, _practiceDifficulty));
             }
         }
         private void Awake() { Screen.sleepTimeout = SleepTimeout.NeverSleep; }
@@ -87,7 +89,10 @@ namespace Hokmnameh.Unity
                     _playerHeader.Draw(_online?.Profile?.nickname, _online?.Profile?.avatarId,
                         _online?.Progress?.level ?? 1, _online?.Reputation?.score ?? 0, true);
                 else if (_mode == Mode.Practice)
+                {
                     _playerHeader.Draw("Guest", "avatar-01", 1, 0, true);
+                    GUILayout.Label("Offline practice | " + PracticeLevels[_practiceDifficulty], _body);
+                }
                 if (GUILayout.Button("← Back to menu", GUILayout.Height(46))) ResetAll();
                 if (_mode == Mode.Client) GUILayout.Label(_client?.Status + " | Seat " + _client?.Seat, _body);
                 if (_mode == Mode.Online)
@@ -119,6 +124,8 @@ namespace Hokmnameh.Unity
         private void DrawMenu()
         {
             GUILayout.Space(40);
+            GUILayout.Label("Offline practice difficulty", _body);
+            _practiceDifficulty = GUILayout.Toolbar(_practiceDifficulty, PracticeLevels, GUILayout.Height(44));
             if (GUILayout.Button("Play vs 3 bots (offline)", GUILayout.Height(70)))
             {
                 _practice = new HokmGame(); _practice.StartRound(0); _mode = Mode.Practice;
@@ -135,6 +142,7 @@ namespace Hokmnameh.Unity
                     if (profile != null) session.StartPractice(profile.nickname, profile.avatarId);
                 });
             }
+            GUILayout.Label("Local matches don't grant online ranks, XP or coins.", _body);
             if (GUILayout.Button("Host local game (1 + 3 phones)", GUILayout.Height(70)))
             {
                 try { _host = new LanHost(); _host.Start(); _mode = Mode.Host; }
