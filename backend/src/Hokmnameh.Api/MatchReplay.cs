@@ -54,6 +54,8 @@ internal static class MatchReplay
         var closed = 0;
         int? pendingCut = null;
         int stagedProgress = 0; // 1 initial, 2 trump, 3 second, 4 final, 5 playing
+        var abandoned = new bool[4];
+        var controlEpoch = new int[4];
         var actions = new HashSet<Guid>();
         for (var i = 0; i < bundle.Events.Count; i++)
         {
@@ -64,18 +66,27 @@ internal static class MatchReplay
                 e.Timestamp.Offset != TimeSpan.Zero || e.ActorSeat is < -1 or > 3)
                 throw new GameRuleException("Invalid replay event envelope");
             if ((stagedProgress == 1 && e.Kind != "deal-initial") ||
-                (stagedProgress == 2 && e.Kind is not ("trump-staged" or "trump-staged-fallback")) ||
+                (stagedProgress == 2 && e.Kind is not ("trump-staged" or "trump-staged-fallback" or "seat-abandoned" or "seat-reclaimed")) ||
                 (stagedProgress == 3 && e.Kind != "deal-second") ||
                 (stagedProgress == 4 && e.Kind != "deal-final") ||
                 (stagedProgress == 5 && e.Kind is "trump-selected" or "trump-fallback"))
                 throw new GameRuleException("Incomplete or out-of-order staged deal");
             switch (e.Kind)
             {
+                case "seat-abandoned":
+                case "seat-reclaimed":
+                    if (game.Phase == GamePhase.Finished || e.ActorSeat is < 0 or > 3 ||
+                        e.PublicValue != controlEpoch[e.ActorSeat] + 1 ||
+                        abandoned[e.ActorSeat] == (e.Kind == "seat-abandoned"))
+                        throw new GameRuleException("Invalid replay seat control");
+                    controlEpoch[e.ActorSeat]++;
+                    abandoned[e.ActorSeat] = e.Kind == "seat-abandoned";
+                    break;
                 case "cut-selected":
                 case "cut-fallback":
                     if (game.Phase != GamePhase.Waiting || pendingCut.HasValue ||
                         e.PublicValue is < 1 or > 51 || e.PublicValue == null ||
-                        (e.Kind == "cut-selected" && e.ActorSeat != (game.Hakem + 3) % 4) ||
+                        (e.Kind == "cut-selected" && (e.ActorSeat != (game.Hakem + 3) % 4 || abandoned[e.ActorSeat])) ||
                         (e.Kind == "cut-fallback" && e.ActorSeat != -1))
                         throw new GameRuleException("Invalid replay cut");
                     pendingCut = e.PublicValue;
@@ -101,7 +112,8 @@ internal static class MatchReplay
                 case "trump-selected":
                 case "trump-fallback":
                     if (stagedProgress != 0) throw new GameRuleException("Legacy trump in staged round");
-                    if (e.ActorSeat != game.Hakem || e.PublicValue is not (>= 0 and <= 3))
+                    if (e.ActorSeat != game.Hakem || e.PublicValue is not (>= 0 and <= 3) ||
+                        (e.Kind == "trump-selected" && abandoned[e.ActorSeat]))
                         throw new GameRuleException("Invalid replay trump");
                     game.ChooseTrump(e.ActorSeat, e.PublicValue.Value);
                     break;
@@ -113,7 +125,8 @@ internal static class MatchReplay
                     break;
                 case "trump-staged":
                 case "trump-staged-fallback":
-                    if (stagedProgress != 2 || e.ActorSeat != game.Hakem || e.PublicValue is not (>= 0 and <= 3))
+                    if (stagedProgress != 2 || e.ActorSeat != game.Hakem || e.PublicValue is not (>= 0 and <= 3) ||
+                        (e.Kind == "trump-staged" && abandoned[e.ActorSeat]))
                         throw new GameRuleException("Invalid staged trump");
                     game.SelectTrump(e.ActorSeat, e.PublicValue.Value);
                     stagedProgress = 3;
@@ -129,7 +142,8 @@ internal static class MatchReplay
                     break;
                 case "card-played":
                 case "card-auto-played":
-                    if (e.ActorSeat != game.Turn || e.PublicValue is not (>= 0 and < 52))
+                    if (e.ActorSeat != game.Turn || e.PublicValue is not (>= 0 and < 52) ||
+                        (e.Kind == "card-played" && abandoned[e.ActorSeat]))
                         throw new GameRuleException("Invalid replay move");
                     game.Play(e.ActorSeat, e.PublicValue.Value);
                     break;

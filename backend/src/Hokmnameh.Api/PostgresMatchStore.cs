@@ -9,7 +9,7 @@ namespace Hokmnameh.Api;
 
 // The event ledger and encrypted proof commit in the same PostgreSQL transaction.
 // Match actors are fail-stopped if persistence fails. Replay data is internal-only.
-public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStore, IMatchCheckpointStore
+public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStore, IMatchTransitionStore
 {
     private readonly string _connectionString;
     private readonly byte[] _key;
@@ -61,18 +61,35 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
         tx.Commit();
     }
 
-    public void SaveCheckpoint(RoomCheckpointV1 checkpoint)
+    private static byte[] PendingAssociatedData(RoomCheckpointV1 checkpoint, string commitment) =>
+        Encoding.UTF8.GetBytes(FormattableString.Invariant(
+            $"HOKM-E04-PENDING-v1\0{checkpoint.MatchId:N}:{checkpoint.PendingRound}:{checkpoint.StateVersion}:{commitment}"));
+
+    public void SaveCheckpoint(RoomCheckpointV1 checkpoint) => SaveCheckpoint(checkpoint, null);
+
+    public void SaveCheckpoint(RoomCheckpointV1 checkpoint, E04Round? pendingCut)
+    {
+        using var c = new NpgsqlConnection(_connectionString); c.Open();
+        SaveCheckpoint(c, null, checkpoint, pendingCut);
+    }
+
+    private void SaveCheckpoint(NpgsqlConnection c, NpgsqlTransaction? tx, RoomCheckpointV1 checkpoint,
+        E04Round? pendingCut)
     {
         if (checkpoint.MatchId == Guid.Empty || checkpoint.Seats.Length != 4 ||
             checkpoint.Seats[0] == null || checkpoint.StateVersion < 0 ||
             checkpoint.TurnDeadline.Offset != TimeSpan.Zero || checkpoint.TurnDeadline == default ||
-            checkpoint.InviteCode.Length != 8 || checkpoint.GameMode != _mode)
+            checkpoint.InviteCode.Length != 8 || checkpoint.GameMode != _mode ||
+            (pendingCut == null) != (checkpoint.PendingRound == null) ||
+            (pendingCut != null && (!checkpoint.RequiresCut || pendingCut.MatchId != checkpoint.MatchId ||
+                                    (long)pendingCut.RoundNumber != checkpoint.PendingRound)))
             throw new GameRuleException("Invalid room checkpoint envelope");
-        using var c = new NpgsqlConnection(_connectionString); c.Open();
         using var cmd = new NpgsqlCommand("""
             INSERT INTO match_room_checkpoints_v1(match_id,state_version,invite_code,game_mode,
-                requires_cut,seat0,seat1,seat2,seat3,turn_deadline)
-            SELECT m.id,@version,@code,@mode,@cut,@seat0,@seat1,@seat2,@seat3,@deadline
+                requires_cut,seat0,seat1,seat2,seat3,turn_deadline,
+                pending_round,pending_commitment,pending_nonce,pending_ciphertext,pending_tag,sealed_cut_capable)
+            SELECT m.id,@version,@code,@mode,@cut,@seat0,@seat1,@seat2,@seat3,@deadline,
+                @pendingRound,@pendingCommitment,@pendingNonce,@pendingCipher,@pendingTag,true
             FROM recorded_matches m WHERE m.id=@id AND m.audit_sequence=@version AND m.game_mode=@mode
               AND NOT EXISTS (
                 SELECT 1 FROM (VALUES (0,@seat0),(1,@seat1),(2,@seat2),(3,@seat3)) AS roster(seat,account_id)
@@ -83,13 +100,17 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
                 invite_code=EXCLUDED.invite_code,game_mode=EXCLUDED.game_mode,
                 requires_cut=EXCLUDED.requires_cut,seat0=EXCLUDED.seat0,seat1=EXCLUDED.seat1,
                 seat2=EXCLUDED.seat2,seat3=EXCLUDED.seat3,turn_deadline=EXCLUDED.turn_deadline,
+                pending_round=EXCLUDED.pending_round,pending_commitment=EXCLUDED.pending_commitment,
+                pending_nonce=EXCLUDED.pending_nonce,pending_ciphertext=EXCLUDED.pending_ciphertext,
+                pending_tag=EXCLUDED.pending_tag,
+                sealed_cut_capable=true,
                 updated_at=now()
             WHERE match_room_checkpoints_v1.state_version<=EXCLUDED.state_version
               AND match_room_checkpoints_v1.invite_code=EXCLUDED.invite_code
               AND match_room_checkpoints_v1.game_mode=EXCLUDED.game_mode
               AND match_room_checkpoints_v1.requires_cut=EXCLUDED.requires_cut
             RETURNING state_version
-            """, c);
+            """, c, tx);
         cmd.Parameters.AddWithValue("id", checkpoint.MatchId);
         cmd.Parameters.AddWithValue("version", checkpoint.StateVersion);
         cmd.Parameters.AddWithValue("code", checkpoint.InviteCode);
@@ -99,6 +120,25 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
             cmd.Parameters.Add("seat" + seat, NpgsqlDbType.Uuid).Value =
                 (object?)checkpoint.Seats[seat] ?? DBNull.Value;
         cmd.Parameters.AddWithValue("deadline", checkpoint.TurnDeadline);
+        byte[]? nonce = null, cipher = null, tag = null;
+        if (pendingCut != null)
+        {
+            nonce = RandomNumberGenerator.GetBytes(12); cipher = new byte[48]; tag = new byte[16];
+            var plaintext = new byte[48];
+            try
+            {
+                Buffer.BlockCopy(pendingCut.Seed, 0, plaintext, 0, 32);
+                Buffer.BlockCopy(pendingCut.Nonce, 0, plaintext, 32, 16);
+                using var aes = new AesGcm(_key, 16);
+                aes.Encrypt(nonce, plaintext, cipher, tag, PendingAssociatedData(checkpoint, pendingCut.CommitmentHex));
+            }
+            finally { CryptographicOperations.ZeroMemory(plaintext); }
+        }
+        cmd.Parameters.Add("pendingRound", NpgsqlDbType.Bigint).Value = (object?)checkpoint.PendingRound ?? DBNull.Value;
+        cmd.Parameters.Add("pendingCommitment", NpgsqlDbType.Text).Value = (object?)pendingCut?.CommitmentHex ?? DBNull.Value;
+        cmd.Parameters.Add("pendingNonce", NpgsqlDbType.Bytea).Value = (object?)nonce ?? DBNull.Value;
+        cmd.Parameters.Add("pendingCipher", NpgsqlDbType.Bytea).Value = (object?)cipher ?? DBNull.Value;
+        cmd.Parameters.Add("pendingTag", NpgsqlDbType.Bytea).Value = (object?)tag ?? DBNull.Value;
         if (cmd.ExecuteScalar() is not long version || version != checkpoint.StateVersion)
             throw new GameRuleException("Stale durable room checkpoint");
     }
@@ -110,7 +150,7 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
         using var c = new NpgsqlConnection(_connectionString); c.Open();
         using var cmd = new NpgsqlCommand("""
             SELECT cp.match_id,cp.state_version,cp.invite_code,cp.game_mode,cp.requires_cut,
-                   cp.seat0,cp.seat1,cp.seat2,cp.seat3,cp.turn_deadline
+                   cp.seat0,cp.seat1,cp.seat2,cp.seat3,cp.turn_deadline,cp.pending_round,cp.sealed_cut_capable
             FROM match_room_checkpoints_v1 cp
             JOIN recorded_matches m ON m.id=cp.match_id
             WHERE cp.game_mode=@mode AND m.game_mode=cp.game_mode
@@ -130,9 +170,45 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
             var seats = new Guid?[4];
             for (var i = 0; i < 4; i++) seats[i] = reader.IsDBNull(5 + i) ? null : reader.GetGuid(5 + i);
             result.Add(new RoomCheckpointV1(reader.GetGuid(0), reader.GetInt64(1), reader.GetString(2),
-                reader.GetString(3), reader.GetBoolean(4), seats, reader.GetFieldValue<DateTimeOffset>(9)));
+                reader.GetString(3), reader.GetBoolean(4), seats, reader.GetFieldValue<DateTimeOffset>(9),
+                reader.IsDBNull(10) ? null : reader.GetInt64(10), reader.GetBoolean(11)));
         }
         return result;
+    }
+
+    // Only startup authority gets the sealed pending seed; no HTTP DTO uses it.
+    internal E04Round? LoadPendingCut(RoomCheckpointV1 checkpoint, string ruleset)
+    {
+        if (checkpoint.PendingRound == null) return null;
+        using var c = new NpgsqlConnection(_connectionString); c.Open();
+        using var cmd = new NpgsqlCommand("""
+            SELECT pending_commitment,pending_nonce,pending_ciphertext,pending_tag FROM match_room_checkpoints_v1
+            WHERE match_id=@id AND state_version=@version AND pending_round=@round
+            """, c);
+        cmd.Parameters.AddWithValue("id", checkpoint.MatchId);
+        cmd.Parameters.AddWithValue("version", checkpoint.StateVersion);
+        cmd.Parameters.AddWithValue("round", checkpoint.PendingRound.Value);
+        using var reader = cmd.ExecuteReader();
+        if (!reader.Read()) throw new GameRuleException("Pending cut checkpoint missing");
+        string commitment = reader.GetString(0).Trim();
+        var plaintext = new byte[48]; var seed = new byte[32]; var nonce = new byte[16];
+        try
+        {
+            using (var aes = new AesGcm(_key, 16))
+                aes.Decrypt(reader.GetFieldValue<byte[]>(1), reader.GetFieldValue<byte[]>(2),
+                    reader.GetFieldValue<byte[]>(3), plaintext, PendingAssociatedData(checkpoint, commitment));
+            Buffer.BlockCopy(plaintext, 0, seed, 0, 32);
+            Buffer.BlockCopy(plaintext, 32, nonce, 0, 16);
+            var pending = E04Shuffle.Create(checkpoint.MatchId, checked((ulong)checkpoint.PendingRound.Value),
+                ruleset, seed, nonce);
+            if (pending.CommitmentHex == commitment) return pending;
+            pending.Dispose(); throw new GameRuleException("Pending cut commitment mismatch");
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plaintext); CryptographicOperations.ZeroMemory(seed);
+            CryptographicOperations.ZeroMemory(nonce);
+        }
     }
 
     public void Append(Guid roomId, CommandV1 command, int? publicValue, E04Round? preparedRound,
@@ -142,6 +218,27 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
         using var connection = new NpgsqlConnection(_connectionString);
         connection.Open();
         using var tx = connection.BeginTransaction();
+        Append(connection, tx, roomId, command, publicValue, preparedRound, outcome);
+        tx.Commit();
+    }
+
+    public void AppendTransition(Guid roomId, IReadOnlyList<TransitionEventV1> events, RoomCheckpointV1 checkpoint,
+        E04Round? pendingCut = null)
+    {
+        if (events.Count == 0 || checkpoint.MatchId != roomId ||
+            (pendingCut == null) != (checkpoint.PendingRound == null) ||
+            checkpoint.StateVersion != events[^1].Command.Sequence)
+            throw new GameRuleException("Invalid durable transition");
+        using var c = new NpgsqlConnection(_connectionString); c.Open();
+        using var tx = c.BeginTransaction();
+        foreach (var e in events) Append(c, tx, roomId, e.Command, e.PublicValue, e.PreparedRound, e.Outcome);
+        SaveCheckpoint(c, tx, checkpoint, pendingCut);
+        tx.Commit();
+    }
+
+    private void Append(NpgsqlConnection connection, NpgsqlTransaction tx, Guid roomId,
+        CommandV1 command, int? publicValue, E04Round? preparedRound, RoundOutcomeV1? outcome)
+    {
         if (command.Kind is "round-started" or "cut-selected" or "cut-fallback")
         {
             if (command.Kind == "round-started" &&
@@ -208,7 +305,6 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
             update.Parameters.AddWithValue("version", command.Sequence);
             update.ExecuteNonQuery();
         }
-        tx.Commit();
     }
 
     private void AwardClosedRound(NpgsqlConnection c, NpgsqlTransaction tx, Guid matchId,

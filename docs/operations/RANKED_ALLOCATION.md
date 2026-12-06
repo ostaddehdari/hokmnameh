@@ -1,0 +1,23 @@
+# S04-W05 — Internal ranked allocation handoff
+
+The MM-01 allocator prepares an immutable ranked session assignment in PostgreSQL.
+It is a server-to-server integration component, not an exposed client API and not a running ranked room.
+
+## Integration contract
+
+- Register `builder.Services.AddRankedSessionAllocator()` in the API composition root. The registered server IDs are configured under `Hokm:Ranked:RegisteredServerIds` as a list of UUIDs. An empty list rejects all new allocations. Registration is lazy and opens no database connection at startup.
+- A future trusted matchmaking adapter supplies `RankedReadyCandidate` only after S07's authenticated Ready checks, party membership/version, eligibility, reservation/fencing and network/fairness rules are verified. Never bind this internal type to request JSON or accept client-supplied proof/Ready flags.
+- All four active account IDs and Ready receipt IDs must be distinct. Each queue ticket has at most two players, and Duo teammates occupy the same team. Mixed ticket composition is permitted only with policy approval from the matchmaking adapter. Each team contains exactly two players, assigned deterministically to seats 0/2 or 1/3. All Ready times must be inside the frozen Ready window; new allocations must be within that window.
+- `Allocate` uses PostgreSQL transaction locks, candidate and reservation uniqueness, and unique active player claims. Repeating an identical frozen candidate returns the original MatchId and current allocation status; changed candidates fail closed. Separate candidates cannot hold the same active account.
+- `RankedAllocation` is a prepared handoff containing fixed seat IDs, MatchId, registered ServerId, immutable Classic ruleset, round number 1, and mandatory E-04 cut. No bots at creation, coin admission, monetization inputs, rank calculation or RNG seed are included.
+
+## Worker activation (remaining dependency)
+
+The existing public room endpoints remain free/practice. A future ranked worker must lock the corresponding allocation row in a transaction, require `state='prepared'`, validate its own ServerId and current Ready/fencing authority, and persist the recorded match, all four seats and sealed E-04 state together with the transition to `started`. Use the immutable MatchId and round number as E-04 inputs; never re-run the RNG for a durable started round or supply commercial/fairness inputs. Publish the live room only after commit. The worker and matchmaking readiness/queue adapters are not activated by this migration.
+
+## Idempotent failure return
+
+- `RequestQueueReturn` is accepted only before durable match creation and for a definitive allocation failure (not uncertain network loss). It records `return_pending` and the first reason. Player claims are still held, so a retry cannot create two simultaneous assignments.
+- `PendingQueueReturns` is bounded, non-consuming discovery after restart. A trusted queue worker uses the reservation UUID as a deduplication key and restores original tickets and wait history atomically; Duo must stay intact.
+- Only after durable queue acknowledgement may `ConfirmQueueReturn` update to `returned` and release the four active claims, in the same PostgreSQL transaction. The same acknowledgement receipt is safe to retry. A repeated candidate is never assigned a new MatchId.
+- Started-match completion/release, queue persistence, authenticated Ready receipt verification and live E-04 worker activation remain dependent on S07/S02 and S04 recovery. This slice intentionally does not expose ranked creation, grant rewards, delete matches, or activate a public ranked mode.

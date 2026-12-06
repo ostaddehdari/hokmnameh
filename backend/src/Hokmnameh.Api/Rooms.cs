@@ -18,6 +18,7 @@ public sealed record PlayCardRequest(int Card);
 public sealed record CutCardRequest(int CutIndex, Guid ActionId, long StateVersion);
 public sealed record VersionedTrumpRequest(int Suit, Guid ActionId, long StateVersion);
 public sealed record VersionedPlayRequest(int Card, Guid ActionId, long StateVersion);
+public sealed record SeatControlRequest(int ControlEpoch, Guid ActionId);
 
 public sealed class CutCommandException(string code, int statusCode) : Exception(code)
 {
@@ -39,6 +40,8 @@ public sealed class GameRoom
     private readonly Guid?[] _players = new Guid?[4];
     private readonly bool[] _bots = new bool[4];
     private readonly bool[] _humanAutoPlayed = new bool[4];
+    private readonly bool[] _abandoned = new bool[4];
+    private readonly int[] _controlEpoch = new int[4];
     private readonly ConcurrentDictionary<Guid, ClientSocket> _clients = new();
     private readonly HokmGame _game;
     private readonly MatchAudit _audit;
@@ -91,11 +94,14 @@ public sealed class GameRoom
         if (checkpoint.MatchId != bundle.MatchId)
             throw new GameRuleException("Checkpoint and replay match IDs differ");
         var replay = MatchReplay.Rebuild(bundle);
-        return new GameRoom(checkpoint, replay, bundle.Events, store, turnSeconds, timeProvider);
+        E04Round? pending = store is PostgresMatchStore durable ? durable.LoadPendingCut(checkpoint, bundle.Ruleset) : null;
+        try { return new GameRoom(checkpoint, replay, bundle.Events, store, turnSeconds, timeProvider, pending); }
+        catch { pending?.Dispose(); throw; }
     }
 
     private GameRoom(RoomCheckpointV1 checkpoint, ReplayResultV1 replay,
-        IReadOnlyList<MatchEventV1> events, IMatchEventStore store, int turnSeconds, TimeProvider? timeProvider)
+        IReadOnlyList<MatchEventV1> events, IMatchEventStore store, int turnSeconds, TimeProvider? timeProvider,
+        E04Round? pending)
     {
         if (checkpoint.MatchId == Guid.Empty || checkpoint.Seats.Length != 4 ||
             checkpoint.Seats[0] == null || checkpoint.Seats.Where(x => x.HasValue).Distinct().Count() !=
@@ -107,9 +113,16 @@ public sealed class GameRoom
             (checkpoint.GameMode == "practice" && checkpoint.Seats.Skip(1).Any(x => x.HasValue)) ||
             (checkpoint.GameMode == "free" && replay.Game.Round > 0 && checkpoint.Seats.Any(x => !x.HasValue)) ||
             replay.Game.Phase == GamePhase.Finished ||
-            // The prepared E-04 seed for a pending cut is not persisted yet.
+            // A legacy waiting checkpoint is ambiguous (there could have been an
+            // unsealed pending cut after a completed round). Never reshuffle it.
             (checkpoint.RequiresCut && replay.Game.Phase == GamePhase.Waiting &&
-                checkpoint.Seats.All(x => x.HasValue)))
+                !checkpoint.SealedCutCapable &&
+                (checkpoint.GameMode == "practice" || checkpoint.Seats.All(x => x.HasValue))) ||
+            (pending == null) != (checkpoint.PendingRound == null) ||
+            (pending != null && (!checkpoint.RequiresCut || replay.Game.Phase != GamePhase.Waiting ||
+                pending.RoundNumber != (ulong)(replay.Game.Round + 1) ||
+                pending.MatchId != checkpoint.MatchId ||
+                (checkpoint.GameMode != "practice" && checkpoint.Seats.Any(x => !x.HasValue)))))
             throw new GameRuleException("Room cannot be safely restored");
         Id = checkpoint.MatchId; Code = checkpoint.InviteCode; Mode = checkpoint.GameMode;
         RulesetVersion = ClassicRules.ImmutableId;
@@ -124,13 +137,37 @@ public sealed class GameRoom
         _turnSeconds = Math.Clamp(turnSeconds, 10, 120);
         _requireCut = checkpoint.RequiresCut;
         _turnDeadline = checkpoint.TurnDeadline;
+        if (pending != null)
+        {
+            _pendingCutRound = pending;
+            _pendingHakem = _game.Hakem;
+            _cutDeadline = checkpoint.TurnDeadline;
+        }
         var lastRoundStart = events.ToList().FindLastIndex(e => e.Kind == "round-started");
-        foreach (var e in events.Skip(lastRoundStart + 1))
+        int roundBoundary = pending != null ? events.ToList().FindLastIndex(e => e.Kind == "round-closed") :
+            events.Take(Math.Max(lastRoundStart, 0)).ToList().FindLastIndex(e => e.Kind == "round-closed");
+        for (var i = 0; i < events.Count; i++)
+        {
+            var e = events[i];
+            if (e.Kind is "seat-abandoned" or "seat-reclaimed")
+            {
+                if (e.ActorSeat is < 0 or > 3 || !_players[e.ActorSeat].HasValue ||
+                    e.PublicValue != _controlEpoch[e.ActorSeat] + 1 ||
+                    _abandoned[e.ActorSeat] == (e.Kind == "seat-abandoned"))
+                    throw new GameRuleException("Invalid restored seat control");
+                _controlEpoch[e.ActorSeat]++;
+                _abandoned[e.ActorSeat] = e.Kind == "seat-abandoned";
+                if (i > roundBoundary && _abandoned[e.ActorSeat]) _humanAutoPlayed[e.ActorSeat] = true;
+            }
+            if (i == roundBoundary)
+                for (int seat = 0; seat < 4; seat++) _humanAutoPlayed[seat] = _abandoned[seat];
+        }
+        foreach (var e in events.Skip(roundBoundary + 1))
             if (e.Kind is "card-auto-played" or "trump-fallback" or "trump-staged-fallback" &&
                 e.ActorSeat >= 0 && !_bots[e.ActorSeat])
                 _humanAutoPlayed[e.ActorSeat] = true;
         // A cut fallback belongs to the current round even though it precedes round-started.
-        if (lastRoundStart > 0 && events[lastRoundStart - 1].Kind == "cut-fallback")
+        if (pending == null && lastRoundStart > 0 && events[lastRoundStart - 1].Kind == "cut-fallback")
         {
             var cutter = (replay.Game.Hakem + 3) % 4;
             if (!_bots[cutter]) _humanAutoPlayed[cutter] = true;
@@ -180,13 +217,62 @@ public sealed class GameRoom
             return new { room = View(), game = signed?.Snapshot, snapshotProof = signed == null ? null : new { signed.StateVersion, signed.Signature },
                 stateVersion = _audit.StateVersion,
                 cutStateVersion = _pendingCutRound == null ? (long?)null : _audit.StateVersion,
-                isYourCut = _pendingCutRound != null && seat == CutterSeat(_pendingHakem),
+                isYourCut = _pendingCutRound != null && seat == CutterSeat(_pendingHakem) && !BotControls(seat),
                 turnDeadline = _pendingCutRound == null ? (DateTimeOffset?)_turnDeadline : null,
-                isYourTurn = _pendingCutRound == null && _game.Turn == seat &&
-                    (_game.Phase == GamePhase.ChoosingTrump || _game.Phase == GamePhase.Playing) };
+                isYourTurn = IsYourTurn(seat), yourControl = ControlName(seat), controlEpoch = _controlEpoch[seat],
+                seatControls = Enumerable.Range(0, 4).Select(ControlName).ToArray() };
         }
     }
     private static int CutterSeat(int hakem) => (hakem + 3) % 4;
+    private bool BotControls(int seat) => _bots[seat] || _abandoned[seat];
+    private string ControlName(int seat) => _bots[seat] ? "practice-bot" : _abandoned[seat] ? "replacement-bot" :
+        _players[seat].HasValue ? "human" : "empty";
+    private bool IsYourTurn(int seat) => !_abandoned[seat] && _pendingCutRound == null &&
+        ((_game.Phase == GamePhase.ChoosingTrump && _game.Hakem == seat) ||
+         (_game.Phase == GamePhase.Playing && _game.Turn == seat));
+
+    // Explicit handover is distinct from a missed deadline/network interruption. No
+    // automatic sanction is inferred. The room lock is the control boundary and the
+    // durable event sequence fences every versioned move after a transition.
+    public void Leave(Guid identity, SeatControlRequest command) => TransitionControl(identity, true, command);
+    public void Reclaim(Guid identity, SeatControlRequest command) => TransitionControl(identity, false, command);
+    private void TransitionControl(Guid identity, bool abandoned, SeatControlRequest command)
+    {
+        lock (_lock)
+        {
+            EnsureHealthy();
+            int seat = SeatOf(identity) ?? throw new CutCommandException("command_not_member", 403);
+            if (command.ActionId == Guid.Empty) throw new CutCommandException("invalid_action_id", 400);
+            string kind = abandoned ? "seat-abandoned" : "seat-reclaimed";
+            if (_audit.ContainsAction(command.ActionId))
+            {
+                var original = _audit.Events.First(e => e.ActionId == command.ActionId);
+                if (original.ActorSeat == seat && original.Kind == kind &&
+                    original.PublicValue == (long)command.ControlEpoch + 1) return;
+                throw new CutCommandException("duplicate_action", 409);
+            }
+            if (command.ControlEpoch != _controlEpoch[seat])
+                throw new CutCommandException("stale_control_epoch", 409);
+            if (_game.Phase == GamePhase.Finished || (_game.Phase == GamePhase.Waiting && _pendingCutRound == null))
+                throw new CutCommandException("control_not_active", 409);
+            if (_abandoned[seat] == abandoned) return;
+            int epoch = checked(_controlEpoch[seat] + 1);
+            CommitTransition(new[] { Transition(1, seat, kind, epoch, actionId: command.ActionId) },
+                _pendingCutRound);
+            _controlEpoch[seat] = epoch;
+            _abandoned[seat] = abandoned;
+            if (abandoned) _humanAutoPlayed[seat] = true;
+        }
+    }
+    private void EnsureHumanControl(int seat)
+    {
+        if (BotControls(seat)) throw new CutCommandException("seat_controlled_by_bot", 409);
+    }
+    private void EnsureLegacyControl(int seat)
+    {
+        EnsureHumanControl(seat);
+        if (_controlEpoch[seat] > 0) throw new CutCommandException("versioned_command_required", 409);
+    }
 
     public void Cut(Guid identity, CutCardRequest command)
     {
@@ -194,9 +280,11 @@ public sealed class GameRoom
         {
             EnsureHealthy();
             int seat = SeatOf(identity) ?? throw new CutCommandException("cut_not_member", 403);
+            EnsureHumanControl(seat);
             if (command.ActionId == Guid.Empty) throw new CutCommandException("invalid_cut_action_id", 400);
             if (_cutActions.Contains(command.ActionId)) throw new CutCommandException("duplicate_cut_action", 409);
             if (_pendingCutRound == null) throw new CutCommandException("cut_not_pending", 409);
+            if (_audit.ContainsAction(command.ActionId)) throw new CutCommandException("duplicate_cut_action", 409);
             if (seat != CutterSeat(_pendingHakem)) throw new CutCommandException("wrong_cutter", 403);
             if (command.StateVersion != _audit.StateVersion) throw new CutCommandException("stale_cut_state", 409);
             if (_timeProvider.GetUtcNow() >= _cutDeadline) throw new CutCommandException("cut_deadline_expired", 410);
@@ -210,11 +298,12 @@ public sealed class GameRoom
         {
             int seat = SeatOf(identity) ?? throw new GameRuleException("Not a room member");
             EnsureHealthy();
+            EnsureLegacyControl(seat);
             EnsureTurnDeadline(GamePhase.ChoosingTrump, "trump_deadline_expired");
-            if (_requireCut) DealTrump(seat, suit, "trump-staged");
-            else { _game.ChooseTrump(seat, suit); Record(seat, "trump-selected", suit); }
+            if (_requireCut) { DealTrump(seat, suit, "trump-staged"); return; }
+            _game.ChooseTrump(seat, suit);
             ResetDeadline();
-            Checkpoint();
+            CommitTransition(new[] { Transition(1, seat, "trump-selected", suit) });
         }
     }
     public void ChooseTrump(Guid identity, VersionedTrumpRequest command)
@@ -224,10 +313,10 @@ public sealed class GameRoom
             EnsurePlayerCommand(identity, command.ActionId, command.StateVersion);
             int seat = SeatOf(identity)!.Value;
             EnsureTurnDeadline(GamePhase.ChoosingTrump, "trump_deadline_expired");
-            if (_requireCut) DealTrump(seat, command.Suit, "trump-staged", command.ActionId);
-            else { _game.ChooseTrump(seat, command.Suit); Record(seat, "trump-selected", command.Suit, actionId: command.ActionId); }
+            if (_requireCut) { DealTrump(seat, command.Suit, "trump-staged", command.ActionId); return; }
+            _game.ChooseTrump(seat, command.Suit);
             ResetDeadline();
-            Checkpoint();
+            CommitTransition(new[] { Transition(1, seat, "trump-selected", command.Suit, actionId: command.ActionId) });
         }
     }
     public void Play(Guid identity, int card)
@@ -236,12 +325,9 @@ public sealed class GameRoom
         {
             int seat = SeatOf(identity) ?? throw new GameRuleException("Not a room member");
             EnsureHealthy();
+            EnsureLegacyControl(seat);
             EnsureTurnDeadline(GamePhase.Playing, "card_deadline_expired");
-            _game.Play(seat, card); Record(seat, "card-played", card);
-            if (_game.Phase == GamePhase.Waiting || _game.Phase == GamePhase.Finished)
-                CloseRound();
-            ResetDeadline();
-            Checkpoint();
+            CommitCard(seat, card, false);
         }
     }
     public void Play(Guid identity, VersionedPlayRequest command)
@@ -251,17 +337,14 @@ public sealed class GameRoom
             EnsurePlayerCommand(identity, command.ActionId, command.StateVersion);
             int seat = SeatOf(identity)!.Value;
             EnsureTurnDeadline(GamePhase.Playing, "card_deadline_expired");
-            _game.Play(seat, command.Card);
-            Record(seat, "card-played", command.Card, actionId: command.ActionId);
-            if (_game.Phase == GamePhase.Waiting || _game.Phase == GamePhase.Finished) CloseRound();
-            ResetDeadline();
-            Checkpoint();
+            CommitCard(seat, command.Card, false, command.ActionId);
         }
     }
     private void EnsurePlayerCommand(Guid identity, Guid actionId, long stateVersion)
     {
         EnsureHealthy();
-        if (SeatOf(identity) == null) throw new CutCommandException("command_not_member", 403);
+        int seat = SeatOf(identity) ?? throw new CutCommandException("command_not_member", 403);
+        EnsureHumanControl(seat);
         if (actionId == Guid.Empty) throw new CutCommandException("invalid_action_id", 400);
         if (_audit.ContainsAction(actionId)) throw new CutCommandException("duplicate_action", 409);
         if (stateVersion != _audit.StateVersion) throw new CutCommandException("stale_state", 409);
@@ -278,12 +361,19 @@ public sealed class GameRoom
         _requireCut && _game.Phase == GamePhase.ChoosingTrump ? 20 : _turnSeconds);
     private void DealTrump(int seat, int suit, string kind, Guid? actionId = null)
     {
-        // The transition and both cursors are independent audit events for authority replay.
+        // All three events retain independent sequence numbers while PostgreSQL commits
+        // the entire transition and its final cursor checkpoint atomically.
         try
         {
-            _game.SelectTrump(seat, suit); Record(seat, kind, suit, actionId: actionId);
-            _game.AdvanceDeal(); Record(-1, "deal-second", E04DealPlan.Cursor(1));
-            _game.AdvanceDeal(); Record(-1, "deal-final", E04DealPlan.Cursor(2));
+            _game.SelectTrump(seat, suit);
+            _game.AdvanceDeal(); _game.AdvanceDeal();
+            ResetDeadline();
+            CommitTransition(new[]
+            {
+                Transition(1, seat, kind, suit, actionId: actionId),
+                Transition(2, -1, "deal-second", E04DealPlan.Cursor(1)),
+                Transition(3, -1, "deal-final", E04DealPlan.Cursor(2))
+            });
         }
         catch (GameRuleException) when (_game.Phase == GamePhase.ChoosingTrump) { throw; }
         catch { _faulted = true; throw; }
@@ -297,25 +387,35 @@ public sealed class GameRoom
         if (_checkpointStore == null) return;
         try
         {
-            _checkpointStore.SaveCheckpoint(new RoomCheckpointV1(Id, _audit.StateVersion, Code, Mode,
-                _requireCut, (Guid?[])_players.Clone(), _pendingCutRound == null ? _turnDeadline : _cutDeadline));
+            var checkpoint = new RoomCheckpointV1(Id, _audit.StateVersion, Code, Mode,
+                _requireCut, (Guid?[])_players.Clone(), _pendingCutRound == null ? _turnDeadline : _cutDeadline);
+            if (_checkpointStore is IMatchTransitionStore durable)
+                durable.SaveCheckpoint(checkpoint with { PendingRound = (long?)_pendingCutRound?.RoundNumber }, _pendingCutRound);
+            else _checkpointStore.SaveCheckpoint(checkpoint);
         }
         catch { _faulted = true; throw; }
     }
-    private void Record(int seat, string kind, int? value = null, E04Round? proof = null,
-        Guid? actionId = null, RoundOutcomeV1? outcome = null)
+    private TransitionEventV1 Transition(int offset, int seat, string kind, int? value = null,
+        E04Round? proof = null, Guid? actionId = null, RoundOutcomeV1? outcome = null)
+    {
+        long version = _audit.StateVersion + offset;
+        return new TransitionEventV1(new CommandV1(version, actionId ?? Guid.NewGuid(), seat,
+            RulesetVersion, _timeProvider.GetUtcNow(), version - 1, kind), value, proof, outcome);
+    }
+    private void CommitTransition(IReadOnlyList<TransitionEventV1> events, E04Round? pendingCut = null)
     {
         try
         {
-            _audit.Append(new CommandV1(_audit.StateVersion + 1, actionId ?? Guid.NewGuid(), seat, RulesetVersion,
-                _timeProvider.GetUtcNow(), _audit.StateVersion, kind), value, proof, outcome);
+            _audit.AppendTransition(events, new RoomCheckpointV1(Id, _audit.StateVersion + events.Count,
+                Code, Mode, _requireCut, (Guid?[])_players.Clone(), pendingCut == null ? _turnDeadline : _cutDeadline,
+                (long?)pendingCut?.RoundNumber), pendingCut);
         }
         catch { _faulted = true; throw; }
     }
     private void BeginRound(int hakem)
     {
         EnsureHealthy();
-        Array.Fill(_humanAutoPlayed, false);
+        for (int seat = 0; seat < 4; seat++) _humanAutoPlayed[seat] = _abandoned[seat];
         try
         {
             for (int seat = 0; seat < 4; seat++)
@@ -334,13 +434,16 @@ public sealed class GameRoom
         }
         using (prepared)
         {
-            Record(-1, "round-started", _game.Round + 1, prepared);
-            try { _game.StartRound(hakem, prepared); ResetDeadline(); Checkpoint(); }
+            try
+            {
+                _game.StartRound(hakem, prepared); ResetDeadline();
+                CommitTransition(new[] { Transition(1, -1, "round-started", _game.Round, prepared) });
+            }
             catch { _faulted = true; throw; }
         }
     }
 
-    private void CloseRound()
+    private RoundOutcomeV1 RoundOutcome()
     {
         var tricks = _game.Tricks;
         var winner = tricks[0] >= ClassicRules.TricksToWinRound ? 0 :
@@ -349,7 +452,23 @@ public sealed class GameRoom
         var eligible = 0;
         for (int seat = 0; seat < 4; seat++)
             if (_players[seat].HasValue && !_bots[seat] && !_humanAutoPlayed[seat]) eligible |= 1 << seat;
-        Record(-1, "round-closed", _game.Round, outcome: new RoundOutcomeV1(winner, eligible));
+        return new RoundOutcomeV1(winner, eligible);
+    }
+
+    private void CommitCard(int seat, int card, bool automatic, Guid? actionId = null)
+    {
+        _game.Play(seat, card);
+        try
+        {
+            if (automatic && !_bots[seat]) _humanAutoPlayed[seat] = true;
+            var events = new List<TransitionEventV1> { Transition(1, seat,
+                automatic ? "card-auto-played" : "card-played", card, actionId: actionId) };
+            if (_game.Phase is GamePhase.Waiting or GamePhase.Finished)
+                events.Add(Transition(2, -1, "round-closed", _game.Round, outcome: RoundOutcome()));
+            ResetDeadline();
+            CommitTransition(events);
+        }
+        catch { _faulted = true; throw; }
     }
 
     private void FinalizeCut(int actorSeat, int index, Guid actionId, bool fallback)
@@ -360,16 +479,18 @@ public sealed class GameRoom
         {
             using var prepared = E04Shuffle.Create(Id, pending.RoundNumber, RulesetVersion,
                 pending.Seed, pending.Nonce, index);
-            Record(actorSeat, fallback ? "cut-fallback" : "cut-selected", index, actionId: actionId);
-            if (!fallback) _cutActions.Add(actionId);
-            Record(-1, "round-started", _game.Round + 1, prepared);
             _game.StartRound(_pendingHakem, prepared);
-            Record(-1, "deal-initial", E04DealPlan.Cursor(0));
             ResetDeadline();
+            CommitTransition(new[]
+            {
+                Transition(1, actorSeat, fallback ? "cut-fallback" : "cut-selected", index, actionId: actionId),
+                Transition(2, -1, "round-started", _game.Round, prepared),
+                Transition(3, -1, "deal-initial", E04DealPlan.Cursor(0))
+            });
+            if (!fallback) _cutActions.Add(actionId);
         }
         catch { _faulted = true; throw; }
         finally { pending.Dispose(); _pendingCutRound = null; }
-        Checkpoint();
     }
 
     public bool Tick()
@@ -380,7 +501,7 @@ public sealed class GameRoom
             if (_pendingCutRound != null)
             {
                 int cutter = CutterSeat(_pendingHakem);
-                if (!_bots[cutter] && _timeProvider.GetUtcNow() < _cutDeadline) return false;
+                if (!BotControls(cutter) && _timeProvider.GetUtcNow() < _cutDeadline) return false;
                 FinalizeCut(-1, _pendingCutRound.CutIndex, Guid.NewGuid(), true);
                 return true;
             }
@@ -391,21 +512,19 @@ public sealed class GameRoom
             }
             int seat = _game.Phase == GamePhase.ChoosingTrump ? _game.Hakem : _game.Turn;
             bool timerExpired = _timeProvider.GetUtcNow() >= _turnDeadline;
-            if (!_bots[seat] && !timerExpired) return false;
+            if (!BotControls(seat) && !timerExpired) return false;
             if (_game.Phase == GamePhase.ChoosingTrump)
-            { int suit = HokmBot.PickTrump(_game, seat);
+            { int suit = HokmBot.PickTrump(_game.Snapshot(seat));
               if (!_bots[seat]) _humanAutoPlayed[seat] = true;
-              if (_requireCut) DealTrump(seat, suit, "trump-staged-fallback");
-              else { _game.ChooseTrump(seat, suit); Record(seat, "trump-fallback", suit); } }
+              if (_requireCut) { DealTrump(seat, suit, "trump-staged-fallback"); return true; }
+              _game.ChooseTrump(seat, suit);
+              ResetDeadline();
+              CommitTransition(new[] { Transition(1, seat, "trump-fallback", suit) }); }
             else
             {
-                int card = HokmBot.ChooseCard(_game, seat, 1); _game.Play(seat, card);
-                if (!_bots[seat]) _humanAutoPlayed[seat] = true;
-                Record(seat, "card-auto-played", card);
-                if (_game.Phase == GamePhase.Waiting || _game.Phase == GamePhase.Finished)
-                    CloseRound();
+                int card = HokmBot.ChooseCard(_game.Snapshot(seat), 1); CommitCard(seat, card, true);
             }
-            ResetDeadline(); Checkpoint(); return true;
+            return true;
         }
     }
 
@@ -458,8 +577,10 @@ public sealed class GameRoom
                     snapshotProof = signed == null ? null : new { signed.StateVersion, signed.Signature },
                     stateVersion = _audit.StateVersion,
                     room = View(), cutStateVersion = _pendingCutRound == null ? (long?)null : _audit.StateVersion,
-                    isYourCut = _pendingCutRound != null && client.Seat == CutterSeat(_pendingHakem),
-                    turnDeadline = _pendingCutRound == null ? (DateTimeOffset?)_turnDeadline : null };
+                    isYourCut = _pendingCutRound != null && client.Seat == CutterSeat(_pendingHakem) && !BotControls(client.Seat),
+                    turnDeadline = _pendingCutRound == null ? (DateTimeOffset?)_turnDeadline : null,
+                    isYourTurn = IsYourTurn(client.Seat), yourControl = ControlName(client.Seat), controlEpoch = _controlEpoch[client.Seat],
+                    seatControls = Enumerable.Range(0, 4).Select(ControlName).ToArray() };
             }
             var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions.Default);
             try

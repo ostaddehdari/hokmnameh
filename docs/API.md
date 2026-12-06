@@ -1,5 +1,16 @@
 # Hokmnameh HTTP / WebSocket API v0.1
 
+## Stage 4 seat control and behavior review
+
+- `POST /api/v2/rooms/{roomId}/leave` and `/reclaim`: authenticated member commands for an active match, with `{ "controlEpoch": 0, "actionId": "<UUID>" }` from the latest seat snapshot. Explicit departure delegates the seat to the replacement bot; reclaim restores the human at the authority's serialized command boundary. Stale control epochs/duplicate actions cannot change control again. A disconnected socket or expired turn alone is not an explicit departure. These commands return only the caller's current seat state.
+- HTTP room state and WebSocket state include `yourControl`, `controlEpoch`, and `seatControls`; `isYourTurn` and `isYourCut` are server flags. Unity gates controls on these flags and the current synchronized snapshot.
+- `GET /api/v1/behavior/review`: the caller's own recent non-practice explicit-departure and automatic-turn audit incidents (30 days, up to 100 incidents). Review tiers are `none`, `notice`, `review` and `priority-review`, based on distinct matches with explicit departure. Automatic fallback turns do not elevate the tier. These are review indicators only, separate from cups, coins and MMR; punitive enforcement and moderator adjudication remain future work.
+- `POST /api/v1/behavior/appeals/{matchId}/{sequence}`: authenticated actor may request review of their own explicit departure using `{ "reason": "connection" }`, `accidental`, or `other`. Repeated requests are idempotent. No account or other seat identity may be supplied by the client.
+
+## Local Wi-Fi game (LAN protocol 2)
+
+The Unity host shows a separate 128-bit random pairing code for each of the three guest seats. Privately share one code per intended player and provide the host's local IPv4 address. Local connections authenticate with a fresh challenge, derive per-direction encryption/MAC keys, enforce strictly increasing frame sequence numbers, and send only the authenticated seat snapshot. Stale game commands receive a resync. The host acts on its own rule engine; the client never supplies card allocation or results. A lost guest is replaced by a bot, and host loss ends the local game. LAN creates no server match, XP, currency or rank. If hotspot isolation blocks peer TCP connections, use a Wi-Fi network that permits local peers. QR discovery and Android device acceptance remain deferred.
+
 Public base path: `/hokmnameh` (`https://srun.ir/hokmnameh` after server deployment).
 The root `/hokmnameh/` serves a Persian introduction landing page. It does not collect phone numbers; the separate identity API supports player OTP when IPPanel is configured.
 When `Hokm:EnableSwagger=true`, the generated OpenAPI document is at

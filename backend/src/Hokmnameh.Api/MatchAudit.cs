@@ -31,12 +31,26 @@ public interface IMatchParticipantStore
 }
 
 public sealed record RoomCheckpointV1(Guid MatchId, long StateVersion, string InviteCode, string GameMode,
-    bool RequiresCut, Guid?[] Seats, DateTimeOffset TurnDeadline);
+    bool RequiresCut, Guid?[] Seats, DateTimeOffset TurnDeadline, long? PendingRound = null,
+    bool SealedCutCapable = false);
 
 public interface IMatchCheckpointStore
 {
     void SaveCheckpoint(RoomCheckpointV1 checkpoint);
 }
+
+// Durable implementations may commit a sealed pending cut or a complete transition
+// batch and its final checkpoint in the same transaction. In-memory test stores retain
+// the original IMatchEventStore/IMatchCheckpointStore contract.
+public interface IMatchTransitionStore : IMatchCheckpointStore
+{
+    void SaveCheckpoint(RoomCheckpointV1 checkpoint, E04Round? pendingCut);
+    void AppendTransition(Guid roomId, IReadOnlyList<TransitionEventV1> events, RoomCheckpointV1 checkpoint,
+        E04Round? pendingCut = null);
+}
+
+public sealed record TransitionEventV1(CommandV1 Command, int? PublicValue = null,
+    E04Round? PreparedRound = null, RoundOutcomeV1? Outcome = null);
 
 public sealed class MatchAudit : IDisposable
 {
@@ -70,8 +84,41 @@ public sealed class MatchAudit : IDisposable
     public void Append(CommandV1 command, int? publicValue = null, E04Round? preparedRound = null,
         RoundOutcomeV1? outcome = null)
     {
-        if (command.ActionId == Guid.Empty || command.Sequence != StateVersion + 1 ||
-            command.StateVersion != StateVersion || command.ActorSeat < -1 || command.ActorSeat > 3 ||
+        Validate(command, publicValue, preparedRound, outcome, StateVersion);
+        _store?.Append(_roomId, command, publicValue, preparedRound, outcome);
+        Accept(command, publicValue);
+    }
+
+    public void AppendTransition(IReadOnlyList<TransitionEventV1> events, RoomCheckpointV1 checkpoint,
+        E04Round? pendingCut = null)
+    {
+        if (events.Count == 0 || checkpoint.MatchId != _roomId ||
+            checkpoint.StateVersion != StateVersion + events.Count ||
+            (pendingCut == null) != (checkpoint.PendingRound == null))
+            throw new GameRuleException("Invalid transition checkpoint");
+        var actions = new HashSet<Guid>();
+        for (int i = 0; i < events.Count; i++)
+        {
+            var e = events[i];
+            Validate(e.Command, e.PublicValue, e.PreparedRound, e.Outcome, StateVersion + i);
+            if (!actions.Add(e.Command.ActionId)) throw new GameRuleException("Duplicate transition action");
+        }
+        if (_store is IMatchTransitionStore durable)
+            durable.AppendTransition(_roomId, events, checkpoint, pendingCut);
+        else
+        {
+            foreach (var e in events) _store?.Append(_roomId, e.Command, e.PublicValue, e.PreparedRound, e.Outcome);
+            // In-memory stores intentionally do not receive private pending secrets.
+            (_store as IMatchCheckpointStore)?.SaveCheckpoint(checkpoint with { PendingRound = null });
+        }
+        foreach (var e in events) Accept(e.Command, e.PublicValue);
+    }
+
+    private void Validate(CommandV1 command, int? publicValue, E04Round? preparedRound,
+        RoundOutcomeV1? outcome, long stateVersion)
+    {
+        if (command.ActionId == Guid.Empty || command.Sequence != stateVersion + 1 ||
+            command.StateVersion != stateVersion || command.ActorSeat < -1 || command.ActorSeat > 3 ||
             command.RulesetVersion != ClassicRules.ImmutableId || command.Timestamp == default ||
             command.Timestamp.Offset != TimeSpan.Zero ||
             string.IsNullOrWhiteSpace(command.Kind) || _actions.Contains(command.ActionId))
@@ -82,7 +129,10 @@ public sealed class MatchAudit : IDisposable
         if (outcome != null && (command.Kind != "round-closed" || publicValue is null or < 1 ||
             outcome.WinningTeam is < 0 or > 1 || outcome.EligibleSeats is < 0 or > 15))
             throw new GameRuleException("Invalid round outcome context");
-        _store?.Append(_roomId, command, publicValue, preparedRound, outcome);
+    }
+
+    private void Accept(CommandV1 command, int? publicValue)
+    {
         _actions.Add(command.ActionId);
         _events.Add(new MatchEventV1(command.Sequence, command.ActionId, command.ActorSeat,
             command.RulesetVersion, command.Timestamp, command.Sequence, command.Kind, publicValue));
