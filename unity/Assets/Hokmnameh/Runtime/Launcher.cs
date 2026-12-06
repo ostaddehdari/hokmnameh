@@ -12,6 +12,8 @@ namespace Hokmnameh.Unity
     {
         private enum Mode { Menu, Practice, Host, Client, Online }
         private Mode _mode;
+        private PlayerLobbyView _lobby;
+        private bool _showLobbyTools;
         private HokmGame _practice;
         private int _practiceDifficulty = HokmBot.Intermediate;
         private static readonly string[] PracticeLevels = { "Beginner", "Intermediate", "Hard" };
@@ -38,6 +40,7 @@ namespace Hokmnameh.Unity
         private GUIStyle _body;
         private readonly PlayerHeader _playerHeader = new PlayerHeader();
         private Vector2 _scroll;
+        private Vector2 _toolsScroll;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Bootstrap()
@@ -49,6 +52,7 @@ namespace Hokmnameh.Unity
         }
         private void Update()
         {
+            SyncLobby();
             _host?.Pump();
             _client?.Pump();
             if (_practice == null) return;
@@ -62,7 +66,43 @@ namespace Hokmnameh.Unity
                 else _practice.Play(seat, HokmBot.ChooseCard(_practice, seat, _practiceDifficulty));
             }
         }
-        private void Awake() { Screen.sleepTimeout = SleepTimeout.NeverSleep; }
+        private void Awake()
+        {
+            Screen.sleepTimeout = SleepTimeout.NeverSleep;
+            _lobby = PlayerLobbyView.Create(transform, StartOfflinePractice, StartOnlinePractice,
+                StartOnlineGuest, () => { _showLobbyTools = true; SyncLobby(); });
+        }
+        private bool LobbyVisible => _lobby != null && _mode == Mode.Menu && !_showLobbyTools;
+        private void SyncLobby() { _lobby?.SetVisible(LobbyVisible); }
+
+        private void StartOfflinePractice(int difficulty)
+        {
+            _practiceDifficulty = Mathf.Clamp(difficulty, HokmBot.Beginner, HokmBot.Hard);
+            _practice = new HokmGame(); _practice.StartRound(0); _mode = Mode.Practice;
+            SyncLobby();
+        }
+        private void StartOnlinePractice()
+        {
+            _online = new OnlineClient(this, _onlineUrl);
+            _phoneDemo = false;
+            _mode = Mode.Online;
+            var session = _online;
+            session.CreateGuest(() =>
+            {
+                if (_online != session) return;
+                var profile = session.Profile;
+                if (profile != null) session.StartPractice(profile.nickname, profile.avatarId);
+            });
+            SyncLobby();
+        }
+        private void StartOnlineGuest()
+        {
+            _online = new OnlineClient(this, _onlineUrl);
+            _phoneDemo = false;
+            _mode = Mode.Online;
+            _online.CreateGuest();
+            SyncLobby();
+        }
         private void OnDestroy()
         {
             _host?.Dispose(); _client?.Dispose(); _online?.Stop();
@@ -70,6 +110,7 @@ namespace Hokmnameh.Unity
         }
         private void OnGUI()
         {
+            if (LobbyVisible) return;
             if (_title == null)
             {
                 _title = new GUIStyle(GUI.skin.label) { fontSize = 30, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
@@ -82,7 +123,12 @@ namespace Hokmnameh.Unity
             GUILayout.BeginArea(new Rect(frame.X, frame.Y, frame.Width, frame.Height));
             GUILayout.Label("HOKMNAMEH", _title);
             GUILayout.Label("Playable engineering prototype | v0.1", _body);
-            if (_mode == Mode.Menu) DrawMenu();
+            if (_mode == Mode.Menu)
+            {
+                _toolsScroll = GUILayout.BeginScrollView(_toolsScroll);
+                DrawMenu();
+                GUILayout.EndScrollView();
+            }
             else
             {
                 if (_mode == Mode.Online)
@@ -149,25 +195,15 @@ namespace Hokmnameh.Unity
         }
         private void DrawMenu()
         {
-            GUILayout.Space(40);
+            GUILayout.Space(24);
+            if (_lobby != null && GUILayout.Button("Back to tables", GUILayout.Height(48)))
+            { _showLobbyTools = false; SyncLobby(); return; }
             GUILayout.Label("Offline practice difficulty", _body);
             _practiceDifficulty = GUILayout.Toolbar(_practiceDifficulty, PracticeLevels, GUILayout.Height(44));
             if (GUILayout.Button("Play vs 3 bots (offline)", GUILayout.Height(70)))
-            {
-                _practice = new HokmGame(); _practice.StartRound(0); _mode = Mode.Practice;
-            }
+                StartOfflinePractice(_practiceDifficulty);
             if (GUILayout.Button("Quick start online bot practice", GUILayout.Height(70)))
-            {
-                _online = new OnlineClient(this, _onlineUrl);
-                _phoneDemo = false;
-                _mode = Mode.Online;
-                var session = _online;
-                session.CreateGuest(() =>
-                {
-                    var profile = session.Profile;
-                    if (profile != null) session.StartPractice(profile.nickname, profile.avatarId);
-                });
-            }
+                StartOnlinePractice();
             GUILayout.Label("Local matches don't grant online ranks, XP or coins.", _body);
             if (GUILayout.Button("Host local game (1 + 3 phones)", GUILayout.Height(70)))
             {
@@ -177,12 +213,7 @@ namespace Hokmnameh.Unity
             GUILayout.Label("API URL (use local 127.0.0.1 for dev phone login)", _body);
             _onlineUrl = GUILayout.TextField(_onlineUrl, GUILayout.Height(44));
             if (GUILayout.Button("Online guest (live)", GUILayout.Height(70)))
-            {
-                _online = new OnlineClient(this, _onlineUrl);
-                _phoneDemo = false;
-                _mode = Mode.Online;
-                _online.CreateGuest();
-            }
+                StartOnlineGuest();
             if (GUILayout.Button("Verified phone login (SMS)", GUILayout.Height(54)))
             {
                 _online = new OnlineClient(this, _onlineUrl);
@@ -466,6 +497,7 @@ namespace Hokmnameh.Unity
             _showBehavior = false;
             _seenProfileVersion = 0;
             _seenNicknameVersion = 0;
+            _showLobbyTools = false; _lobby?.OpenHome(); SyncLobby();
         }
         private static string LocalIp()
         {
