@@ -35,6 +35,12 @@ namespace Hokmnameh.Unity
         private string _roomId = "";
         private DevPhoneChallenge _phoneChallenge;
         private Coroutine _poller;
+        private int _roomGeneration;
+        private bool _refreshPending;
+        private bool _commandPending;
+        private bool _waitingForSnapshot = true;
+        private float _lastHttpSnapshotAt = float.NegativeInfinity;
+        private const float HttpSnapshotFreshnessSeconds = 6f;
         private OnlineRealtime _realtime;
         private readonly OnboardingFlow _onboarding = new OnboardingFlow();
         private readonly HudRefreshGate _hudRefresh = new HudRefreshGate();
@@ -49,8 +55,16 @@ namespace Hokmnameh.Unity
         public OnlineReputation Reputation { get; private set; }
         public OnlineState State { get; private set; }
         public string InviteCode { get; private set; } = "";
+        private bool HasLiveSocket => _realtime != null && _realtime.IsConnected;
+        private bool HasRecentHttpSnapshot =>
+            Time.realtimeSinceStartup - _lastHttpSnapshotAt <= HttpSnapshotFreshnessSeconds;
+        private bool CanSendRoomCommand => !_waitingForSnapshot && !_commandPending &&
+            State != null && (HasLiveSocket || HasRecentHttpSnapshot);
         public string TransportStatus => string.IsNullOrEmpty(_roomId) ? "No room" :
-            _realtime != null && _realtime.IsConnected ? "Live WebSocket" : "HTTP resync / reconnecting";
+            _waitingForSnapshot ? "Synchronizing room..." :
+            HasLiveSocket ? "Live WebSocket" :
+            HasRecentHttpSnapshot ? "Connected via HTTP | WebSocket retrying" :
+            "Reconnecting | Moves paused";
         public OnlineClient(MonoBehaviour runner, string baseUrl)
         {
             _runner = runner; _baseUrl = baseUrl.TrimEnd('/');
@@ -288,12 +302,35 @@ namespace Hokmnameh.Unity
             { card = card, actionId = Guid.NewGuid().ToString(), stateVersion = State?.stateVersion ?? -1 }));
         private void Command(string suffix, string body)
         {
-            if (string.IsNullOrEmpty(_roomId) || State == null) return;
-            _runner.StartCoroutine(Request("POST", "/api/v2/rooms/" + _roomId + suffix, body,
-                data => ApplyState(JsonUtility.FromJson<OnlineState>(data)), null, Refresh));
+            if (_stopped || string.IsNullOrEmpty(_roomId) || _commandPending) return;
+            if (!CanSendRoomCommand)
+            {
+                Status = "Wait for the room to reconnect before playing.";
+                Refresh();
+                return;
+            }
+            int generation = _roomGeneration;
+            _commandPending = true;
+            _runner.StartCoroutine(Request("POST", "/api/v2/rooms/" + _roomId + suffix, body, data =>
+            {
+                if (generation != _roomGeneration) return;
+                _commandPending = false;
+                ApplyState(JsonUtility.FromJson<OnlineState>(data));
+            }, null, () =>
+            {
+                if (generation != _roomGeneration) return;
+                _commandPending = false;
+                _waitingForSnapshot = true;
+                Refresh();
+            }));
         }
         private void SetRoom(OnlineJoin joined)
         {
+            _roomGeneration++;
+            _refreshPending = false;
+            _commandPending = false;
+            _waitingForSnapshot = true;
+            _lastHttpSnapshotAt = float.NegativeInfinity;
             _roomId = joined.room.id;
             InviteCode = joined.room.code;
             Status = "Room " + InviteCode + " | seat " + joined.seat;
@@ -312,6 +349,12 @@ namespace Hokmnameh.Unity
             {
                 yield return new WaitForSecondsRealtime(0.1f);
                 var realtime = _realtime;
+                bool connected = realtime != null && realtime.IsConnected;
+                if (wasConnected && !connected)
+                {
+                    _waitingForSnapshot = true;
+                    _lastHttpSnapshotAt = float.NegativeInfinity;
+                }
                 if (realtime != null)
                 {
                     while (realtime.TryRead(out var json))
@@ -320,40 +363,55 @@ namespace Hokmnameh.Unity
                         {
                             var push = JsonUtility.FromJson<OnlinePush>(json);
                             if (push?.type != "state" || push.roomId != _roomId || push.room?.id != _roomId) continue;
-                            ApplyState(new OnlineState { room = push.room, game = push.state,
-                                snapshotProof = push.snapshotProof, stateVersion = push.stateVersion,
+                            if (connected && realtime.IsConnected && ApplyState(new OnlineState {
+                                room = push.room, game = push.state, snapshotProof = push.snapshotProof,
+                                stateVersion = push.stateVersion,
                                 isYourTurn = push.state != null && push.state.turn == push.state.yourSeat &&
-                                    (push.state.phase == 1 || push.state.phase == 2) });
-                            realtime.Acknowledge(push.stateVersion);
+                                    (push.state.phase == 1 || push.state.phase == 2) }))
+                            {
+                                _waitingForSnapshot = false;
+                                realtime.Acknowledge(push.stateVersion);
+                            }
                         }
                         catch (Exception) { Refresh(); }
                     }
                 }
-                bool connected = realtime != null && realtime.IsConnected;
                 if (connected && !wasConnected) Refresh(); // Recover replaceable updates after reconnect.
-                if (!connected && Time.realtimeSinceStartup - lastFallback >= 3f)
+                if ((!connected || _waitingForSnapshot) && Time.realtimeSinceStartup - lastFallback >= 3f)
                 { lastFallback = Time.realtimeSinceStartup; Refresh(); }
                 wasConnected = connected;
             }
         }
         public void Refresh()
         {
-            if (!string.IsNullOrEmpty(_roomId))
-                _runner.StartCoroutine(Request("GET", "/api/v1/rooms/" + _roomId, null, data =>
+            if (_stopped || _refreshPending || string.IsNullOrEmpty(_roomId)) return;
+            int generation = _roomGeneration;
+            _refreshPending = true;
+            _runner.StartCoroutine(Request("GET", "/api/v1/rooms/" + _roomId, null, data =>
+            {
+                if (generation != _roomGeneration) return;
+                _refreshPending = false;
+                if (ApplyState(JsonUtility.FromJson<OnlineState>(data)))
                 {
-                    ApplyState(JsonUtility.FromJson<OnlineState>(data));
-                }));
+                    _lastHttpSnapshotAt = Time.realtimeSinceStartup;
+                    _waitingForSnapshot = false;
+                }
+            }, null, () =>
+            {
+                if (generation == _roomGeneration) _refreshPending = false;
+            }));
         }
-        private void ApplyState(OnlineState incoming)
+        private bool ApplyState(OnlineState incoming)
         {
             if (incoming?.room?.id != _roomId ||
                 (incoming.snapshotProof != null && incoming.snapshotProof.stateVersion != incoming.stateVersion) ||
-                (State != null && incoming.stateVersion < State.stateVersion)) return;
+                (State != null && incoming.stateVersion < State.stateVersion)) return false;
             var previousGame = State?.game;
             State = incoming;
             if (State.game != null && ((previousGame != null && previousGame.round != State.game.round) ||
                 State.game.phase == 0 || State.game.phase == 3) &&
                 Time.realtimeSinceStartup - _lastHudRefresh >= 10f) RefreshHud();
+            return true;
         }
         private IEnumerator Request(string method, string path, string json, Action<string> onSuccess,
             string ifMatch = null, Action onFailure = null)
