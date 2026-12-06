@@ -261,6 +261,14 @@ namespace Hokmnameh.Core
             return v;
         }
 
+        // Only cards already revealed by a play in the current round; no seed, undealt cards or hands.
+        internal ulong PublicPlayedMask()
+        {
+            ulong mask = 0;
+            foreach (int card in played) mask |= 1UL << card;
+            return mask;
+        }
+
         public int[] CardsInHandForAuthority(int seat) { return hands[seat].ToArray(); }
 
         public void AssertInvariant()
