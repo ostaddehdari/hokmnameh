@@ -111,10 +111,13 @@ namespace Hokmnameh.Unity
             }
             _deviceId = saved;
         }
-        internal void RefreshAcademyHistory()
+        internal void RefreshAcademyHistory(bool replacePending = false)
         {
-            if (_stopped || AcademyHistoryPending || Profile == null || string.IsNullOrEmpty(_token)) return;
-            int requestGeneration = _academyHistoryGeneration;
+            if (_stopped || Profile == null || string.IsNullOrEmpty(_token)) return;
+            if (AcademyHistoryPending && !replacePending) return;
+            // Do not display a lobby-era response if the player opened the final result
+            // while that request was still pending.
+            int requestGeneration = ++_academyHistoryGeneration;
             AcademyHistoryPending = true;
             AcademyHistoryUnavailable = false;
             _runner.StartCoroutine(Request("GET", "/api/v1/academy/recent-rounds", null, data =>

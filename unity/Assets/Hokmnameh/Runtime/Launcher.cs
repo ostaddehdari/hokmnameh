@@ -34,6 +34,8 @@ namespace Hokmnameh.Unity
         private bool _confirmLeave;
         private bool _showBehavior;
         private bool _showAcademyHistory;
+        private bool _showPracticeResultHistory, _practiceResultHistoryRequested;
+        private string _practiceResultRoomId;
         private string _error = "";
         private string _nickname = "";
         private int _avatarChoice = 1;
@@ -245,7 +247,14 @@ namespace Hokmnameh.Unity
                 if (cutSeat >= 0) { _matchTable.ClearSelection(); DrawLanCut(cutSeat); }
                 else if (!onlineCut && (_mode != Mode.Client || _client?.SessionEnded != true)) DrawGame(snapshot, frame);
                 else _matchTable.ClearSelection();
-                if (onlineTableFirst) DrawOnlineControls(showClock: false);
+                if (onlineTableFirst)
+                {
+                    var room = _online.State.room;
+                    if (snapshot.phase == (int)GamePhase.Finished && room?.mode == "practice" &&
+                        room.phase == (int)GamePhase.Finished && !string.IsNullOrEmpty(room.id))
+                        DrawFinishedPracticeHistory(room.id);
+                    DrawOnlineControls(showClock: false);
+                }
                 GUILayout.EndScrollView();
             }
             if (!string.IsNullOrEmpty(_error)) GUILayout.Label(_error, _body);
@@ -473,6 +482,29 @@ namespace Hokmnameh.Unity
             if (GUILayout.Button("Join room by code", GUILayout.Height(44))) _online.Join(_inviteCode);
             GUI.enabled = true;
         }
+        // A final result can link directly to the player's recorded Academy rounds.
+        // The API is account-wide: don't infer per-match XP from the newest row.
+        private void DrawFinishedPracticeHistory(string roomId)
+        {
+            if (_practiceResultRoomId != roomId)
+            {
+                _practiceResultRoomId = roomId;
+                _showPracticeResultHistory = _practiceResultHistoryRequested = false;
+            }
+            if (GUILayout.Button(_showPracticeResultHistory ? "Hide recorded practice XP" : "View recorded practice XP",
+                GUILayout.Height(44)))
+            {
+                _showPracticeResultHistory = !_showPracticeResultHistory;
+                if (_showPracticeResultHistory && !_practiceResultHistoryRequested)
+                {
+                    _practiceResultHistoryRequested = true;
+                    _online.RefreshAcademyHistory(replacePending: true);
+                }
+            }
+            if (!_showPracticeResultHistory) return;
+            GUILayout.Label("Recent online practice rounds for your account, not just this game.", _body);
+            DrawAcademyHistoryContent();
+        }
         private void DrawAcademyHistory()
         {
             if (GUILayout.Button(_showAcademyHistory ? "Hide practice history" : "Recent practice rounds",
@@ -481,7 +513,10 @@ namespace Hokmnameh.Unity
                 _showAcademyHistory = !_showAcademyHistory;
                 if (_showAcademyHistory) _online.RefreshAcademyHistory();
             }
-            if (!_showAcademyHistory) return;
+            if (_showAcademyHistory) DrawAcademyHistoryContent();
+        }
+        private void DrawAcademyHistoryContent()
+        {
             if (_online.AcademyHistoryPending)
                 GUILayout.Label("Loading online practice history…", _body);
             else if (_online.AcademyHistoryUnavailable)
@@ -602,6 +637,8 @@ namespace Hokmnameh.Unity
             _lanJoinCode = ""; _confirmLeave = false; _cutView.Reset();
             _showBehavior = false;
             _showAcademyHistory = false;
+            _showPracticeResultHistory = _practiceResultHistoryRequested = false;
+            _practiceResultRoomId = null;
             _seenProfileVersion = 0;
             _seenNicknameVersion = 0;
             _avatarEdited = false;
