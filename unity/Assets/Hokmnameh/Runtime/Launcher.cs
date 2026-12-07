@@ -628,6 +628,8 @@ namespace Hokmnameh.Unity
             var profile = _online?.Profile;
             if (profile != null)
             {
+                _playerHeader.Draw(profile.nickname, profile.avatarId,
+                    _online.Progress?.level, _online.Reputation?.score, _lobby?.UsesPersian == true);
                 if (_seenProfileVersion != profile.version || _seenNicknameVersion != profile.nicknameVersion)
                 {
                     _nickname = profile.nickname;
