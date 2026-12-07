@@ -11,6 +11,10 @@ namespace Hokmnameh.Unity
         private static readonly string[] Motion = { "Reduced", "Fast", "Normal", "Cinematic" };
         private static readonly string[] Stages = { "Initial deal · 5", "Second deal · 4", "Final deal · 4" };
         private static readonly float[] Seconds = { 0f, .26f, .55f, .82f };
+        private static readonly float[] CutSeconds = { 0f, .14f, .28f, .42f };
+        private double _cutStart, _cutEnd;
+        private bool _cutPendingSeen;
+        private int _skipFrame = -1;
         private readonly double[] _start = new double[3];
         private readonly double[] _end = new double[3];
         private int _round, _seat = -1, _lastStage = -1, _speed = -1;
@@ -20,7 +24,7 @@ namespace Hokmnameh.Unity
             _round = 0;
             _seat = -1;
             _lastStage = -1;
-            Skip();
+            SuppressMotion();
         }
 
         public void DrawControls(GUIStyle text)
@@ -32,23 +36,51 @@ namespace Hokmnameh.Unity
             if (next != _speed)
             {
                 _speed = next;
-                Skip();
+                SkipNow();
                 PlayerPrefs.SetInt(Preference, _speed);
                 PlayerPrefs.Save();
             }
-            if (GUILayout.Button("Skip", GUILayout.Width(62), GUILayout.Height(37))) Skip();
+            if (GUILayout.Button("Skip", GUILayout.Width(62), GUILayout.Height(37))) SkipNow();
             GUILayout.EndHorizontal();
         }
 
-        private void Skip()
+        private void SkipNow()
         {
+            _skipFrame = Time.frameCount;
+            SuppressMotion();
+        }
+
+        public void NotePendingCut()
+        {
+            ClearTimeline();
+            _cutPendingSeen = true;
+        }
+
+        public void SuppressMotion()
+        {
+            _cutPendingSeen = false;
+            ClearTimeline();
+        }
+
+        private void ClearTimeline()
+        {
+            _cutStart = 0;
+            _cutEnd = 0;
             System.Array.Clear(_start, 0, _start.Length);
             System.Array.Clear(_end, 0, _end.Length);
         }
 
-        public void Observe(int round, int seat, int cursor, GamePhase phase, bool publicPlayStarted, double now)
+        public void Observe(int round, int seat, int cursor, int cutIndex, GamePhase phase,
+            bool publicPlayStarted, double now)
         {
-            if (round <= 0 || seat < 0 || seat > 3 || phase == GamePhase.Waiting || phase == GamePhase.Finished)
+            // A pending marker is not a confirmation. It can survive a temporary waiting
+            // snapshot, but will be consumed only by the next usable public deal snapshot.
+            if (phase == GamePhase.Waiting)
+            {
+                ClearTimeline();
+                return;
+            }
+            if (round <= 0 || seat < 0 || seat > 3 || phase == GamePhase.Finished)
             {
                 Reset();
                 return;
@@ -60,7 +92,11 @@ namespace Hokmnameh.Unity
                 (stage == 1 && phase != GamePhase.DealingFinal) || (stage == 2 && phase != GamePhase.Playing))
                 return;
 
-            if (_round != round || _seat != seat)
+            bool newRound = _round != round || _seat != seat;
+            bool showConfirmedCut = _cutPendingSeen && newRound && stage == 0 &&
+                phase == GamePhase.ChoosingTrump && cutIndex >= 1 && cutIndex <= 51;
+            _cutPendingSeen = false;
+            if (newRound)
             {
                 Reset();
                 _round = round; _seat = seat;
@@ -71,26 +107,39 @@ namespace Hokmnameh.Unity
 
             if (publicPlayStarted)
             {
-                Skip();
+                SuppressMotion();
                 _lastStage = Mathf.Max(_lastStage, stage);
                 return;
             }
             if (stage <= _lastStage) return;
 
             double next = _lastStage >= 0 ? System.Math.Max(now, _end[_lastStage]) : now;
-            if (_speed > 0)
+            if (_speed > 0 && _skipFrame != Time.frameCount)
+            {
+                if (showConfirmedCut)
+                {
+                    _cutStart = now;
+                    _cutEnd = now + CutSeconds[_speed];
+                    next = _cutEnd;
+                }
                 for (int i = _lastStage + 1; i <= stage; i++)
                 {
                     _start[i] = next;
                     next += Seconds[_speed];
                     _end[i] = next;
                 }
+            }
             _lastStage = stage;
         }
 
         public void Draw(Rect table, int hakem, int ownSeat, double now, GUIStyle text)
         {
             if (hakem < 0 || hakem > 3 || ownSeat < 0 || ownSeat > 3 || _speed <= 0) return;
+            if (now >= _cutStart && now < _cutEnd)
+            {
+                DrawConfirmedCut(table, (float)((now - _cutStart) / (_cutEnd - _cutStart)), text);
+                return;
+            }
             for (int stage = 0; stage <= _lastStage; stage++)
             {
                 if (now < _start[stage] || now >= _end[stage]) continue;
@@ -115,6 +164,16 @@ namespace Hokmnameh.Unity
                 }
                 return;
             }
+        }
+
+        private static void DrawConfirmedCut(Rect table, float time, GUIStyle text)
+        {
+            // Move two decorative backs only. The physical cut index is not a visual input.
+            float separation = Mathf.Sin(Mathf.PI * time) * Mathf.Min(50f, table.width * .11f);
+            var center = table.center;
+            GUI.Label(new Rect(center.x - 100, center.y - 54, 200, 26), "Cut confirmed", text);
+            DrawBack(new Rect(center.x - separation - 18, center.y - 18, 30, 42));
+            DrawBack(new Rect(center.x + separation - 12, center.y - 22, 30, 42));
         }
 
         private static void DrawBack(Rect rect)

@@ -54,6 +54,8 @@ namespace Hokmnameh.Unity
         private static readonly string[] SuitMarks = { "♠", "♥", "♦", "♣" };
 
         public void ClearSelection() => _selected = -1;
+        public void NotePendingCut() => _deal.NotePendingCut();
+        public void SuppressMotion() => _deal.SuppressMotion();
 
         public void ReleasePresentation()
         {
@@ -74,7 +76,7 @@ namespace Hokmnameh.Unity
             Array.Clear(_practiceTricks, 0, _practiceTricks.Length);
         }
 
-        public void Draw(GameSnapshot view, bool canAct, bool offlinePractice, bool persian, GUIStyle heading,
+        public void Draw(GameSnapshot view, bool canAct, bool offlinePractice, bool persian, bool authorityFresh, GUIStyle heading,
             Action<int> trump, Action<int> play)
         {
             InitStyles();
@@ -104,8 +106,10 @@ namespace Hokmnameh.Unity
 
             _deal.DrawControls(_plain);
             double visualNow = Time.unscaledTimeAsDouble;
-            _deal.Observe(view.round, view.yourSeat, view.dealCursor, phase,
-                view.trick.Length != 0 || view.lastTrick.Length != 0, visualNow);
+            if (authorityFresh)
+                _deal.Observe(view.round, view.yourSeat, view.dealCursor, view.cutIndex, phase,
+                    view.trick.Length != 0 || view.lastTrick.Length != 0, visualNow);
+            else _deal.SuppressMotion();
             DrawSeats(GUILayoutUtility.GetRect(0f, 245f, GUILayout.ExpandWidth(true)), view, visualNow, persian);
             var hokm = view.trump >= 0 && view.trump < SuitNames.Length ? SuitNames[view.trump] : "not chosen";
             StatusLine(persian, "Hokm: " + hokm + "     Tricks: " + view.tricksWon[0] + " : " + view.tricksWon[1],
