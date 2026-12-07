@@ -37,11 +37,22 @@ namespace Hokmnameh.Unity
         private readonly DealAnimationController _deal = new DealAnimationController();
         private int _selected = -1;
         private TurnStamp _selectionTurn;
-        private GUIStyle _plain, _turn, _paper, _cardButton;
+        private GUIStyle _plain, _turn, _paper, _redPaper, _cardButton;
+        private Texture2D _felt;
+        private static readonly Color32 TableShadow = new Color32(9, 24, 27, 255);
+        private static readonly Color32 ActiveSeatBackground = new Color32(31, 51, 48, 255);
+        private static readonly Color32 CardPaper = new Color32(250, 239, 213, 255);
+        private static readonly Color32 WinnerOutline = new Color32(255, 202, 97, 255);
         private static readonly string[] SuitNames = { "Spades", "Hearts", "Diamonds", "Clubs" };
         private static readonly string[] SuitMarks = { "♠", "♥", "♦", "♣" };
 
         public void ClearSelection() => _selected = -1;
+
+        public void ReleasePresentation()
+        {
+            if (_felt != null) UnityEngine.Object.Destroy(_felt);
+            _felt = null;
+        }
 
         public void Reset()
         {
@@ -87,6 +98,12 @@ namespace Hokmnameh.Unity
             var hokm = view.trump >= 0 && view.trump < SuitNames.Length ? SuitNames[view.trump] : "not chosen";
             GUILayout.Label("Hokm: " + hokm + "     Tricks: " + view.tricksWon[0] + " : " + view.tricksWon[1], _plain,
                 GUILayout.Height(32));
+            if (view.trick.Length == 0 && view.lastTrick.Length > 0 && view.lastTrickWinner >= 0 && view.lastTrickWinner < 4)
+            {
+                string winner = view.lastTrickWinner == view.yourSeat ? "You" :
+                    (view.lastTrickWinner - view.yourSeat + 4) % 4 == 2 ? "Your partner" : "Seat " + (view.lastTrickWinner + 1);
+                GUILayout.Label(winner + " won the last trick", _turn, GUILayout.Height(27));
+            }
             bool choosing = phase == GamePhase.ChoosingTrump;
             if (choosing && view.yourSeat == view.hakem)
             {
@@ -209,16 +226,19 @@ namespace Hokmnameh.Unity
         private void DrawSeats(Rect table, GameSnapshot s, double visualNow)
         {
             if (Event.current.type != EventType.Repaint || table.width < 10) return;
-            Fill(table, new Color32(12, 31, 33, 255));
-            Fill(new Rect(table.x + 11, table.y + 42, table.width - 22, table.height - 84),
-                new Color32(25, 72, 65, 255));
-            Fill(new Rect(table.x + 11, table.y + 42, table.width - 22, 2),
-                new Color32(189, 150, 86, 255));
+            // Cap the artwork at a readable width instead of stretching it in a landscape window.
+            float width = Mathf.Min(table.width, 720f);
+            table = new Rect(table.center.x - width * .5f, table.y, width, table.height);
+            Fill(table, TableShadow);
+            if (_felt == null) _felt = BuildFelt();
+            var surface = new Rect(table.x + 10, table.y + 38, table.width - 20, table.height - 76);
+            if (surface.width > 0) GUI.DrawTexture(surface, _felt);
 
             _deal.Draw(table, s.hakem, s.yourSeat, visualNow, _turn);
-            var cards = s.trick.Length > 0 ? s.trick : s.lastTrick;
-            if (s.trick.Length == 0 && s.lastTrick.Length > 0)
-                GUI.Label(new Rect(table.center.x - 55, table.center.y - 11, 110, 22), "Last trick", _plain);
+            bool showLast = s.trick.Length == 0 && s.lastTrick.Length > 0;
+            var cards = showLast ? s.lastTrick : s.trick;
+            if (showLast)
+                GUI.Label(new Rect(table.center.x - 78, table.center.y - 11, 156, 22), "Last trick", _plain);
 
             for (int seat = 0; seat < 4; seat++)
             {
@@ -229,17 +249,61 @@ namespace Hokmnameh.Unity
                 int activeSeat = s.phase == (int)GamePhase.ChoosingTrump ? s.hakem : s.turn;
                 var at = position == 0 ? new Vector2(.5f, .9f) : position == 1 ? new Vector2(.18f, .24f) :
                     position == 2 ? new Vector2(.5f, .09f) : new Vector2(.82f, .24f);
-                GUI.Label(At(table, at, Mathf.Min(150, table.width / 3), 34), label, seat == activeSeat ? _turn : _plain);
+                Rect seatLabel = At(table, at, Mathf.Min(150, table.width / 3), 29);
+                if (seat == activeSeat) Fill(seatLabel, ActiveSeatBackground);
+                GUI.Label(seatLabel, label, seat == activeSeat ? _turn : _plain);
                 foreach (var played in cards)
                 {
                     if (played.seat != seat) continue;
                     var place = position == 0 ? new Vector2(.50f, .72f) : position == 1 ? new Vector2(.29f, .50f) :
                         position == 2 ? new Vector2(.50f, .32f) : new Vector2(.71f, .50f);
                     Rect card = At(table, place, 66, 39);
-                    Fill(card, new Color32(250, 239, 213, 255));
-                    GUI.Label(card, CardText(played.card), _paper);
+                    if (showLast && played.seat == s.lastTrickWinner)
+                        Fill(new Rect(card.x - 3, card.y - 3, card.width + 6, card.height + 6), WinnerOutline);
+                    Fill(card, CardPaper);
+                    GUI.Label(card, CardText(played.card), IsRedSuit(played.card) ? _redPaper : _paper);
                 }
             }
+        }
+
+        // One small cached texture gives the restrained, perspective felt edge. There is
+        // no scene camera, per-frame texture work, or connection to game state.
+        private static Texture2D BuildFelt()
+        {
+            const int width = 320, height = 128;
+            var pixels = new Color32[width * height];
+            var rim = new Color32(102, 69, 49, 255);
+            var fineLine = new Color32(181, 139, 86, 255);
+            var border = new Color32(28, 62, 57, 255);
+            var farFelt = new Color32(21, 64, 59, 255);
+            var nearFelt = new Color32(31, 79, 67, 255);
+            for (int y = 0; y < height; y++)
+            {
+                float v = 1f - (float)y / (height - 1);
+                float bevel = Mathf.Clamp01(Mathf.Min(v, 1f - v) * 7f);
+                float halfWidth = Mathf.Lerp(.39f, .49f, v) - .08f * (1f - bevel);
+                var felt = Color32.Lerp(farFelt, nearFelt, v);
+                for (int x = 0; x < width; x++)
+                {
+                    float u = (float)x / (width - 1) - .5f;
+                    float edge = Mathf.Min((halfWidth - Mathf.Abs(u)) * width, Mathf.Min(y, height - 1 - y));
+                    if (edge < 0f) continue;
+                    bool accent = edge >= 9f && edge < 13f &&
+                        (Mathf.Abs(u) > .27f) && ((x + y * 2) % 12 < 3);
+                    pixels[y * width + x] = edge < 4f ? rim : edge < 6f || accent ? fineLine :
+                        edge < 14f ? border : felt;
+                }
+            }
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
+            {
+                name = "Hokmnameh projected felt",
+                hideFlags = HideFlags.HideAndDontSave,
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+            texture.SetPixels32(pixels);
+            texture.Apply(false, true);
+            return texture;
         }
 
         private void InitStyles()
@@ -251,6 +315,8 @@ namespace Hokmnameh.Unity
             _turn.normal.textColor = new Color32(255, 215, 136, 255);
             _paper = new GUIStyle(_plain) { fontStyle = FontStyle.Bold, fontSize = 22 };
             _paper.normal.textColor = new Color32(22, 35, 40, 255);
+            _redPaper = new GUIStyle(_paper);
+            _redPaper.normal.textColor = new Color32(139, 33, 54, 255);
             _cardButton = new GUIStyle(GUI.skin.button) { fontSize = 22, fontStyle = FontStyle.Bold };
         }
 
@@ -263,6 +329,12 @@ namespace Hokmnameh.Unity
             GUI.color = tint;
             GUI.DrawTexture(area, Texture2D.whiteTexture);
             GUI.color = previous;
+        }
+
+        private static bool IsRedSuit(int card)
+        {
+            int suit = HokmGame.SuitOf(card);
+            return suit == (int)Suit.Hearts || suit == (int)Suit.Diamonds;
         }
 
         private static string CardText(int card)

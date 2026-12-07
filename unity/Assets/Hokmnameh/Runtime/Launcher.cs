@@ -111,6 +111,7 @@ namespace Hokmnameh.Unity
         private void OnDestroy()
         {
             _host?.Dispose(); _client?.Dispose(); _online?.Stop();
+            _matchTable.ReleasePresentation();
             Screen.sleepTimeout = SleepTimeout.SystemSetting;
         }
         private void OnGUI()
