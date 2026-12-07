@@ -148,3 +148,13 @@ uses the latest received deadline and is hidden when room authority is stale.
 Persian and English share the same state and no server deadline, command gate,
 seat assignment, or reconnection behavior changes. Editor/device acceptance
 remains pending.
+
+## Unity profile badges (S06-W02-T03)
+
+The match and online profile editor share one header for the current avatar,
+nickname, account level and reputation. Each stat appears only after its own
+authoritative response. The default guest label and stat badges use shaped
+Persian labels and Persian digits in the RTL layout; the same data is used in
+English. Player-entered nicknames are retained as stored and do not render
+rich text. The profile preview is not a wallet or rank display. Editor visual
+and mobile acceptance remains open.

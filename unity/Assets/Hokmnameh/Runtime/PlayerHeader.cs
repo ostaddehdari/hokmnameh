@@ -14,31 +14,51 @@ namespace Hokmnameh.Unity
     }
     internal sealed class NameBadge
     {
-        public void Draw(Rect frame, string value, bool rtl)
+        private GUIStyle _rtlStyle, _ltrStyle;
+
+        public void Draw(Rect frame, string value, bool rtl, MatchStatusFa labels)
         {
             GUI.Box(frame, GUIContent.none);
-            var style=new GUIStyle(GUI.skin.label)
-            { alignment=rtl ? TextAnchor.MiddleRight : TextAnchor.MiddleLeft, fontSize=17,
-              padding=new RectOffset(8,8,2,2), clipping=TextClipping.Clip };
-            GUI.Label(frame,ProfileHudText.Nickname(value,rtl),style);
+            if (rtl && string.IsNullOrWhiteSpace(value) &&
+                labels.TryDraw(frame, GUI.skin.label.normal.textColor, "guest")) return;
+            _rtlStyle ??= CreateStyle(TextAnchor.MiddleRight);
+            _ltrStyle ??= CreateStyle(TextAnchor.MiddleLeft);
+            // Nicknames are user data, not translated or reversed in the HUD.
+            GUI.Label(frame, ProfileHudText.Nickname(value, rtl), rtl ? _rtlStyle : _ltrStyle);
         }
-    }
-    internal sealed class LevelBadge
-    {
-        public void Draw(Rect frame, int value, bool rtl)
+
+        private static GUIStyle CreateStyle(TextAnchor anchor) => new GUIStyle(GUI.skin.label)
         {
-            GUI.Box(frame,GUIContent.none);
-            var style=new GUIStyle(GUI.skin.label) { alignment=TextAnchor.MiddleCenter,fontSize=16 };
-            GUI.Label(frame,ProfileHudText.Level(value,rtl),style);
-        }
+            alignment = anchor,
+            fontSize = 17,
+            padding = new RectOffset(8, 8, 2, 2),
+            clipping = TextClipping.Clip,
+            richText = false
+        };
     }
-    internal sealed class ReputationBadge
+
+    internal sealed class ProfileStatBadge
     {
-        public void Draw(Rect frame, int value, bool rtl)
+        private readonly string _label;
+        private GUIStyle _style;
+
+        public ProfileStatBadge(string label) { _label = label; }
+
+        public void Draw(Rect frame, int value, bool rtl, MatchStatusFa labels)
         {
-            GUI.Box(frame,GUIContent.none);
-            var style=new GUIStyle(GUI.skin.label) { alignment=TextAnchor.MiddleCenter,fontSize=16 };
-            GUI.Label(frame,ProfileHudText.Reputation(value,rtl),style);
+            GUI.Box(frame, GUIContent.none);
+            bool level = _label == "level";
+            int display = Math.Max(level ? 1 : 0, value);
+            if (rtl)
+            {
+                string digits = display.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                var parts = new string[digits.Length + 1];
+                parts[0] = _label;
+                for (int i = 0; i < digits.Length; i++) parts[i + 1] = "d" + digits[digits.Length - 1 - i];
+                if (labels.TryDraw(frame, GUI.skin.label.normal.textColor, parts)) return;
+            }
+            _style ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 16 };
+            GUI.Label(frame, level ? ProfileHudText.Level(display, false) : ProfileHudText.Reputation(display, false), _style);
         }
     }
 
@@ -47,20 +67,21 @@ namespace Hokmnameh.Unity
     {
         private readonly AvatarBadge _avatar=new AvatarBadge();
         private readonly NameBadge _name=new NameBadge();
-        private readonly LevelBadge _level=new LevelBadge();
-        private readonly ReputationBadge _reputation=new ReputationBadge();
+        private readonly ProfileStatBadge _level = new ProfileStatBadge("level");
+        private readonly ProfileStatBadge _reputation = new ProfileStatBadge("reputation");
+        private readonly MatchStatusFa _labels = new MatchStatusFa("ProfileHudFa", 2f);
 
         public void Draw(string nickname,string avatarId,int? level,int? reputation,bool rtl)
         {
             var area=GUILayoutUtility.GetRect(0,68,GUILayout.ExpandWidth(true));
-            if (area.width < 280) return;
+            if (Event.current.type != EventType.Repaint || area.width < 280) return;
             var layout=ProfileHudLayout.Create(area.width,rtl,level.HasValue,reputation.HasValue);
             Rect At(HudRect r) => new Rect(area.x+r.X,area.y+r.Y,r.Width,r.Height);
             var number=StarterAvatarId.ParseOrDefault(avatarId);
             _avatar.Draw(At(layout.Avatar),number);
-            _name.Draw(At(layout.Name),nickname,rtl);
-            if (level is int knownLevel) _level.Draw(At(layout.Level),knownLevel,rtl);
-            if (reputation is int knownReputation) _reputation.Draw(At(layout.Reputation),knownReputation,rtl);
+            _name.Draw(At(layout.Name),nickname,rtl,_labels);
+            if (level is int knownLevel) _level.Draw(At(layout.Level),knownLevel,rtl,_labels);
+            if (reputation is int knownReputation) _reputation.Draw(At(layout.Reputation),knownReputation,rtl,_labels);
         }
     }
 }
