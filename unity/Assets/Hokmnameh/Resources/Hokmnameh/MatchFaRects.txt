@@ -1,0 +1,13 @@
+Spades|8|449|83|55
+Hearts|344|449|67|55
+Diamonds|680|460|136|44
+Clubs|8|381|113|55
+Choose a legal card, then confirm|344|401|315|35
+Choose hokm|680|395|311|41
+Choosing hokm|8|334|318|34
+Waiting for the deal|344|318|313|50
+Waiting for the next turn|680|318|314|50
+Play selected card|8|245|275|55
+Last trick|344|245|160|55
+Show practice trick history|680|249|315|51
+Hide practice trick history|8|178|315|54

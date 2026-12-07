@@ -1,4 +1,4 @@
-"""Generate shaped Persian lobby labels with Vazirmatn v33.003 Bold and Pillow/libraqm."""
+"""Generate shaped Persian UI labels with Vazirmatn v33.003 Bold and Pillow/libraqm."""
 import argparse
 import hashlib
 from pathlib import Path
@@ -52,21 +52,40 @@ LABELS = {
     "Reach seven points to win": "برد بازی با حداقل هفت امتیاز",
 }
 
+MATCH_LABELS = {
+    "Spades": "پیک",
+    "Hearts": "دل",
+    "Diamonds": "خشت",
+    "Clubs": "گشنیز",
+    "Choose a legal card, then confirm": "یک کارت مجاز انتخاب و تأیید کنید",
+    "Choose hokm": "خال حکم را انتخاب کنید",
+    "Choosing hokm": "حاکم در حال انتخاب حکم است",
+    "Waiting for the deal": "منتظر توزیع کارت‌ها",
+    "Waiting for the next turn": "منتظر نوبت بعدی",
+    "Play selected card": "تأیید و بازی کارت",
+    "Last trick": "دور قبلی",
+    "Show practice trick history": "نمایش تاریخچهٔ تمرین",
+    "Hide practice trick history": "بستن تاریخچهٔ تمرین",
+}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("font", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--match", action="store_true", help="Generate the match table atlas")
     args = parser.parse_args()
     digest = hashlib.sha256(args.font.read_bytes()).hexdigest()
     if digest != "f635fdbea28f265de395ba83b4b1570dcf2f58d13c65469e61903b1c2d2ae723":
         raise SystemExit("Expected the pinned upstream Vazirmatn Bold font.")
     if not features.check_feature("raqm"):
         raise SystemExit("Pillow with libraqm is required for Persian shaping.")
-    width, height = 1024, 1024
+    labels, stem = (MATCH_LABELS, "MatchFa") if args.match else (LABELS, "LobbyFa")
+    width, height = 1024, (512 if args.match else 1024)
     atlas = Image.new("RGBA", (width, height), (255, 255, 255, 0))
     draw = ImageDraw.Draw(atlas)
     rows = []
-    for i, (key, text) in enumerate(LABELS.items()):
+    for i, (key, text) in enumerate(labels.items()):
         col, row = i % 3, i // 3
         x, y = col * 336 + 8, row * 68 + 8
         for size in range(52, 16, -1):
@@ -83,8 +102,8 @@ def main():
         draw.text((x + 4 - l, y + 4 - t), text, fill=(255, 255, 255, 255), **opts)
         rows.append(f"{key}|{x}|{height - y - h}|{w}|{h}")
     args.output.mkdir(parents=True, exist_ok=True)
-    atlas.save(args.output / "LobbyFa.png", optimize=True)
-    (args.output / "LobbyFaRects.txt").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    atlas.save(args.output / (stem + ".png"), optimize=True)
+    (args.output / (stem + "Rects.txt")).write_text("\n".join(rows) + "\n", encoding="utf-8")
 
 if __name__ == "__main__":
     main()
