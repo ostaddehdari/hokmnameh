@@ -181,12 +181,13 @@ namespace Hokmnameh.Unity
             }
             else
             {
-                if (_mode == Mode.Online)
-                    _playerHeader.Draw(_online?.Profile?.nickname, _online?.Profile?.avatarId,
-                        _online?.Progress?.level ?? 1, _online?.Reputation?.score ?? 0, true);
+                bool persian = _lobby?.UsesPersian == true;
+                if (_mode == Mode.Online && _online?.Profile is { } profile)
+                    _playerHeader.Draw(profile.nickname, profile.avatarId,
+                        _online.Progress?.level, _online.Reputation?.score, persian);
                 else if (_mode == Mode.Practice)
                 {
-                    _playerHeader.Draw("Guest", "avatar-01", 1, 0, true);
+                    _playerHeader.Draw(null, "avatar-01", null, null, persian);
                     GUILayout.Label("Offline practice | " + PracticeLevels[_practiceDifficulty], _body);
                 }
                 if (_mode == Mode.Online && _online?.State?.room?.mode == "practice")

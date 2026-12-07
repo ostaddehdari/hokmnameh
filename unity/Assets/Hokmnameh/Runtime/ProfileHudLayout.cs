@@ -16,21 +16,31 @@ namespace Hokmnameh.Unity
         private ProfileHudLayout(HudRect avatar,HudRect name,HudRect level,HudRect reputation)
         { Avatar=avatar; Name=name; Level=level; Reputation=reputation; }
 
-        public static ProfileHudLayout Create(float width, bool rtl)
+        public static ProfileHudLayout Create(float width, bool rtl) => Create(width, rtl, true, true);
+
+        public static ProfileHudLayout Create(float width, bool rtl, bool showLevel, bool showReputation)
         {
             if (width < 280 || float.IsNaN(width) || float.IsInfinity(width))
                 throw new ArgumentOutOfRangeException(nameof(width));
-            const float gap=6, height=68, avatarWidth=68, levelWidth=64, reputationWidth=72;
-            var nameWidth=width-avatarWidth-levelWidth-reputationWidth-3*gap;
-            var widths=new[] { avatarWidth,nameWidth,levelWidth,reputationWidth };
-            var rects=new HudRect[4];
-            var cursor=rtl ? width : 0f;
-            for (int i=0;i<widths.Length;i++)
+
+            const float gap = 6, height = 68, avatarWidth = 68, levelWidth = 64, reputationWidth = 72;
+            float nameWidth = width - avatarWidth - gap
+                - (showLevel ? levelWidth + gap : 0)
+                - (showReputation ? reputationWidth + gap : 0);
+            float cursor = rtl ? width : 0;
+            HudRect Take(float size)
             {
-                if (rtl) { cursor-=widths[i]; rects[i]=new HudRect(cursor,0,widths[i],height); cursor-=gap; }
-                else { rects[i]=new HudRect(cursor,0,widths[i],height); cursor+=widths[i]+gap; }
+                if (rtl) cursor -= size;
+                var rect = new HudRect(cursor, 0, size, height);
+                cursor += rtl ? -gap : size + gap;
+                return rect;
             }
-            return new ProfileHudLayout(rects[0],rects[1],rects[2],rects[3]);
+
+            var avatar = Take(avatarWidth);
+            var name = Take(nameWidth);
+            var level = showLevel ? Take(levelWidth) : default;
+            var reputation = showReputation ? Take(reputationWidth) : default;
+            return new ProfileHudLayout(avatar, name, level, reputation);
         }
     }
 }
