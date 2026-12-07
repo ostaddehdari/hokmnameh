@@ -190,6 +190,10 @@ namespace Hokmnameh.Unity
                     _mode == Mode.Client ? _client?.CutSeat ?? -1 : -1;
                 bool onlineCut = _mode == Mode.Online && _online?.IsCutPending == true;
                 if (cutSeat < 0 && !onlineCut) _cutView.CancelDrag();
+                if (cutSeat >= 0 || (onlineCut && _online?.AwaitingRoomState == false))
+                    _matchTable.NotePendingCut();
+                else if (onlineCut || _client?.SessionEnded == true)
+                    _matchTable.SuppressMotion();
                 bool onlineTableFirst = _mode == Mode.Online && !onlineCut && snapshot != null &&
                     _online?.State?.room?.started == true;
                 if (_mode == Mode.Online && !onlineTableFirst) DrawOnlineControls();
@@ -494,11 +498,13 @@ namespace Hokmnameh.Unity
         private void DrawGame(GameSnapshot s)
         {
             bool online = _mode == Mode.Online;
-            if (online && _online?.AwaitingRoomState == true)
+            bool authorityFresh = !online || _online?.AwaitingRoomState == false;
+            if (!authorityFresh)
                 GUILayout.Label("Synchronizing your seat. Moves are paused.", _body);
             if (s == null)
             {
                 _matchTable.ClearSelection();
+                if (!authorityFresh) _matchTable.SuppressMotion();
                 if (!online || (_online?.State?.room != null && !_online.AwaitingRoomState))
                     GUILayout.Label(online && _online.IsCutPending ? "Waiting for the cut..." :
                         "Waiting for all four players...", _body);
@@ -507,7 +513,7 @@ namespace Hokmnameh.Unity
             bool canAct = online ? _online?.CanTakeTurn == true : _mode != Mode.Client || _client?.CanAct == true;
             if (online && !string.IsNullOrEmpty(_online?.PhaseClockLabel))
                 GUILayout.Label(_online.PhaseClockLabel, _body, GUILayout.Height(30));
-            _matchTable.Draw(s, canAct, _mode == Mode.Practice, _lobby?.UsesPersian == true, _title, DoTrump, DoPlay);
+            _matchTable.Draw(s, canAct, _mode == Mode.Practice, _lobby?.UsesPersian == true, authorityFresh, _title, DoTrump, DoPlay);
         }
         private void DoTrump(int suit)
         {
