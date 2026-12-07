@@ -86,6 +86,8 @@ MATCH_MOTION_LABELS = {
     "Second deal · 4": "۴ کارت دوم",
     "Final deal · 4": "۴ کارت آخر",
     "Cut confirmed": "برش تأیید شد",
+    "Motion settings": "تنظیم حرکت",
+    "Hide motion settings": "بستن تنظیم حرکت",
 }
 
 
