@@ -19,6 +19,21 @@ namespace Hokmnameh.Unity
                 _trick == other._trick && _won0 == other._won0 && _won1 == other._won1;
         }
 
+        // Offline practice only: remember cards already put on the public table.
+        // A missing snapshot stays a gap; this is not a replay or an authority.
+        private const int MaxTricks = 13;
+        private sealed class ObservedTrick
+        {
+            public readonly string Cards;
+            public readonly int Winner;
+            public ObservedTrick(string cards, int winner) { Cards = cards; Winner = winner; }
+        }
+
+        private readonly ObservedTrick[] _practiceTricks = new ObservedTrick[MaxTricks];
+        private readonly ObservedTrick[] _previousPracticeTricks = new ObservedTrick[MaxTricks];
+        private int _practiceRound, _practiceTrickHighWater, _previousPracticeRound, _previousPracticeTrickCount;
+        private bool _showPracticeTricks;
+
         private readonly DealAnimationController _deal = new DealAnimationController();
         private int _selected = -1;
         private TurnStamp _selectionTurn;
@@ -32,13 +47,22 @@ namespace Hokmnameh.Unity
         {
             ClearSelection();
             _deal.Reset();
+            _practiceRound = 0;
+            _practiceTrickHighWater = 0;
+            _previousPracticeRound = 0;
+            _previousPracticeTrickCount = 0;
+            _showPracticeTricks = false;
+            Array.Clear(_previousPracticeTricks, 0, _previousPracticeTricks.Length);
+            Array.Clear(_practiceTricks, 0, _practiceTricks.Length);
         }
 
-        public void Draw(GameSnapshot view, bool canAct, GUIStyle heading, Action<int> trump, Action<int> play)
+        public void Draw(GameSnapshot view, bool canAct, bool offlinePractice, GUIStyle heading,
+            Action<int> trump, Action<int> play)
         {
             InitStyles();
             bool wasEnabled = GUI.enabled;
             var phase = (GamePhase)view.phase;
+            if (offlinePractice) BeginPracticeRound(view.round);
             var stamp = new TurnStamp(view);
             bool playing = phase == GamePhase.Playing && view.turn == view.yourSeat && canAct;
             int[] legal = playing ? ClassicRules.LegalCards(view.hand, view.ledSuit) : Array.Empty<int>();
@@ -51,6 +75,7 @@ namespace Hokmnameh.Unity
             {
                 GUILayout.Label("Team " + (view.winnerTeam + 1) + " wins", heading, GUILayout.Height(60));
                 GUILayout.Label("Final score " + view.matchPoints[0] + " : " + view.matchPoints[1], _plain);
+                if (offlinePractice) DrawPracticeTricks();
                 return;
             }
 
@@ -109,6 +134,75 @@ namespace Hokmnameh.Unity
                     play(card);
                 }
                 GUI.enabled = wasEnabled;
+            }
+            if (offlinePractice) DrawPracticeTricks();
+        }
+
+        private void BeginPracticeRound(int round)
+        {
+            if (round <= 0 || _practiceRound == round) return;
+            if (round == _practiceRound + 1 && _practiceTrickHighWater > 0)
+            {
+                Array.Copy(_practiceTricks, _previousPracticeTricks, MaxTricks);
+                _previousPracticeRound = _practiceRound;
+                _previousPracticeTrickCount = _practiceTrickHighWater;
+            }
+            else
+            {
+                Array.Clear(_previousPracticeTricks, 0, _previousPracticeTricks.Length);
+                _previousPracticeRound = 0;
+                _previousPracticeTrickCount = 0;
+            }
+            _practiceRound = round;
+            _practiceTrickHighWater = 0;
+            Array.Clear(_practiceTricks, 0, _practiceTricks.Length);
+        }
+
+        public void ObservePracticeTrick(GameSnapshot view)
+        {
+            if (view.round <= 0) return;
+            BeginPracticeRound(view.round);
+            int count = view.tricksWon[0] + view.tricksWon[1];
+            if (count < 1 || count > MaxTricks || count <= _practiceTrickHighWater) return;
+            _practiceTrickHighWater = count;
+            if (view.lastTrick == null || view.lastTrick.Length != 4 ||
+                view.lastTrickWinner < 0 || view.lastTrickWinner > 3) return;
+            // Keep presentation data only; never hold a snapshot or read private hands.
+            var cards = new string[4];
+            for (int i = 0; i < cards.Length; i++)
+            {
+                var move = view.lastTrick[i];
+                if (move == null || move.seat < 0 || move.seat > 3 || move.card < 0 || move.card > 51) return;
+                cards[i] = (move.seat + 1) + ": " + CardText(move.card);
+            }
+            _practiceTricks[count - 1] = new ObservedTrick(string.Join("    ", cards), view.lastTrickWinner);
+        }
+
+        private void DrawPracticeTricks()
+        {
+            // Fixed header remains visible even when the new round has not played a card.
+            if (GUILayout.Button(_showPracticeTricks ? "Hide practice trick history" : "Show practice trick history",
+                    GUILayout.Height(44)))
+                _showPracticeTricks = !_showPracticeTricks;
+            if (!_showPracticeTricks) return;
+
+            DrawPracticeRound(_practiceRound, _practiceTrickHighWater, _practiceTricks);
+            if (_previousPracticeRound > 0)
+                DrawPracticeRound(_previousPracticeRound, _previousPracticeTrickCount, _previousPracticeTricks);
+        }
+
+        private void DrawPracticeRound(int round, int count, ObservedTrick[] tricks)
+        {
+            GUILayout.Label("Round " + round + " · Completed tricks", _turn, GUILayout.Height(30));
+            if (count == 0)
+                GUILayout.Label("No completed tricks in this round.", _plain, GUILayout.Height(30));
+            for (int number = count; number > 0; number--)
+            {
+                var entry = tricks[number - 1];
+                var label = entry == null ? "Trick " + number + " · Not observed" :
+                    "Trick " + number + " · Seat " + (entry.Winner + 1) + " won";
+                GUILayout.Label(label, _plain, GUILayout.Height(28));
+                if (entry != null) GUILayout.Label(entry.Cards, _turn, GUILayout.Height(28));
             }
         }
 

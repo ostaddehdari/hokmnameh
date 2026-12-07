@@ -66,7 +66,7 @@ namespace Hokmnameh.Unity
                 int seat = _practice.Phase == GamePhase.ChoosingTrump ? _practice.Hakem : _practice.Turn;
                 if (seat == 0) break;
                 if (_practice.Phase == GamePhase.ChoosingTrump) _practice.ChooseTrump(seat, HokmBot.PickTrump(_practice, seat));
-                else _practice.Play(seat, HokmBot.ChooseCard(_practice, seat, _practiceDifficulty));
+                else PlayPracticeCard(seat, HokmBot.ChooseCard(_practice, seat, _practiceDifficulty));
             }
         }
         private void Awake()
@@ -493,7 +493,7 @@ namespace Hokmnameh.Unity
             bool canAct = online ? _online?.CanTakeTurn == true : _mode != Mode.Client || _client?.CanAct == true;
             if (online && !string.IsNullOrEmpty(_online?.PhaseClockLabel))
                 GUILayout.Label(_online.PhaseClockLabel, _body, GUILayout.Height(30));
-            _matchTable.Draw(s, canAct, _title, DoTrump, DoPlay);
+            _matchTable.Draw(s, canAct, _mode == Mode.Practice, _title, DoTrump, DoPlay);
         }
         private void DoTrump(int suit)
         {
@@ -506,11 +506,18 @@ namespace Hokmnameh.Unity
             }
             catch (GameRuleException e) { _error = e.Message; }
         }
+        private void PlayPracticeCard(int seat, int card)
+        {
+            _practice.Play(seat, card);
+            if (_practice.CurrentTrickCount == 0)
+                _matchTable.ObservePracticeTrick(_practice.Snapshot(0));
+        }
+
         private void DoPlay(int card)
         {
             try
             {
-                if (_mode == Mode.Practice) _practice.Play(0, card);
+                if (_mode == Mode.Practice) PlayPracticeCard(0, card);
                 if (_mode == Mode.Host) _host.LocalPlay(card);
                 if (_mode == Mode.Client) _client.Play(card);
                 if (_mode == Mode.Online) _online.Play(card);
