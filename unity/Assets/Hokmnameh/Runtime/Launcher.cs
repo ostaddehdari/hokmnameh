@@ -84,17 +84,19 @@ namespace Hokmnameh.Unity
             _practice = new HokmGame(); _practice.StartRound(0); _mode = Mode.Practice;
             SyncLobby();
         }
-        private void StartOnlinePractice()
+        private void StartOnlinePractice(int difficulty)
         {
+            _practiceDifficulty = Mathf.Clamp(difficulty, HokmBot.Beginner, HokmBot.Hard);
             _online = new OnlineClient(this, _onlineUrl);
             _phoneDemo = false;
             _mode = Mode.Online;
             var session = _online;
+            int selected = _practiceDifficulty;
             session.CreateGuest(() =>
             {
                 if (_online != session) return;
                 var profile = session.Profile;
-                if (profile != null) session.StartPractice(profile.nickname, profile.avatarId);
+                if (profile != null) session.StartPractice(profile.nickname, profile.avatarId, selected);
             });
             SyncLobby();
         }
@@ -142,6 +144,8 @@ namespace Hokmnameh.Unity
                     _playerHeader.Draw("Guest", "avatar-01", 1, 0, true);
                     GUILayout.Label("Offline practice | " + PracticeLevels[_practiceDifficulty], _body);
                 }
+                if (_mode == Mode.Online && _online?.State?.room?.mode == "practice")
+                    GUILayout.Label("Online practice | " + PracticeLevels[Mathf.Clamp(_online.State.room.practiceDifficulty, 0, 2)], _body);
                 if (GUILayout.Button("← Back to menu", GUILayout.Height(46))) ResetAll();
                 _matchScroll = GUILayout.BeginScrollView(_matchScroll);
                 if (_mode == Mode.Client) GUILayout.Label(_client?.Status + " | Seat " + _client?.Seat, _body);
@@ -158,6 +162,14 @@ namespace Hokmnameh.Unity
                                 GUIUtility.systemCopyBuffer = code;
                         }
                     }
+                }
+                if (_mode == Mode.Host || _mode == Mode.Client)
+                {
+                    GUILayout.Label("Local table | No online XP, coins or rank", _body);
+                    int replacements = _mode == Mode.Host ? _host?.ReplacementMask ?? 0 : _client?.ReplacementMask ?? 0;
+                    for (int seat = 1; seat < 4; seat++)
+                        if ((replacements & (1 << seat)) != 0)
+                            GUILayout.Label("Seat " + seat + ": replacement bot (Intermediate)", _body);
                 }
                 var snapshot = _mode == Mode.Practice ? _practice?.Snapshot(0) :
                     _mode == Mode.Host ? (_host?.Game.Round > 0 ? _host.Game.Snapshot(0) : null) :
@@ -203,12 +215,12 @@ namespace Hokmnameh.Unity
             GUILayout.Space(24);
             if (_lobby != null && GUILayout.Button("Back to tables", GUILayout.Height(48)))
             { _showLobbyTools = false; SyncLobby(); return; }
-            GUILayout.Label("Offline practice difficulty", _body);
+            GUILayout.Label("Practice difficulty (offline / online)", _body);
             _practiceDifficulty = GUILayout.Toolbar(_practiceDifficulty, PracticeLevels, GUILayout.Height(44));
             if (GUILayout.Button("Play vs 3 bots (offline)", GUILayout.Height(70)))
                 StartOfflinePractice(_practiceDifficulty);
             if (GUILayout.Button("Quick start online bot practice", GUILayout.Height(70)))
-                StartOnlinePractice();
+                StartOnlinePractice(_practiceDifficulty);
             GUILayout.Label("Local matches don't grant online ranks, XP or coins.", _body);
             if (GUILayout.Button("Host local game (1 + 3 phones)", GUILayout.Height(70)))
             {
@@ -380,11 +392,13 @@ namespace Hokmnameh.Unity
                 }
                 if (_showBehavior) DrawBehaviorReview();
             }
+            GUILayout.Label("Online practice difficulty", _body);
+            _practiceDifficulty = GUILayout.Toolbar(_practiceDifficulty, PracticeLevels, GUILayout.Height(44));
             GUILayout.BeginHorizontal();
             GUI.enabled = profile != null;
             if (GUILayout.Button("Create free room", GUILayout.Height(44))) _online.CreateRoom(false);
             if (GUILayout.Button("Start bot practice", GUILayout.Height(44)) && profile != null)
-                _online.StartPractice(_nickname, _avatarEdited ? StarterAvatarCatalog.Id(_avatarChoice) : profile.avatarId);
+                _online.StartPractice(_nickname, _avatarEdited ? StarterAvatarCatalog.Id(_avatarChoice) : profile.avatarId, _practiceDifficulty);
             GUI.enabled = true;
             GUILayout.EndHorizontal();
             GUI.enabled = profile != null;

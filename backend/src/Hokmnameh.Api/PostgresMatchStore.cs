@@ -80,6 +80,8 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
             checkpoint.Seats[0] == null || checkpoint.StateVersion < 0 ||
             checkpoint.TurnDeadline.Offset != TimeSpan.Zero || checkpoint.TurnDeadline == default ||
             checkpoint.InviteCode.Length != 8 || checkpoint.GameMode != _mode ||
+            checkpoint.PracticeDifficulty < HokmBot.Beginner || checkpoint.PracticeDifficulty > HokmBot.Hard ||
+            (checkpoint.GameMode != "practice" && checkpoint.PracticeDifficulty != HokmBot.Intermediate) ||
             (pendingCut == null) != (checkpoint.PendingRound == null) ||
             (pendingCut != null && (!checkpoint.RequiresCut || pendingCut.MatchId != checkpoint.MatchId ||
                                     (long)pendingCut.RoundNumber != checkpoint.PendingRound)))
@@ -87,9 +89,9 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
         using var cmd = new NpgsqlCommand("""
             INSERT INTO match_room_checkpoints_v1(match_id,state_version,invite_code,game_mode,
                 requires_cut,seat0,seat1,seat2,seat3,turn_deadline,
-                pending_round,pending_commitment,pending_nonce,pending_ciphertext,pending_tag,sealed_cut_capable)
+                pending_round,pending_commitment,pending_nonce,pending_ciphertext,pending_tag,sealed_cut_capable,practice_difficulty)
             SELECT m.id,@version,@code,@mode,@cut,@seat0,@seat1,@seat2,@seat3,@deadline,
-                @pendingRound,@pendingCommitment,@pendingNonce,@pendingCipher,@pendingTag,true
+                @pendingRound,@pendingCommitment,@pendingNonce,@pendingCipher,@pendingTag,true,@difficulty
             FROM recorded_matches m WHERE m.id=@id AND m.audit_sequence=@version AND m.game_mode=@mode
               AND NOT EXISTS (
                 SELECT 1 FROM (VALUES (0,@seat0),(1,@seat1),(2,@seat2),(3,@seat3)) AS roster(seat,account_id)
@@ -109,6 +111,7 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
               AND match_room_checkpoints_v1.invite_code=EXCLUDED.invite_code
               AND match_room_checkpoints_v1.game_mode=EXCLUDED.game_mode
               AND match_room_checkpoints_v1.requires_cut=EXCLUDED.requires_cut
+              AND match_room_checkpoints_v1.practice_difficulty=EXCLUDED.practice_difficulty
             RETURNING state_version
             """, c, tx);
         cmd.Parameters.AddWithValue("id", checkpoint.MatchId);
@@ -116,6 +119,7 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
         cmd.Parameters.AddWithValue("code", checkpoint.InviteCode);
         cmd.Parameters.AddWithValue("mode", checkpoint.GameMode);
         cmd.Parameters.AddWithValue("cut", checkpoint.RequiresCut);
+        cmd.Parameters.AddWithValue("difficulty", checkpoint.PracticeDifficulty);
         for (var seat = 0; seat < 4; seat++)
             cmd.Parameters.Add("seat" + seat, NpgsqlDbType.Uuid).Value =
                 (object?)checkpoint.Seats[seat] ?? DBNull.Value;
@@ -150,7 +154,7 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
         using var c = new NpgsqlConnection(_connectionString); c.Open();
         using var cmd = new NpgsqlCommand("""
             SELECT cp.match_id,cp.state_version,cp.invite_code,cp.game_mode,cp.requires_cut,
-                   cp.seat0,cp.seat1,cp.seat2,cp.seat3,cp.turn_deadline,cp.pending_round,cp.sealed_cut_capable
+                   cp.seat0,cp.seat1,cp.seat2,cp.seat3,cp.turn_deadline,cp.pending_round,cp.sealed_cut_capable,cp.practice_difficulty
             FROM match_room_checkpoints_v1 cp
             JOIN recorded_matches m ON m.id=cp.match_id
             WHERE cp.game_mode=@mode AND m.game_mode=cp.game_mode
@@ -171,7 +175,7 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
             for (var i = 0; i < 4; i++) seats[i] = reader.IsDBNull(5 + i) ? null : reader.GetGuid(5 + i);
             result.Add(new RoomCheckpointV1(reader.GetGuid(0), reader.GetInt64(1), reader.GetString(2),
                 reader.GetString(3), reader.GetBoolean(4), seats, reader.GetFieldValue<DateTimeOffset>(9),
-                reader.IsDBNull(10) ? null : reader.GetInt64(10), reader.GetBoolean(11)));
+                reader.IsDBNull(10) ? null : reader.GetInt64(10), reader.GetBoolean(11), reader.GetInt32(12)));
         }
         return result;
     }

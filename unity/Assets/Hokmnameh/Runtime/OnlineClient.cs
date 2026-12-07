@@ -10,7 +10,7 @@ using UnityEngine.Networking;
 namespace Hokmnameh.Unity
 {
     [Serializable] public sealed class OnlineGuest { public string accountId; public string nickname; public string accessToken; }
-    [Serializable] public sealed class OnlineRoom { public string id; public string code; public string mode; public int playerCount; public int phase; public bool started; public string cutPhase; public string cutDeadline; }
+    [Serializable] public sealed class OnlineRoom { public string id; public string code; public string mode; public int practiceDifficulty = HokmBot.Intermediate; public int playerCount; public int phase; public bool started; public string cutPhase; public string cutDeadline; }
     [Serializable] public sealed class OnlineJoin { public OnlineRoom room; public int seat; }
     [Serializable] public sealed class OnlineProof { public long stateVersion; public string signature; }
     [Serializable] public sealed class OnlineState { public OnlineRoom room; public GameSnapshot game; public OnlineProof snapshotProof; public long stateVersion; public bool isYourTurn; public bool isYourCut; public string yourControl; public long controlEpoch; public string turnDeadline; }
@@ -287,12 +287,12 @@ namespace Hokmnameh.Unity
                 "\"" + Profile.version + ":" + Profile.nicknameVersion + "\"", () =>
                 { RefreshProfile(); onFailure?.Invoke(); }));
         }
-        public void StartPractice(string nickname, string avatarId)
+        public void StartPractice(string nickname, string avatarId, int difficulty = HokmBot.Intermediate)
         {
             if (!string.IsNullOrEmpty(_roomId) || _stopped) return;
-            if (Profile == null) { CreateGuest(() => StartPractice(nickname,avatarId)); return; }
+            if (Profile == null) { CreateGuest(() => StartPractice(nickname,avatarId,difficulty)); return; }
             if (!_onboarding.BeginPractice()) return;
-            SaveProfile(nickname, avatarId, () => CreateRoom(true),
+            SaveProfile(nickname, avatarId, () => CreateRoom(true, practiceDifficulty: difficulty),
                 () => _onboarding.EndPractice());
         }
         public void RefreshHud()
@@ -379,11 +379,11 @@ namespace Hokmnameh.Unity
                 ApplyAcademy(data);
             }, null, () => { if (generation == _academyGeneration) AcademyClaimPending = false; }));
         }
-        public void CreateRoom(bool practice, bool requireCut = false)
+        public void CreateRoom(bool practice, bool requireCut = false, int practiceDifficulty = HokmBot.Intermediate)
         {
-            if (string.IsNullOrEmpty(_token)) { CreateGuest(() => CreateRoom(practice, requireCut)); return; }
+            if (string.IsNullOrEmpty(_token)) { CreateGuest(() => CreateRoom(practice, requireCut, practiceDifficulty)); return; }
             _runner.StartCoroutine(Request("POST", requireCut ? "/api/v2/rooms" : "/api/v1/rooms",
-            "{\"mode\":\"" + (practice ? "practice" : "free") + "\"}", data =>
+            practice ? "{\"mode\":\"practice\",\"practiceDifficulty\":" + practiceDifficulty.ToString(CultureInfo.InvariantCulture) + "}" : "{\"mode\":\"free\"}", data =>
             {
                 SetRoom(JsonUtility.FromJson<OnlineJoin>(data));
                 if (practice) _onboarding.EndPractice();
