@@ -49,7 +49,7 @@ Classic 4-player Hokm is frozen as `iranian-hokm-classic-v1`: seats (0,2) vs (1,
 
 - Unlimited free practice, casual and ranked entry. No coin admission fee.
 - Practice bots never mint coins. XP awards are future economy work, not yet implemented.
-- No free text inside a match; later allow vetted preset emotes subject to anti-signal design.
+- No free text inside a match. `GET /api/v1/catalog/table-reactions` is read-only metadata: stable IDs, bilingual labels and fixed glyphs, with `deliveryEnabled: false`. There is no send route, room event or bot trigger. A future delivery path must validate exact IDs against the server catalog, reject bot senders and client-supplied content, and apply the separate room/anti-signaling policy before enabling delivery.
 - Ranked allows solo/duo; prefer same-type matchmaking. No ranked engine in v0.1.
 - Ranked seasonal structure must support three-month seasons.
 - Sponsor skins never influence rules/MMR.
@@ -103,39 +103,4 @@ snapshot. This change does not add a shuffle or cut-confirmation animation.
 The internal award planner accepts only an authoritative final ranked outcome and a
 focus snapshot taken at MatchStarted. For an eligible winning account from the four
 original humans, it proposes at most one not-yet-owned piece in the locked collection
-revision, in published order without randomness. It cannot grant currency, transfer
-pieces, accept client results, or publish a catalog. Collection publication and
-participation thresholds are not selected here. The future adjudication adapter must
-commit unique match/player and player/piece records atomically before issuing any
-reward, keep historical revisions, and handle review reversals as explicit compensation.
-
-## Royal Legacy lobby preview (S08-W03-T02)
-
-The Unity dashboard opens a Persian/English preview for The Broken Crown and Hall
-of Forgotten Kings. This overlay is distinct from the dashboard, blocks background
-input and returns focus to the entry button. It is story-only: no fabricated piece
-counts, rank, balances or claim actions. Live content, progress, reward claims and
-the official ranked result integration remain separate work.
-
-## Academy Classic rules reference (S06-W03-T03)
-
-The offline-capable Academy menu links to a Persian/English guide to Classic v1:
-5+4+4 dealing, choosing Hokm, following suit, trick resolution, and 7-point
-match scoring including sweeps. The guide cannot issue game commands; it closes
-back to Academy with focus restored and does not change any rule. Replay and
-visual acceptance remain separate work.
-
-## Persian match status presentation (S06-W03-T01)
-
-The shared Unity match view reads the current seat snapshot for round, team scores,
-trick totals, selected trump, seat counts and the completed-trick and final-result
-labels. Persian is selected through the existing lobby preference. The bounded
-pre-shaped status atlas contains words and Persian numbers 0–31, composed in RTL
-with explicit team numbers; missing/out-of-range crops fall back to the English
-line. No dynamic shaping package or gameplay dependency is introduced. The atlas
-is reproducible using `tools/generate-match-status-atlas.py` with Pillow/libraqm and
-Noto Sans Arabic Regular (SIL OFL 1.1); only rasterized labels are distributed.
-The private hand keeps exactly the same legal-card checks and confirmation action,
-with high-contrast suit colors, muted unavailable cards and a gold selection border.
-No backend, card IDs, RNG, rewards, or snapshot contract change. Editor/device
-visual and touch acceptance is still pending.
+revision, in published order without randomness. It can
