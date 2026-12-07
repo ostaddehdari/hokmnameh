@@ -19,6 +19,7 @@ namespace Hokmnameh.Unity
                 _trick == other._trick && _won0 == other._won0 && _won1 == other._won1;
         }
 
+        private readonly DealAnimationController _deal = new DealAnimationController();
         private int _selected = -1;
         private TurnStamp _selectionTurn;
         private GUIStyle _plain, _turn, _paper, _cardButton;
@@ -26,6 +27,12 @@ namespace Hokmnameh.Unity
         private static readonly string[] SuitMarks = { "♠", "♥", "♦", "♣" };
 
         public void ClearSelection() => _selected = -1;
+
+        public void Reset()
+        {
+            ClearSelection();
+            _deal.Reset();
+        }
 
         public void Draw(GameSnapshot view, bool canAct, GUIStyle heading, Action<int> trump, Action<int> play)
         {
@@ -47,7 +54,11 @@ namespace Hokmnameh.Unity
                 return;
             }
 
-            DrawSeats(GUILayoutUtility.GetRect(0f, 245f, GUILayout.ExpandWidth(true)), view);
+            _deal.DrawControls(_plain);
+            double visualNow = Time.unscaledTimeAsDouble;
+            _deal.Observe(view.round, view.yourSeat, view.dealCursor, phase,
+                view.trick.Length != 0 || view.lastTrick.Length != 0, visualNow);
+            DrawSeats(GUILayoutUtility.GetRect(0f, 245f, GUILayout.ExpandWidth(true)), view, visualNow);
             var hokm = view.trump >= 0 && view.trump < SuitNames.Length ? SuitNames[view.trump] : "not chosen";
             GUILayout.Label("Hokm: " + hokm + "     Tricks: " + view.tricksWon[0] + " : " + view.tricksWon[1], _plain,
                 GUILayout.Height(32));
@@ -62,7 +73,8 @@ namespace Hokmnameh.Unity
                 GUILayout.EndHorizontal();
             }
             GUILayout.Label(playing ? "Choose a legal card, then confirm" :
-                choosing ? "Choosing hokm" : "Waiting for the next turn", playing ? _turn : _plain, GUILayout.Height(28));
+                choosing ? "Choosing hokm" : phase == GamePhase.DealingSecond || phase == GamePhase.DealingFinal
+                    ? "Waiting for the deal" : "Waiting for the next turn", playing ? _turn : _plain, GUILayout.Height(28));
             const int columns = 7;
             for (int start = 0; start < view.hand.Length; start += columns)
             {
@@ -100,7 +112,7 @@ namespace Hokmnameh.Unity
             }
         }
 
-        private void DrawSeats(Rect table, GameSnapshot s)
+        private void DrawSeats(Rect table, GameSnapshot s, double visualNow)
         {
             if (Event.current.type != EventType.Repaint || table.width < 10) return;
             Fill(table, new Color32(12, 31, 33, 255));
@@ -109,6 +121,7 @@ namespace Hokmnameh.Unity
             Fill(new Rect(table.x + 11, table.y + 42, table.width - 22, 2),
                 new Color32(189, 150, 86, 255));
 
+            _deal.Draw(table, s.hakem, s.yourSeat, visualNow, _turn);
             var cards = s.trick.Length > 0 ? s.trick : s.lastTrick;
             if (s.trick.Length == 0 && s.lastTrick.Length > 0)
                 GUI.Label(new Rect(table.center.x - 55, table.center.y - 11, 110, 22), "Last trick", _plain);
