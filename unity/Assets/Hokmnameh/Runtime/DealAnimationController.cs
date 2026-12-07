@@ -8,7 +8,6 @@ namespace Hokmnameh.Unity
     internal sealed class DealAnimationController
     {
         private const string Preference = "Hokmnameh.DealMotion";
-        private static readonly string[] Motion = { "Reduced", "Fast", "Normal", "Cinematic" };
         private static readonly string[] Stages = { "Initial deal · 5", "Second deal · 4", "Final deal · 4" };
         private static readonly float[] Seconds = { 0f, .26f, .55f, .82f };
         private static readonly float[] CutSeconds = { 0f, .14f, .28f, .42f };
@@ -28,24 +27,25 @@ namespace Hokmnameh.Unity
             SuppressMotion();
         }
 
-        public void DrawControls(GUIStyle text)
+        public int Speed
         {
-            if (_speed < 0) _speed = Mathf.Clamp(PlayerPrefs.GetInt(Preference, 2), 0, Seconds.Length - 1);
-            GUILayout.Label("Deal motion", text, GUILayout.Height(25));
-            GUILayout.BeginHorizontal();
-            int next = GUILayout.Toolbar(_speed, Motion, GUILayout.Height(37));
-            if (next != _speed)
+            get
             {
-                _speed = next;
-                SkipNow();
-                PlayerPrefs.SetInt(Preference, _speed);
-                PlayerPrefs.Save();
+                if (_speed < 0) _speed = Mathf.Clamp(PlayerPrefs.GetInt(Preference, 2), 0, Seconds.Length - 1);
+                return _speed;
             }
-            if (GUILayout.Button("Skip", GUILayout.Width(62), GUILayout.Height(37))) SkipNow();
-            GUILayout.EndHorizontal();
         }
 
-        private void SkipNow()
+        public void SetSpeed(int next)
+        {
+            if (next < 0 || next >= Seconds.Length || next == Speed) return;
+            _speed = next;
+            SkipNow();
+            PlayerPrefs.SetInt(Preference, _speed);
+            PlayerPrefs.Save();
+        }
+
+        public void SkipNow()
         {
             _skipFrame = Time.frameCount;
             SuppressMotion();
@@ -143,7 +143,7 @@ namespace Hokmnameh.Unity
             _lastStage = stage;
         }
 
-        public void Draw(Rect table, int hakem, int ownSeat, double now, GUIStyle text, CardBackPalette back)
+        public void Draw(Rect table, int hakem, int ownSeat, double now, bool persian, System.Action<Rect, string, bool> label, CardBackPalette back)
         {
             if (hakem < 0 || hakem > 3 || ownSeat < 0 || ownSeat > 3 || _speed <= 0) return;
             if (now >= _shuffleStart && now < _shuffleEnd)
@@ -153,7 +153,8 @@ namespace Hokmnameh.Unity
             }
             if (now >= _cutStart && now < _cutEnd)
             {
-                DrawConfirmedCut(table, (float)((now - _cutStart) / (_cutEnd - _cutStart)), text, back);
+                label(new Rect(table.center.x - 100, table.center.y - 54, 200, 26), "Cut confirmed", persian);
+                DrawConfirmedCut(table, (float)((now - _cutStart) / (_cutEnd - _cutStart)), back);
                 return;
             }
             for (int stage = 0; stage <= _lastStage; stage++)
@@ -161,7 +162,7 @@ namespace Hokmnameh.Unity
                 if (now < _start[stage] || now >= _end[stage]) continue;
                 float time = (float)((now - _start[stage]) / (_end[stage] - _start[stage]));
                 int count = E04DealPlan.PacketSize(stage);
-                GUI.Label(new Rect(table.center.x - 100, table.center.y - 44, 200, 26), Stages[stage], text);
+                label(new Rect(table.center.x - 100, table.center.y - 44, 200, 26), Stages[stage], persian);
                 for (int order = 0; order < 4; order++)
                 {
                     int relative = (E04DealPlan.Seat(hakem, order) - ownSeat + 4) % 4;
@@ -197,12 +198,11 @@ namespace Hokmnameh.Unity
             }
         }
 
-        private static void DrawConfirmedCut(Rect table, float time, GUIStyle text, CardBackPalette back)
+        private static void DrawConfirmedCut(Rect table, float time, CardBackPalette back)
         {
             // Move two decorative backs only. The physical cut index is not a visual input.
             float separation = Mathf.Sin(Mathf.PI * time) * Mathf.Min(50f, table.width * .11f);
             var center = table.center;
-            GUI.Label(new Rect(center.x - 100, center.y - 54, 200, 26), "Cut confirmed", text);
             CardBackPainter.Draw(new Rect(center.x - separation - 18, center.y - 18, 30, 42), back);
             CardBackPainter.Draw(new Rect(center.x + separation - 12, center.y - 22, 30, 42), back);
         }

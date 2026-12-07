@@ -59,6 +59,7 @@ namespace Hokmnameh.Unity
         private static readonly Color32 UnavailableCardPaper = new Color32(169, 184, 177, 255);
         private static readonly Color32 WinnerOutline = new Color32(255, 202, 97, 255);
         private static readonly string[] SuitNames = { "Spades", "Hearts", "Diamonds", "Clubs" };
+        private static readonly string[] MotionModes = { "Reduced", "Fast", "Normal", "Cinematic" };
         private static readonly string[] SuitMarks = { "♠", "♥", "♦", "♣" };
 
         public void ClearSelection() => _selected = -1;
@@ -122,7 +123,7 @@ namespace Hokmnameh.Unity
                 return;
             }
 
-            _deal.DrawControls(_plain);
+            DrawDealControls(persian);
             double visualNow = Time.unscaledTimeAsDouble;
             if (authorityFresh)
                 _deal.Observe(view.round, view.yourSeat, view.dealCursor, view.cutIndex, phase,
@@ -324,6 +325,40 @@ namespace Hokmnameh.Unity
                 selected = destination == count ? 0 : destination;
         }
 
+        private void DrawDealControls(bool persian)
+        {
+            DrawDealLabel(GUILayoutUtility.GetRect(0f, 27f, GUILayout.ExpandWidth(true)), "Deal motion", persian);
+            int speed = _deal.Speed;
+            int next = speed;
+            GUILayout.BeginHorizontal();
+            for (int i = 0; i < MotionModes.Length; i++)
+            {
+                int index = persian ? MotionModes.Length - 1 - i : i;
+                var title = MotionModes[index];
+                bool chosen = speed == index;
+                string caption = TryFa(persian, title, out var crop) ? "" : title;
+                if (GUILayout.Toggle(chosen, caption, GUI.skin.button, GUILayout.Height(39), GUILayout.ExpandWidth(true)))
+                {
+                    if (!chosen) next = index;
+                }
+                if (Event.current.type != EventType.Repaint) continue;
+                var rect = GUILayoutUtility.GetLastRect();
+                if (chosen && rect.width > 8f)
+                    Fill(new Rect(rect.x + 4f, rect.yMax - 4f, rect.width - 8f, 2f), WinnerOutline);
+                if (caption.Length == 0) PaintFa(rect, crop, _plain.normal.textColor);
+            }
+            GUILayout.EndHorizontal();
+            if (next != speed) _deal.SetSpeed(next);
+            if (ActionButton(persian, "Skip", "Skip animation", 38)) _deal.SkipNow();
+        }
+
+        private void DrawDealLabel(Rect rect, string label, bool persian)
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            if (TryFa(persian, label, out var crop)) PaintFa(rect, crop, _turn.normal.textColor);
+            else GUI.Label(rect, label, _turn);
+        }
+
         private void DrawSeats(Rect table, GameSnapshot s, double visualNow, bool persian, CardBackPalette back)
         {
             if (Event.current.type != EventType.Repaint || table.width < 10) return;
@@ -335,7 +370,7 @@ namespace Hokmnameh.Unity
             var surface = new Rect(table.x + 10, table.y + 38, table.width - 20, table.height - 76);
             if (surface.width > 0) GUI.DrawTexture(surface, _felt);
 
-            _deal.Draw(table, s.hakem, s.yourSeat, visualNow, _turn, back);
+            _deal.Draw(table, s.hakem, s.yourSeat, visualNow, persian, DrawDealLabel, back);
             bool showLast = s.trick.Length == 0 && s.lastTrick.Length > 0;
             var cards = showLast ? s.lastTrick : s.trick;
             if (showLast)
