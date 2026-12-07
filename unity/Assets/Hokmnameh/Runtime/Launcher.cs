@@ -472,6 +472,8 @@ namespace Hokmnameh.Unity
                 _lanStart = LanStart.None; _lanMenuError = LanMenuError.None;
                 _lanJoinCode = ""; _showLobbyTools = false; SyncLobby(); return;
             }
+            _matchTable.DrawPreMatchMotion(_lobby?.UsesPersian == true);
+            GUILayout.Space(10);
             _cardSkins.DrawOption(_body);
             GUILayout.Label("Practice difficulty (offline / online)", _body);
             _practiceDifficulty = GUILayout.Toolbar(_practiceDifficulty, PracticeLevels, GUILayout.Height(44));

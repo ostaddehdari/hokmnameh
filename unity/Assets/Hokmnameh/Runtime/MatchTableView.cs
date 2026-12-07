@@ -367,25 +367,43 @@ namespace Hokmnameh.Unity
             GUILayout.EndHorizontal();
             if (!expanded) return;
 
+            DrawMotionChoices(persian, speed, MotionModes.Length);
+        }
+
+        // Let players reduce motion before the first shuffle, using the same
+        // persisted preference as the controls at the table.
+        public void DrawPreMatchMotion(bool persian)
+        {
+            InitStyles();
+            if (persian && !_faRead) LoadPersianLabels();
+            var heading = GUILayoutUtility.GetRect(0f, 29f, GUILayout.ExpandWidth(true));
+            DrawDealLabel(heading, "Motion settings", persian);
+            DrawMotionChoices(persian, _deal.Speed, 2);
+        }
+
+        private void DrawMotionChoices(bool persian, int speed, int columns)
+        {
             int next = speed;
-            GUILayout.BeginHorizontal();
-            for (int i = 0; i < MotionModes.Length; i++)
+            for (int row = 0; row < MotionModes.Length; row += columns)
             {
-                int index = persian ? MotionModes.Length - 1 - i : i;
-                var title = MotionModes[index];
-                bool chosen = speed == index;
-                string caption = TryFa(persian, title, out var crop) ? "" : title;
-                if (GUILayout.Toggle(chosen, caption, GUI.skin.button, GUILayout.Height(39), GUILayout.ExpandWidth(true)))
+                GUILayout.BeginHorizontal();
+                int count = Math.Min(columns, MotionModes.Length - row);
+                for (int col = 0; col < count; col++)
                 {
-                    if (!chosen) next = index;
+                    int index = row + (persian ? count - 1 - col : col);
+                    var title = MotionModes[index];
+                    bool chosen = speed == index;
+                    string caption = TryFa(persian, title, out var crop) ? "" : title;
+                    if (GUILayout.Toggle(chosen, caption, GUI.skin.button, GUILayout.Height(39), GUILayout.ExpandWidth(true)) && !chosen)
+                        next = index;
+                    if (Event.current.type != EventType.Repaint) continue;
+                    var rect = GUILayoutUtility.GetLastRect();
+                    if (chosen && rect.width > 8f)
+                        Fill(new Rect(rect.x + 4f, rect.yMax - 4f, rect.width - 8f, 2f), WinnerOutline);
+                    if (caption.Length == 0) PaintFa(rect, crop, _plain.normal.textColor);
                 }
-                if (Event.current.type != EventType.Repaint) continue;
-                var rect = GUILayoutUtility.GetLastRect();
-                if (chosen && rect.width > 8f)
-                    Fill(new Rect(rect.x + 4f, rect.yMax - 4f, rect.width - 8f, 2f), WinnerOutline);
-                if (caption.Length == 0) PaintFa(rect, crop, _plain.normal.textColor);
+                GUILayout.EndHorizontal();
             }
-            GUILayout.EndHorizontal();
             if (next != speed) _deal.SetSpeed(next);
         }
 
