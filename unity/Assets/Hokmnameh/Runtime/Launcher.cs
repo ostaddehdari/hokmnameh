@@ -116,11 +116,18 @@ namespace Hokmnameh.Unity
         }
         private void OnGUI()
         {
-            if (LobbyVisible) return;
+            if (LobbyVisible)
+            {
+                _cutView.CancelDrag();
+                return;
+            }
             var safe = Screen.safeArea;
             if (!SafeAreaLayout.TryCreate(Screen.width, Screen.height, safe.x, safe.y,
                     safe.width, safe.height, out var frame))
+            {
+                _cutView.CancelDrag();
                 return;
+            }
 
             if (_title == null)
             {
@@ -134,6 +141,7 @@ namespace Hokmnameh.Unity
             GUILayout.Label("Playable engineering prototype | v0.1", _body);
             if (_mode == Mode.Menu)
             {
+                _cutView.CancelDrag();
                 _toolsScroll = GUILayout.BeginScrollView(_toolsScroll);
                 DrawMenu();
                 GUILayout.EndScrollView();
@@ -181,6 +189,7 @@ namespace Hokmnameh.Unity
                 var cutSeat = _mode == Mode.Host ? _host?.CutSeat ?? -1 :
                     _mode == Mode.Client ? _client?.CutSeat ?? -1 : -1;
                 bool onlineCut = _mode == Mode.Online && _online?.IsCutPending == true;
+                if (cutSeat < 0 && !onlineCut) _cutView.CancelDrag();
                 bool onlineTableFirst = _mode == Mode.Online && !onlineCut && snapshot != null &&
                     _online?.State?.room?.started == true;
                 if (_mode == Mode.Online && !onlineTableFirst) DrawOnlineControls();
