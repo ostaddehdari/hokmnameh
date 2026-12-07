@@ -460,7 +460,7 @@ namespace Hokmnameh.Unity
             _showBehavior = false;
             _seenProfileVersion = 0;
             _seenNicknameVersion = 0;
-            _matchScroll = Vector2.zero; _matchTable.ClearSelection();
+            _matchScroll = Vector2.zero; _matchTable.Reset();
             _showLobbyTools = false; _lobby?.OpenHome(); SyncLobby();
         }
         private static string LocalIp()

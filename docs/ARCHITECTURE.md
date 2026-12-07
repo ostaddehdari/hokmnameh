@@ -87,3 +87,13 @@ The Unity lobby has a separate Persian/English dashboard layer. While open it bl
 underlying pointer and navigation input and keeps the selected game table untouched.
 Online profile and Academy navigate to the existing flows; the dashboard never shows
 guessed balances, rank or account state. Unity Editor visual acceptance remains pending.
+
+## Public deal animation (S06-W03-T02 and S06-W04-T02/T03)
+
+Unity renders back-only flights for server/host-confirmed cursors 20, 36 and 52 using
+the shared E-04 packet sizes and seat order. If both final packets arrive together
+after Hokm is selected, the bounded visual timeline presents them in order. A table
+first opened after the initial deal or already showing public play does not replay
+old deals. Reduced motion, speed changes, Skip and slow frames affect presentation
+only; hands, live deadlines and legal commands always use the latest authoritative
+snapshot. This change does not add a shuffle or cut-confirmation animation.
