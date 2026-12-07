@@ -9,9 +9,9 @@ using Microsoft.Extensions.Logging;
 
 namespace Hokmnameh.Api;
 
-public sealed record CreateRoomRequest(string? Mode);
+public sealed record CreateRoomRequest(string? Mode, int? PracticeDifficulty = null);
 public sealed record RoomView(Guid Id, string Code, string Mode, string RulesetVersion, int PlayerCount, int Phase, bool Started,
-    string? CutPhase = null, DateTimeOffset? CutDeadline = null);
+    string? CutPhase = null, DateTimeOffset? CutDeadline = null, int? PracticeDifficulty = null);
 public sealed record JoinRoomResponse(RoomView Room, int Seat);
 public sealed record SetTrumpRequest(int Suit);
 public sealed record PlayCardRequest(int Card);
@@ -52,6 +52,7 @@ public sealed class GameRoom
     private DateTimeOffset _turnDeadline;
     private int _turnSeconds;
     private readonly bool _requireCut;
+    private readonly int _practiceDifficulty;
     private E04Round? _pendingCutRound;
     private int _pendingHakem;
     private DateTimeOffset _cutDeadline;
@@ -63,8 +64,9 @@ public sealed class GameRoom
     public DateTimeOffset CreatedAt { get; }
 
     public GameRoom(Guid id, string code, string mode, Guid owner, int turnSeconds, string rulesetVersion,
-        TimeProvider? timeProvider = null, IMatchEventStore? eventStore = null, bool requireCut = false)
+        TimeProvider? timeProvider = null, IMatchEventStore? eventStore = null, bool requireCut = false, int? practiceDifficulty = null)
     {
+        _practiceDifficulty = ResolvePracticeDifficulty(mode, practiceDifficulty);
         if (string.IsNullOrWhiteSpace(rulesetVersion)) throw new ArgumentException("Ruleset version is required", nameof(rulesetVersion));
         Id = id; Code = code; Mode = mode; _players[0] = owner;
         _game = new HokmGame(id);
@@ -86,6 +88,17 @@ public sealed class GameRoom
             BeginRound(0);
         }
         else { ResetDeadline(); Checkpoint(); }
+    }
+
+    // Only an Academy room may choose a bot level. A human-seat fallback
+    // always uses the same intermediate policy, independent of the requester.
+    internal static int ResolvePracticeDifficulty(string mode, int? difficulty)
+    {
+        if (mode != "free" && mode != "practice")
+            throw new GameRuleException("Supported modes: free, practice");
+        if (difficulty.HasValue && (mode != "practice" || difficulty.Value < HokmBot.Beginner || difficulty.Value > HokmBot.Hard))
+            throw new GameRuleException("Practice difficulty must be 0, 1 or 2 and is allowed only in practice rooms");
+        return difficulty ?? HokmBot.Intermediate;
     }
 
     internal static GameRoom Restore(RoomCheckpointV1 checkpoint, ReplayBundleV1 bundle,
@@ -110,6 +123,8 @@ public sealed class GameRoom
             checkpoint.InviteCode.Length != 8 || checkpoint.InviteCode !=
                 checkpoint.MatchId.ToString("N")[..8].ToUpperInvariant() ||
             checkpoint.GameMode is not ("free" or "practice") ||
+            checkpoint.PracticeDifficulty < HokmBot.Beginner || checkpoint.PracticeDifficulty > HokmBot.Hard ||
+            (checkpoint.GameMode != "practice" && checkpoint.PracticeDifficulty != HokmBot.Intermediate) ||
             (checkpoint.GameMode == "practice" && checkpoint.Seats.Skip(1).Any(x => x.HasValue)) ||
             (checkpoint.GameMode == "free" && replay.Game.Round > 0 && checkpoint.Seats.Any(x => !x.HasValue)) ||
             replay.Game.Phase == GamePhase.Finished ||
@@ -136,6 +151,7 @@ public sealed class GameRoom
         CreatedAt = _timeProvider.GetUtcNow();
         _turnSeconds = Math.Clamp(turnSeconds, 10, 120);
         _requireCut = checkpoint.RequiresCut;
+        _practiceDifficulty = checkpoint.PracticeDifficulty;
         _turnDeadline = checkpoint.TurnDeadline;
         if (pending != null)
         {
@@ -178,7 +194,8 @@ public sealed class GameRoom
     {
         lock (_lock) return new RoomView(Id, Code, Mode, RulesetVersion, _players.Count(p => p.HasValue) + _bots.Count(b => b),
             (int)_game.Phase, _game.Round > 0 || _pendingCutRound != null,
-            _pendingCutRound == null ? null : "CUT_PENDING", _pendingCutRound == null ? null : _cutDeadline);
+            _pendingCutRound == null ? null : "CUT_PENDING", _pendingCutRound == null ? null : _cutDeadline,
+            Mode == "practice" ? _practiceDifficulty : null);
     }
     public int? SeatOf(Guid identity)
     {
@@ -388,7 +405,8 @@ public sealed class GameRoom
         try
         {
             var checkpoint = new RoomCheckpointV1(Id, _audit.StateVersion, Code, Mode,
-                _requireCut, (Guid?[])_players.Clone(), _pendingCutRound == null ? _turnDeadline : _cutDeadline);
+                _requireCut, (Guid?[])_players.Clone(), _pendingCutRound == null ? _turnDeadline : _cutDeadline,
+                PracticeDifficulty: _practiceDifficulty);
             if (_checkpointStore is IMatchTransitionStore durable)
                 durable.SaveCheckpoint(checkpoint with { PendingRound = (long?)_pendingCutRound?.RoundNumber }, _pendingCutRound);
             else _checkpointStore.SaveCheckpoint(checkpoint);
@@ -408,7 +426,7 @@ public sealed class GameRoom
         {
             _audit.AppendTransition(events, new RoomCheckpointV1(Id, _audit.StateVersion + events.Count,
                 Code, Mode, _requireCut, (Guid?[])_players.Clone(), pendingCut == null ? _turnDeadline : _cutDeadline,
-                (long?)pendingCut?.RoundNumber), pendingCut);
+                (long?)pendingCut?.RoundNumber, PracticeDifficulty: _practiceDifficulty), pendingCut);
         }
         catch { _faulted = true; throw; }
     }
@@ -522,7 +540,8 @@ public sealed class GameRoom
               CommitTransition(new[] { Transition(1, seat, "trump-fallback", suit) }); }
             else
             {
-                int card = HokmBot.ChooseCard(_game.Snapshot(seat), 1); CommitCard(seat, card, true);
+                int difficulty = _bots[seat] ? _practiceDifficulty : HokmBot.Intermediate;
+                int card = HokmBot.ChooseCard(_game, seat, difficulty); CommitCard(seat, card, true);
             }
             return true;
         }
@@ -659,9 +678,9 @@ public sealed class RoomDirectory
         return configured;
     }
 
-    public GameRoom Create(Guid owner, string mode, bool requireCut = false)
+    public GameRoom Create(Guid owner, string mode, bool requireCut = false, int? practiceDifficulty = null)
     {
-        if (mode != "free" && mode != "practice") throw new GameRuleException("Supported modes: free, practice");
+        GameRoom.ResolvePracticeDifficulty(mode, practiceDifficulty);
         if (string.IsNullOrEmpty(_connectionString) || string.IsNullOrEmpty(_auditKey))
             throw new InvalidOperationException("Room creation requires PostgreSQL and Hokm:AuditKeyBase64");
         var id = Guid.NewGuid();
@@ -669,7 +688,8 @@ public sealed class RoomDirectory
         var code = id.ToString("N")[..8].ToUpperInvariant();
         // Capture once at match creation. Later configuration/default changes cannot alter an active match.
         var room = new GameRoom(id, code, mode, owner, _turnSeconds, _rulesetVersion,
-            eventStore: new PostgresMatchStore(_connectionString, _auditKey, mode), requireCut: requireCut);
+            eventStore: new PostgresMatchStore(_connectionString, _auditKey, mode), requireCut: requireCut,
+            practiceDifficulty: practiceDifficulty);
         if (!_rooms.TryAdd(id, room)) throw new InvalidOperationException("Failed to register room");
         _codes[code] = id;
         return room;

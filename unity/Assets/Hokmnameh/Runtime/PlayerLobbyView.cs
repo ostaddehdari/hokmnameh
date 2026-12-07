@@ -31,7 +31,7 @@ namespace Hokmnameh.Unity
         private static readonly Color32 Paper = new Color32(248, 242, 226, 255);
         private static readonly Color32 Muted = new Color32(179, 201, 202, 255);
 
-        public static PlayerLobbyView Create(Transform parent, Action<int> practice, Action onlinePractice,
+        public static PlayerLobbyView Create(Transform parent, Action<int> practice, Action<int> onlinePractice,
             Action freePlay, Action tools)
         {
             var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
@@ -70,7 +70,7 @@ namespace Hokmnameh.Unity
 #endif
         }
 
-        private void Build(Action<int> practice, Action onlinePractice, Action freePlay, Action tools)
+        private void Build(Action<int> practice, Action<int> onlinePractice, Action freePlay, Action tools)
         {
             var canvas = GetComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
@@ -251,7 +251,7 @@ namespace Hokmnameh.Unity
             return root;
         }
 
-        private void BuildPages(Action<int> practice, Action onlinePractice, Action freePlay, Action tools,
+        private void BuildPages(Action<int> practice, Action<int> onlinePractice, Action freePlay, Action tools,
             bool persian, out RectTransform home, out RectTransform academy)
         {
             _buildingPersian = persian;
@@ -273,10 +273,16 @@ namespace Hokmnameh.Unity
             Label(Place(home, "Access", .26f, .722f, .94f, .78f), "No coin entry fee", Muted, 25);
 
             Title(academy, "ACADEMY", "PLAY AT YOUR PACE");
-            Card(academy, "Beginner", "OFFLINE", .05f, .47f, .48f, .71f, () => practice(HokmBot.Beginner));
-            Card(academy, "Intermediate", "OFFLINE", .52f, .47f, .95f, .71f, () => practice(HokmBot.Intermediate));
-            Card(academy, "Hard", "OFFLINE", .05f, .19f, .48f, .43f, () => practice(HokmBot.Hard));
-            Card(academy, "Online practice", "ACADEMY PROGRESS", .52f, .19f, .95f, .43f, onlinePractice);
+            Label(Place(academy, "Offline column", .05f, .69f, .48f, .77f), "OFFLINE", Muted, 28);
+            Label(Place(academy, "Online column", .52f, .69f, .95f, .77f), "Online practice", Brass, 28);
+            string[] levels = { "Beginner", "Intermediate", "Hard" };
+            for (int i = 0; i < levels.Length; i++)
+            {
+                int level = i;
+                float top = .68f - i * .17f;
+                Card(academy, levels[i], null, .05f, top - .15f, .48f, top, () => practice(level));
+                Card(academy, levels[i], null, .52f, top - .15f, .95f, top, () => onlinePractice(level));
+            }
             Card(academy, "Back to tables", null, .05f, .035f, .95f, .15f, OpenHome);
         }
 

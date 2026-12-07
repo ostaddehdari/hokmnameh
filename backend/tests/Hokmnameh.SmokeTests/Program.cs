@@ -286,6 +286,45 @@ selectedVersion = "iranian-hokm-classic-v2";
 Assert(versionedRoom.RulesetVersion == ClassicRules.ImmutableId, "active match keeps captured ruleset version");
 Assert(versionedRoom.View().RulesetVersion == ClassicRules.ImmutableId, "room API records ruleset version");
 
+// S05: server-authoritative difficulty and explicit rejection of offline match origins.
+Assert(GameRoom.ResolvePracticeDifficulty("practice", null) == HokmBot.Intermediate &&
+    GameRoom.ResolvePracticeDifficulty("free", null) == HokmBot.Intermediate, "legacy bot level defaults to intermediate");
+AssertRuleError(() => GameRoom.ResolvePracticeDifficulty("practice", 3), "unknown practice level rejected");
+AssertRuleError(() => GameRoom.ResolvePracticeDifficulty("free", HokmBot.Hard), "free room cannot set replacement level");
+AssertRuleError(() => GameRoom.ResolvePracticeDifficulty("lan", null), "LAN cannot create an online award-bearing room");
+foreach (int level in new[] { HokmBot.Beginner, HokmBot.Intermediate, HokmBot.Hard })
+{
+    var trainingId = Guid.NewGuid();
+    var trainingStore = new CapturingCutStore();
+    var trainingRoom = new GameRoom(trainingId, trainingId.ToString("N")[..8].ToUpperInvariant(), "practice",
+        Guid.NewGuid(), 30, ClassicRules.ImmutableId, eventStore: trainingStore, practiceDifficulty: level);
+    Assert(trainingRoom.View().PracticeDifficulty == level &&
+        trainingStore.Checkpoints.Last().PracticeDifficulty == level,
+        "practice bot level is immutable room/checkpoint metadata " + level);
+}
+var lanGame = new HokmGame();
+lanGame.StartRound(0);
+var lanSeatView = lanGame.Snapshot(1);
+Assert(LanWire.IsPrivateRoundView(lanSeatView, 1) && !LanWire.IsPrivateRoundView(lanSeatView, 2),
+    "LAN private E04 round accepts only the intended seat");
+lanSeatView.shuffleCommitment = new string('x', 64);
+Assert(!LanWire.IsPrivateRoundView(lanSeatView, 1), "LAN rejects invalid commitment");
+Assert(LanWire.IsReplacementMask(14) && !LanWire.IsReplacementMask(1) && !LanWire.IsReplacementMask(16),
+    "LAN replacement flags are restricted to guest seats");
+lanGame.ChooseTrump(0, HokmBot.PickTrump(lanGame, 0));
+for (int step = 0; step < 13 && lanGame.Phase == GamePhase.Playing; step++)
+{
+    var visible = lanGame.Snapshot(lanGame.Turn);
+    foreach (int level in new[] { HokmBot.Beginner, HokmBot.Intermediate, HokmBot.Hard })
+    {
+        int card = HokmBot.ChooseCard(lanGame, lanGame.Turn, level);
+        Assert(ClassicRules.LegalCards(visible.hand, visible.ledSuit).Contains(card) &&
+            HokmBot.ChooseCard(lanGame, lanGame.Turn, level) == card,
+            "bot policy chooses a deterministic legal card " + level);
+    }
+    lanGame.Play(lanGame.Turn, HokmBot.ChooseCard(lanGame, lanGame.Turn, HokmBot.Hard));
+}
+
 var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
 var owner = Guid.NewGuid();
 var fallbackRoom = new GameRoom(Guid.NewGuid(), "TIMEOUT1", "free", owner, 10, ClassicRules.ImmutableId, clock);

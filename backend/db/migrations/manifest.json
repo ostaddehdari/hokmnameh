@@ -71,6 +71,11 @@
       "version": "014_behavior_appeals",
       "file": "014_behavior_appeals.sql",
       "sha256": "71e85295805420c4605a017e3c409e1a5aeea970f379de4607e23450eae5b9a1"
+    },
+    {
+      "version": "015_practice_difficulty",
+      "file": "015_practice_difficulty.sql",
+      "sha256": "80808030d174888c2856c3bc08dc392701bf8bfcf45be2de882dcbcdc50091cc"
     }
   ]
 }

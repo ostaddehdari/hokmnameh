@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -19,7 +20,8 @@ namespace Hokmnameh.Unity
         private volatile bool _disposed;
         private bool _connected, _commandPending;
         private long _version = -1;
-        private DateTime _nextPingUtc;
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private TimeSpan _nextPing;
         public int Seat { get; private set; } = -1;
         public GameSnapshot Snapshot { get; private set; }
         public string Status { get; private set; } = "Not connected";
@@ -27,6 +29,7 @@ namespace Hokmnameh.Unity
         public string CutCommitment { get; private set; } = "";
         public bool CanCut => _connected && !_commandPending && CutSeat >= 0 && CutSeat == Seat;
         public bool SessionEnded { get; private set; }
+        public int ReplacementMask { get; private set; }
         private int _cutRound;
         public bool CanAct => _connected && !_commandPending && CutSeat < 0 && Snapshot != null && Snapshot.yourSeat == Seat &&
             ((Snapshot.phase == (int)GamePhase.ChoosingTrump && Snapshot.hakem == Seat) ||
@@ -104,18 +107,21 @@ namespace Hokmnameh.Unity
                     {
                         Seat = p.seat; _version = p.version; _connected = true;
                         Status = "Paired; waiting for players";
-                        _nextPingUtc = DateTime.UtcNow;
+                        _nextPing = _clock.Elapsed;
                     }
                     else if (!_connected) throw new ArgumentException("Missing welcome");
                     else if (p.type == "cut-state")
                     {
                         if (p.seat != Seat || p.version < _version) continue;
-                        if (p.cutSeat < 0 || p.cutSeat > 3 || p.round < 1 || p.commitment == null ||
-                            p.commitment.Length != 64 || (CutSeat >= 0 &&
+                        if (!LanWire.IsReplacementMask(p.replacementMask) ||
+                            p.cutSeat < 0 || p.cutSeat > 3 || p.round < 1 || !LanWire.IsCommitment(p.commitment) ||
+                            (CutSeat >= 0 &&
                             (_cutRound != p.round || CutCommitment != p.commitment || CutSeat != p.cutSeat)))
                             throw new ArgumentException("Invalid cut state");
-                        if (Snapshot != null && p.round != Snapshot.round + 1)
+                        if (CutSeat < 0 && (p.round != (Snapshot == null ? 1 : Snapshot.round + 1) ||
+                            p.version <= _version))
                             throw new ArgumentException("Unexpected cut round");
+                        ReplacementMask = p.replacementMask;
                         CutSeat = p.cutSeat; CutCommitment = p.commitment; _cutRound = p.round;
                         Snapshot = null; _version = p.version; _commandPending = false;
                         Status = "Cut pending";
@@ -124,11 +130,17 @@ namespace Hokmnameh.Unity
                     {
                         if (p.seat != Seat || p.version < _version) continue;
                         var state = JsonUtility.FromJson<GameSnapshot>(p.state);
-                        if (state == null || state.yourSeat != Seat || state.ruleset != ClassicRules.ImmutableId)
-                            throw new ArgumentException("Wrong seat or ruleset");
-                        if (CutSeat >= 0 && (p.version <= _version || state.round != _cutRound ||
-                            state.shuffleCommitment != CutCommitment))
-                            throw new ArgumentException("Dealt round does not match the announced commitment");
+                        if (!LanWire.IsReplacementMask(p.replacementMask) || !LanWire.IsPrivateRoundView(state, Seat))
+                            throw new ArgumentException("Wrong seat, ruleset or deal envelope");
+                        if (CutSeat >= 0)
+                        {
+                            if (p.version <= _version || state.round != _cutRound || state.shuffleCommitment != CutCommitment)
+                                throw new ArgumentException("Dealt round does not match the announced commitment");
+                        }
+                        else if (Snapshot == null || state.round != Snapshot.round ||
+                            state.shuffleCommitment != Snapshot.shuffleCommitment || state.cutIndex != Snapshot.cutIndex)
+                            throw new ArgumentException("Round or commitment changed without a new cut");
+                        ReplacementMask = p.replacementMask;
                         CutSeat = -1; CutCommitment = ""; _cutRound = 0;
                         Snapshot = state; _version = p.version; _commandPending = false;
                         Status = "Local match synchronized";
@@ -144,9 +156,9 @@ namespace Hokmnameh.Unity
                     _socket?.Close(); _outbox.CompleteAdding(); EndSession(); break;
                 }
             }
-            if (_connected && DateTime.UtcNow >= _nextPingUtc)
+            if (_connected && _clock.Elapsed >= _nextPing)
             {
-                _nextPingUtc = DateTime.UtcNow.AddSeconds(8);
+                _nextPing = _clock.Elapsed + TimeSpan.FromSeconds(8);
                 Queue(new LanPacket { type = "ping" });
             }
         }
@@ -177,7 +189,7 @@ namespace Hokmnameh.Unity
             Status = Seat >= 1 ? "Host disconnected; local match ended. Start a new table to play again." :
                 "Pairing failed. Check local Wi-Fi, IP and your seat code; hotspot may isolate devices.";
             _connected = false; _commandPending = false; Snapshot = null; _version = -1; Seat = -1;
-            CutSeat = -1; CutCommitment = ""; _cutRound = 0;
+            CutSeat = -1; CutCommitment = ""; _cutRound = 0; ReplacementMask = 0;
         }
         public void Dispose()
         {
@@ -185,6 +197,7 @@ namespace Hokmnameh.Unity
             _disposed = true;
             _outbox.CompleteAdding(); _socket?.Close();
             _connected = false; Snapshot = null; Seat = -1;
+            CutSeat = -1; CutCommitment = ""; _cutRound = 0; ReplacementMask = 0;
         }
     }
 }

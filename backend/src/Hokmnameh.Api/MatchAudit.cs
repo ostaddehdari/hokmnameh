@@ -32,7 +32,7 @@ public interface IMatchParticipantStore
 
 public sealed record RoomCheckpointV1(Guid MatchId, long StateVersion, string InviteCode, string GameMode,
     bool RequiresCut, Guid?[] Seats, DateTimeOffset TurnDeadline, long? PendingRound = null,
-    bool SealedCutCapable = false);
+    bool SealedCutCapable = false, int PracticeDifficulty = HokmBot.Intermediate);
 
 public interface IMatchCheckpointStore
 {

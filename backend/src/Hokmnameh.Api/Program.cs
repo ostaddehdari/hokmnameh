@@ -393,7 +393,7 @@ api.MapPost("/api/v1/rooms", async (HttpRequest req, CreateRoomRequest body, Aut
 {
     var identity = await auth.ValidateAsync(req, ct);
     if (identity == null) return Results.Unauthorized();
-    var room = rooms.Create(identity.AccountId, (body.Mode ?? "free").ToLowerInvariant());
+    var room = rooms.Create(identity.AccountId, (body.Mode ?? "free").ToLowerInvariant(), practiceDifficulty: body.PracticeDifficulty);
     return Results.Created($"/hokmnameh/api/v1/rooms/{room.Id}", new JoinRoomResponse(room.View(), 0));
 }).RequireRateLimiting("authenticated-command");
 
@@ -403,7 +403,7 @@ api.MapPost("/api/v2/rooms", async (HttpRequest req, CreateRoomRequest body, Aut
 {
     var identity = await auth.ValidateAsync(req, ct);
     if (identity == null) return Results.Unauthorized();
-    var room = rooms.Create(identity.AccountId, (body.Mode ?? "free").ToLowerInvariant(), requireCut: true);
+    var room = rooms.Create(identity.AccountId, (body.Mode ?? "free").ToLowerInvariant(), requireCut: true, practiceDifficulty: body.PracticeDifficulty);
     return Results.Created($"/hokmnameh/api/v1/rooms/{room.Id}", new JoinRoomResponse(room.View(), 0));
 }).RequireRateLimiting("authenticated-command");
 
