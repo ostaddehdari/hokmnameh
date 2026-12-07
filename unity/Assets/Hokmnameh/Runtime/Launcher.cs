@@ -34,6 +34,7 @@ namespace Hokmnameh.Unity
         private string _error = "";
         private string _nickname = "";
         private int _avatarChoice = 1;
+        private bool _avatarEdited;
         private long _seenProfileVersion;
         private long _seenNicknameVersion;
         private GUIStyle _title;
@@ -323,23 +324,44 @@ namespace Hokmnameh.Unity
                 {
                     _nickname = profile.nickname;
                     _avatarChoice = StarterAvatarId.ParseOrDefault(profile.avatarId);
+                    _avatarEdited = false;
                     _seenProfileVersion = profile.version;
                     _seenNicknameVersion = profile.nicknameVersion;
                 }
                 GUILayout.Label("Nickname and starter avatar", _body);
                 _nickname = GUILayout.TextField(_nickname, GUILayout.Height(44));
+                var choices = _online.StarterAvatars;
+                if (_avatarEdited && !StarterAvatarCatalog.Includes(choices, _avatarChoice))
+                {
+                    _avatarChoice = StarterAvatarId.ParseOrDefault(profile.avatarId);
+                    _avatarEdited = false;
+                }
                 GUILayout.BeginHorizontal();
                 GUILayout.FlexibleSpace();
                 GUILayout.Label(StarterAvatarPreview.Get(_avatarChoice), GUILayout.Width(112), GUILayout.Height(112));
                 GUILayout.FlexibleSpace();
                 GUILayout.EndHorizontal();
                 GUILayout.BeginHorizontal();
-                if (GUILayout.Button("◀", GUILayout.Width(60), GUILayout.Height(44))) _avatarChoice = _avatarChoice == 1 ? 8 : _avatarChoice - 1;
+                bool previousEnabled = GUI.enabled;
+                GUI.enabled = previousEnabled && (choices.Count > 1 ||
+                    (choices.Count == 1 && choices[0] != _avatarChoice));
+                if (GUILayout.Button("◀", GUILayout.Width(60), GUILayout.Height(44)))
+                {
+                    _avatarChoice = StarterAvatarCatalog.Move(choices, _avatarChoice, false);
+                    _avatarEdited = true;
+                }
                 GUILayout.Label("Avatar " + _avatarChoice.ToString("00"), _body);
-                if (GUILayout.Button("▶", GUILayout.Width(60), GUILayout.Height(44))) _avatarChoice = _avatarChoice == 8 ? 1 : _avatarChoice + 1;
+                if (GUILayout.Button("▶", GUILayout.Width(60), GUILayout.Height(44)))
+                {
+                    _avatarChoice = StarterAvatarCatalog.Move(choices, _avatarChoice, true);
+                    _avatarEdited = true;
+                }
+                GUI.enabled = previousEnabled;
                 GUILayout.EndHorizontal();
+                if (choices.Count == 0)
+                    GUILayout.Label("No starter avatars are currently listed. Your avatar is unchanged.", _body);
                 if (GUILayout.Button("Save profile", GUILayout.Height(44)))
-                    _online.SaveProfile(_nickname, "avatar-" + _avatarChoice.ToString("00"));
+                    _online.SaveProfile(_nickname, _avatarEdited ? StarterAvatarCatalog.Id(_avatarChoice) : profile.avatarId);
             }
             if (profile == null && !_phoneDemo && !_phoneReal)
             {
@@ -359,8 +381,8 @@ namespace Hokmnameh.Unity
             GUILayout.BeginHorizontal();
             GUI.enabled = profile != null;
             if (GUILayout.Button("Create free room", GUILayout.Height(44))) _online.CreateRoom(false);
-            if (GUILayout.Button("Start bot practice", GUILayout.Height(44)))
-                _online.StartPractice(_nickname, "avatar-" + _avatarChoice.ToString("00"));
+            if (GUILayout.Button("Start bot practice", GUILayout.Height(44)) && profile != null)
+                _online.StartPractice(_nickname, _avatarEdited ? StarterAvatarCatalog.Id(_avatarChoice) : profile.avatarId);
             GUI.enabled = true;
             GUILayout.EndHorizontal();
             GUI.enabled = profile != null;
@@ -460,6 +482,7 @@ namespace Hokmnameh.Unity
             _showBehavior = false;
             _seenProfileVersion = 0;
             _seenNicknameVersion = 0;
+            _avatarEdited = false;
             _matchScroll = Vector2.zero; _matchTable.Reset();
             _showLobbyTools = false; _lobby?.OpenHome(); SyncLobby();
         }

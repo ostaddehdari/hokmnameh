@@ -60,6 +60,11 @@ The source contains an IPPanel Edge pattern transport adapter for future real OT
   inventory, gameplay effects or purchase operations are exposed. Listing
   future time-limited card backs or tables will not itself grant ownership or
   allow the profile API to equip them.
+- Unity reads this route once per online client after the profile loads,
+  without adding auth or device headers. It only renders known bundled starter
+  previews; a legacy/unavailable route keeps the bundled choices, while a
+  successful but empty catalog prevents switching without changing the saved
+  avatar. Only the existing profile write can save a new avatar.
 
 ## Rooms
 
