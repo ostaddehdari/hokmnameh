@@ -230,15 +230,22 @@ public sealed class GameRoom
         {
             EnsureHealthy();
             var seat = SeatOf(identity) ?? throw new GameRuleException("Not a room member");
-            var signed = _game.Round > 0 ? _audit.Sign(Id, seat, _game.Snapshot(seat)) : null;
-            return new { room = View(), game = signed?.Snapshot, snapshotProof = signed == null ? null : new { signed.StateVersion, signed.Signature },
-                stateVersion = _audit.StateVersion,
-                cutStateVersion = _pendingCutRound == null ? (long?)null : _audit.StateVersion,
-                isYourCut = _pendingCutRound != null && seat == CutterSeat(_pendingHakem) && !BotControls(seat),
-                turnDeadline = _pendingCutRound == null ? (DateTimeOffset?)_turnDeadline : null,
-                isYourTurn = IsYourTurn(seat), yourControl = ControlName(seat), controlEpoch = _controlEpoch[seat],
-                seatControls = Enumerable.Range(0, 4).Select(ControlName).ToArray() };
+            return StateForSeat(seat);
         }
+    }
+
+    // Called with the room lock held. Command acknowledgements capture their own
+    // committed version rather than reading a later tick's snapshot after a broadcast.
+    private object StateForSeat(int seat)
+    {
+        var signed = _game.Round > 0 ? _audit.Sign(Id, seat, _game.Snapshot(seat)) : null;
+        return new { room = View(), game = signed?.Snapshot, snapshotProof = signed == null ? null : new { signed.StateVersion, signed.Signature },
+            stateVersion = _audit.StateVersion,
+            cutStateVersion = _pendingCutRound == null ? (long?)null : _audit.StateVersion,
+            isYourCut = _pendingCutRound != null && seat == CutterSeat(_pendingHakem) && !BotControls(seat),
+            turnDeadline = _pendingCutRound == null ? (DateTimeOffset?)_turnDeadline : null,
+            isYourTurn = IsYourTurn(seat), yourControl = ControlName(seat), controlEpoch = _controlEpoch[seat],
+            seatControls = Enumerable.Range(0, 4).Select(ControlName).ToArray() };
     }
     private static int CutterSeat(int hakem) => (hakem + 3) % 4;
     private bool BotControls(int seat) => _bots[seat] || _abandoned[seat];
@@ -336,7 +343,7 @@ public sealed class GameRoom
             CommitTransition(new[] { Transition(1, seat, "trump-selected", command.Suit, actionId: command.ActionId) });
         }
     }
-    public void Play(Guid identity, int card)
+    public object Play(Guid identity, int card)
     {
         lock (_lock)
         {
@@ -345,9 +352,10 @@ public sealed class GameRoom
             EnsureLegacyControl(seat);
             EnsureTurnDeadline(GamePhase.Playing, "card_deadline_expired");
             CommitCard(seat, card, false);
+            return StateForSeat(seat);
         }
     }
-    public void Play(Guid identity, VersionedPlayRequest command)
+    public object Play(Guid identity, VersionedPlayRequest command)
     {
         lock (_lock)
         {
@@ -355,6 +363,7 @@ public sealed class GameRoom
             int seat = SeatOf(identity)!.Value;
             EnsureTurnDeadline(GamePhase.Playing, "card_deadline_expired");
             CommitCard(seat, command.Card, false, command.ActionId);
+            return StateForSeat(seat);
         }
     }
     private void EnsurePlayerCommand(Guid identity, Guid actionId, long stateVersion)

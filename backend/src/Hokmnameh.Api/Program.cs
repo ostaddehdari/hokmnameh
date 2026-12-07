@@ -476,9 +476,9 @@ api.MapPost("/api/v1/rooms/{roomId:guid}/play", async (Guid roomId, PlayCardRequ
     var identity = await auth.ValidateAsync(req, ct);
     if (identity == null) return Results.Unauthorized();
     var room = rooms.Get(roomId);
-    room.Play(identity.AccountId, body.Card);
+    var committed = room.Play(identity.AccountId, body.Card);
     await room.BroadcastAsync(ct);
-    return Results.Ok(room.State(identity.AccountId));
+    return Results.Ok(committed);
 }).RequireRateLimiting("authenticated-command");
 
 // Versioned commands share the room authority with v1; stale views and repeated action IDs fail closed.
@@ -499,9 +499,9 @@ api.MapPost("/api/v2/rooms/{roomId:guid}/play", async (Guid roomId, VersionedPla
     var identity = await auth.ValidateAsync(req, ct);
     if (identity == null) return Results.Unauthorized();
     var room = rooms.Get(roomId);
-    room.Play(identity.AccountId, body);
+    var committed = room.Play(identity.AccountId, body);
     await room.BroadcastAsync(ct);
-    return Results.Ok(room.State(identity.AccountId));
+    return Results.Ok(committed);
 }).RequireRateLimiting("authenticated-command");
 
 api.MapGet("/ws/rooms/{roomId:guid}", async (Guid roomId, HttpContext context, AuthService auth,
