@@ -354,14 +354,20 @@ namespace Hokmnameh.Unity
         private void ApplySafeArea()
         {
             int width = Screen.width, height = Screen.height;
-            if (width <= 0 || height <= 0) return;
             Rect area = Screen.safeArea;
-            if (area.width <= 0 || area.height <= 0) return;
+            if (!SafeAreaLayout.TryClip(width, height, area.x, area.y, area.width, area.height, out var bounds))
+            {
+                if (_safe.gameObject.activeSelf) _safe.gameObject.SetActive(false);
+                return;
+            }
             var screen = new Vector2Int(width, height);
-            if (area == _lastArea && screen == _lastScreen) return;
-            _lastArea = area; _lastScreen = screen;
-            _safe.anchorMin = new Vector2(Mathf.Clamp01(area.xMin / width), Mathf.Clamp01(area.yMin / height));
-            _safe.anchorMax = new Vector2(Mathf.Clamp01(area.xMax / width), Mathf.Clamp01(area.yMax / height));
+            if (area != _lastArea || screen != _lastScreen)
+            {
+                _lastArea = area; _lastScreen = screen;
+                _safe.anchorMin = new Vector2(bounds.Left / width, bounds.Bottom / height);
+                _safe.anchorMax = new Vector2(bounds.Right / width, bounds.Top / height);
+            }
+            if (!_safe.gameObject.activeSelf) _safe.gameObject.SetActive(true);
         }
 
         private Button Card(RectTransform parent, string title, string detail, float x0, float y0, float x1, float y1, Action action)

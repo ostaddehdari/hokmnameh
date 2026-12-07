@@ -117,14 +117,17 @@ namespace Hokmnameh.Unity
         private void OnGUI()
         {
             if (LobbyVisible) return;
+            var safe = Screen.safeArea;
+            if (!SafeAreaLayout.TryCreate(Screen.width, Screen.height, safe.x, safe.y,
+                    safe.width, safe.height, out var frame))
+                return;
+
             if (_title == null)
             {
                 _title = new GUIStyle(GUI.skin.label) { fontSize = 30, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
                 _body = new GUIStyle(GUI.skin.label) { fontSize = 19, alignment = TextAnchor.MiddleCenter };
             }
-            var safe = Screen.safeArea;
-            var frame = SafeAreaLayout.Create(Screen.width, Screen.height,
-                safe.x, safe.y, safe.width, safe.height);
+            var previousMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(frame.Scale, frame.Scale, 1));
             GUILayout.BeginArea(new Rect(frame.X, frame.Y, frame.Width, frame.Height));
             GUILayout.Label("HOKMNAMEH", _title);
@@ -189,6 +192,7 @@ namespace Hokmnameh.Unity
             }
             if (!string.IsNullOrEmpty(_error)) GUILayout.Label(_error, _body);
             GUILayout.EndArea();
+            GUI.matrix = previousMatrix;
         }
         private void DrawLanCut(int cutSeat)
         {
