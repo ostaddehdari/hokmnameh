@@ -12,10 +12,13 @@ namespace Hokmnameh.Unity
     public sealed class PlayerLobbyView : MonoBehaviour
     {
         private const string LanguagePreference = "Hokmnameh.Lobby.Persian";
+        private enum LobbyOverlay { None, Dashboard, Legacy }
         private RectTransform _safe, _home, _academy, _homeFa, _academyFa, _dashboard, _dashboardFa;
+        private RectTransform _legacy, _legacyFa;
         private Button _language, _dashboardEntry, _dashboardEntryFa, _dashboardClose, _dashboardCloseFa;
+        private Button _legacyEntry, _legacyEntryFa, _legacyBack, _legacyBackFa;
         private CanvasGroup _homeInput, _homeInputFa;
-        private bool _dashboardOpen;
+        private LobbyOverlay _overlay;
         private Texture2D _faAtlas;
         private readonly Dictionary<string, RectInt> _faRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
         private bool _persian, _buildingPersian, _academyOpen;
@@ -44,14 +47,14 @@ namespace Hokmnameh.Unity
 
         public void SetVisible(bool visible)
         {
-            if (!visible && _dashboardOpen) CloseDashboard(false);
+            if (!visible && _overlay != LobbyOverlay.None) CloseDashboard(false);
             if (gameObject.activeSelf != visible) gameObject.SetActive(visible);
             if (visible) ApplySafeArea();
         }
 
         public void OpenHome()
         {
-            if (_dashboardOpen) CloseDashboard(false);
+            if (_overlay != LobbyOverlay.None) CloseDashboard(false);
             _academyOpen = false;
             ShowPage();
         }
@@ -59,7 +62,11 @@ namespace Hokmnameh.Unity
         private void Update()
         {
 #if ENABLE_LEGACY_INPUT_MANAGER
-            if (_dashboardOpen && Input.GetKeyDown(KeyCode.Escape)) CloseDashboard(true);
+            if (_overlay != LobbyOverlay.None && Input.GetKeyDown(KeyCode.Escape))
+            {
+                if (_overlay == LobbyOverlay.Legacy) BackToDashboard();
+                else CloseDashboard(true);
+            }
 #endif
         }
 
@@ -99,8 +106,13 @@ namespace Hokmnameh.Unity
                 });
                 _persian = PlayerPrefs.GetInt(LanguagePreference, 1) != 0;
             }
-            _dashboard = BuildDashboard(false, freePlay, out _dashboardClose);
-            if (_homeFa != null) _dashboardFa = BuildDashboard(true, freePlay, out _dashboardCloseFa);
+            _dashboard = BuildDashboard(false, freePlay, out _dashboardClose, out _legacyEntry);
+            _legacy = BuildLegacy(false, out _legacyBack);
+            if (_homeFa != null)
+            {
+                _dashboardFa = BuildDashboard(true, freePlay, out _dashboardCloseFa, out _legacyEntryFa);
+                _legacyFa = BuildLegacy(true, out _legacyBackFa);
+            }
             _buildingPersian = false;
             OpenHome();
             ApplySafeArea();
@@ -133,27 +145,46 @@ namespace Hokmnameh.Unity
             _academy.gameObject.SetActive(!_persian && _academyOpen);
             if (_homeFa != null) _homeFa.gameObject.SetActive(_persian && !_academyOpen);
             if (_academyFa != null) _academyFa.gameObject.SetActive(_persian && _academyOpen);
-            _homeInput.interactable = _homeInput.blocksRaycasts = !_dashboardOpen;
+            bool clear = _overlay == LobbyOverlay.None;
+            _homeInput.interactable = _homeInput.blocksRaycasts = clear;
             if (_homeInputFa != null)
-                _homeInputFa.interactable = _homeInputFa.blocksRaycasts = !_dashboardOpen;
-            if (_language != null) _language.gameObject.SetActive(!_dashboardOpen);
-            if (_dashboard != null) _dashboard.gameObject.SetActive(_dashboardOpen && !_persian);
-            if (_dashboardFa != null) _dashboardFa.gameObject.SetActive(_dashboardOpen && _persian);
+                _homeInputFa.interactable = _homeInputFa.blocksRaycasts = clear;
+            if (_language != null) _language.gameObject.SetActive(clear);
+            if (_dashboard != null) _dashboard.gameObject.SetActive(_overlay == LobbyOverlay.Dashboard && !_persian);
+            if (_dashboardFa != null) _dashboardFa.gameObject.SetActive(_overlay == LobbyOverlay.Dashboard && _persian);
+            if (_legacy != null) _legacy.gameObject.SetActive(_overlay == LobbyOverlay.Legacy && !_persian);
+            if (_legacyFa != null) _legacyFa.gameObject.SetActive(_overlay == LobbyOverlay.Legacy && _persian);
         }
 
         private void OpenDashboard()
         {
-            if (_academyOpen || _dashboardOpen) return;
-            _dashboardOpen = true;
+            if (_academyOpen || _overlay != LobbyOverlay.None) return;
+            _overlay = LobbyOverlay.Dashboard;
             ShowPage();
             Focus(_persian ? _dashboardCloseFa : _dashboardClose);
         }
 
         private void CloseDashboard(bool focusEntry)
         {
-            _dashboardOpen = false;
+            _overlay = LobbyOverlay.None;
             ShowPage();
             Focus(focusEntry ? (_persian ? _dashboardEntryFa : _dashboardEntry) : null);
+        }
+
+        private void OpenLegacy()
+        {
+            if (_overlay != LobbyOverlay.Dashboard) return;
+            _overlay = LobbyOverlay.Legacy;
+            ShowPage();
+            Focus(_persian ? _legacyBackFa : _legacyBack);
+        }
+
+        private void BackToDashboard()
+        {
+            if (_overlay != LobbyOverlay.Legacy) return;
+            _overlay = LobbyOverlay.Dashboard;
+            ShowPage();
+            Focus(_persian ? _legacyEntryFa : _legacyEntry);
         }
 
         private static void Focus(Button button)
@@ -162,31 +193,61 @@ namespace Hokmnameh.Unity
                 EventSystem.current.SetSelectedGameObject(button == null ? null : button.gameObject);
         }
 
-        private RectTransform BuildDashboard(bool persian, Action onlineProfile, out Button close)
+        private RectTransform OverlayFrame(string name, bool persian, out RectTransform pane)
         {
             _buildingPersian = persian;
-            var root = Place(_safe, persian ? "Dashboard FA" : "Dashboard EN", 0, 0, 1, 1);
+            var root = Place(_safe, name + (persian ? " FA" : " EN"), 0, 0, 1, 1);
             root.gameObject.SetActive(false);
             var barrier = Paint(root, new Color32(4, 12, 14, 195));
             barrier.raycastTarget = true;
-            var frame = Place(root, "Dashboard border", .068f, .20f, .932f, .82f);
+            var frame = Place(root, "Panel border", .068f, .14f, .932f, .87f);
             Paint(frame, new Color32(135, 186, 180, 240));
-            var pane = Place(frame, "Dashboard panel", .008f, .006f, .992f, .994f);
+            pane = Place(frame, "Panel body", .008f, .006f, .992f, .994f);
             Paint(pane, new Color32(19, 51, 53, 246));
-            Label(Place(pane, "Dashboard title", .08f, .79f, .92f, .95f), "Dashboard", Brass, 53, FontStyle.Bold);
-            Label(Place(pane, "Entry note", .09f, .68f, .91f, .78f), "No coin entry fee", Muted, 25);
-            Card(pane, "Online profile", "VIEW ACCOUNT ONLINE", .09f, .46f, .91f, .67f, () =>
+            return root;
+        }
+
+        private RectTransform BuildDashboard(bool persian, Action onlineProfile, out Button close, out Button legacy)
+        {
+            var root = OverlayFrame("Dashboard", persian, out var pane);
+            Label(Place(pane, "Dashboard title", .08f, .80f, .92f, .95f), "Dashboard", Brass, 53, FontStyle.Bold);
+            Label(Place(pane, "Entry note", .09f, .71f, .91f, .79f), "No coin entry fee", Muted, 25);
+            Card(pane, "Online profile", "VIEW ACCOUNT ONLINE", .09f, .535f, .91f, .70f, () =>
             {
                 CloseDashboard(false);
                 onlineProfile();
             });
-            Card(pane, "Academy", "PRACTICE WITH BOTS", .09f, .24f, .91f, .44f, () =>
+            Card(pane, "Academy", "PRACTICE WITH BOTS", .09f, .355f, .91f, .52f, () =>
             {
                 CloseDashboard(false);
                 _academyOpen = true;
                 ShowPage();
             });
-            close = Card(pane, "Close", null, .25f, .045f, .75f, .19f, () => CloseDashboard(true));
+            legacy = Card(pane, "Royal Legacy", "STORY PREVIEW", .09f, .175f, .91f, .34f, OpenLegacy);
+            close = Card(pane, "Close", null, .25f, .042f, .75f, .146f, () => CloseDashboard(true));
+            return root;
+        }
+
+        private RectTransform BuildLegacy(bool persian, out Button back)
+        {
+            var root = OverlayFrame("Royal Legacy", persian, out var pane);
+            Label(Place(pane, "Section", .08f, .88f, .92f, .97f), "Royal Legacy", Brass, 41, FontStyle.Bold);
+            Label(Place(pane, "Preview flag", .11f, .807f, .89f, .875f), "STORY PREVIEW", Muted, 21);
+
+            var crown = Place(pane, "Crown story", .08f, .55f, .92f, .80f);
+            Paint(crown, Panel);
+            Paint(Place(crown, "Gold inset", .12f, .83f, .88f, .86f), Brass);
+            Label(Place(crown, "Crown title", .06f, .40f, .94f, .82f), "The Broken Crown", Paper, 38, FontStyle.Bold);
+            Label(Place(crown, "Crown caption", .06f, .10f, .94f, .43f), "A crown scattered in pieces", Muted, 25);
+
+            var gallery = Place(pane, "Kings story", .08f, .29f, .92f, .54f);
+            Paint(gallery, Panel);
+            Paint(Place(gallery, "Gold inset", .12f, .83f, .88f, .86f), Brass);
+            Label(Place(gallery, "Kings title", .06f, .40f, .94f, .82f), "Hall of Forgotten Kings", Paper, 35, FontStyle.Bold);
+            Label(Place(gallery, "Kings caption", .06f, .10f, .94f, .43f), "Portraits hide another clue", Muted, 25);
+
+            Label(Place(pane, "Availability", .07f, .17f, .93f, .265f), "Progress and rewards are not live", Brass, 22);
+            back = Card(pane, "Back to dashboard", null, .14f, .04f, .86f, .15f, BackToDashboard);
             return root;
         }
 

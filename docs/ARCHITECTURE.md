@@ -108,3 +108,11 @@ pieces, accept client results, or publish a catalog. Collection publication and
 participation thresholds are not selected here. The future adjudication adapter must
 commit unique match/player and player/piece records atomically before issuing any
 reward, keep historical revisions, and handle review reversals as explicit compensation.
+
+## Royal Legacy lobby preview (S08-W03-T02)
+
+The Unity dashboard opens a Persian/English preview for The Broken Crown and Hall
+of Forgotten Kings. This overlay is distinct from the dashboard, blocks background
+input and returns focus to the entry button. It is story-only: no fabricated piece
+counts, rank, balances or claim actions. Live content, progress, reward claims and
+the official ranked result integration remain separate work.
