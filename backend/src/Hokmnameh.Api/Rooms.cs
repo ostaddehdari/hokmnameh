@@ -94,7 +94,7 @@ public sealed class GameRoom
     // always uses the same intermediate policy, independent of the requester.
     internal static int ResolvePracticeDifficulty(string mode, int? difficulty)
     {
-        if (mode is not ("free" or "practice"))
+        if (mode != "free" && mode != "practice")
             throw new GameRuleException("Supported modes: free, practice");
         if (difficulty.HasValue && (mode != "practice" || difficulty.Value < HokmBot.Beginner || difficulty.Value > HokmBot.Hard))
             throw new GameRuleException("Practice difficulty must be 0, 1 or 2 and is allowed only in practice rooms");
