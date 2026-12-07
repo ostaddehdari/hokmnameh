@@ -13,6 +13,8 @@ namespace Hokmnameh.Unity
         private enum Mode { Menu, Practice, Host, Client, Online }
         private enum PracticeExit { None, Rematch, Academy }
         private enum LanExit { None, Home, LocalTools }
+        private enum LanStart { None, Host, Join }
+        private enum LanMenuError { None, InvalidAddress, InvalidCode, HostStartFailed, JoinStartFailed }
         private Mode _mode;
         private PlayerLobbyView _lobby;
         private bool _showLobbyTools;
@@ -23,6 +25,9 @@ namespace Hokmnameh.Unity
         private LanHost _host;
         private LanClient _client;
         private LanExit _lanExit;
+        private LanStart _lanStart;
+        private LanMenuError _lanMenuError;
+        private readonly MatchStatusFa _lanExitFa = new MatchStatusFa("LanExitFa", 3f);
         private bool _confirmCloseLanTable;
         private bool? _nextLanClosePrompt;
         private OnlineClient _online;
@@ -67,6 +72,7 @@ namespace Hokmnameh.Unity
         {
             ApplyPracticeExit();
             ApplyLanExit();
+            ApplyLanStart();
             SyncLobby();
             _host?.Pump();
             _client?.Pump();
@@ -139,37 +145,113 @@ namespace Hokmnameh.Unity
             if (next == LanExit.LocalTools) _showLobbyTools = true;
         }
 
+        // Start/stop the transport between IMGUI passes. Only publish the
+        // candidate session after synchronous input/host-listener validation.
+        private void ApplyLanStart()
+        {
+            var next = _lanStart;
+            _lanStart = LanStart.None;
+            if (next == LanStart.None || _mode != Mode.Menu ||
+                (_lobby != null && !_showLobbyTools)) return;
+            _lanMenuError = LanMenuError.None;
+            _error = "";
+            if (next == LanStart.Host)
+            {
+                LanHost candidate = null;
+                try
+                {
+                    candidate = new LanHost();
+                    candidate.Start();
+                    _host = candidate;
+                    _mode = Mode.Host;
+                }
+                catch (Exception)
+                {
+                    candidate?.Dispose();
+                    _lanMenuError = LanMenuError.HostStartFailed;
+                }
+            }
+            else
+            {
+                var candidate = new LanClient();
+                try
+                {
+                    var task = candidate.ConnectAsync(_hostIp, _lanJoinCode);
+                    // Observe a fault without publishing transport exception payloads.
+                    // ConnectAndRead reports termination through the normal inbox.
+                    task.ContinueWith(t => { if (t.IsFaulted) { _ = t.Exception; } });
+                    _client = candidate;
+                    _mode = Mode.Client;
+                    _lanJoinCode = ""; // the transport now owns a parsed secret, not the UI
+                }
+                catch (LanJoinInputException e)
+                {
+                    candidate.Dispose();
+                    _lanMenuError = e.Error == LanJoinInputError.Address
+                        ? LanMenuError.InvalidAddress : LanMenuError.InvalidCode;
+                }
+                catch (Exception)
+                {
+                    candidate.Dispose();
+                    _lanMenuError = LanMenuError.JoinStartFailed;
+                }
+            }
+            if (_mode == Mode.Host || _mode == Mode.Client)
+            {
+                _lanJoinCode = "";
+                _matchScroll = Vector2.zero;
+            }
+        }
+
         private void DrawLanExitPanel(bool hosting)
         {
             _cutView.CancelDrag();
             _matchTable.ClearSelection();
             if (hosting)
             {
-                GUILayout.Label("Close this local table?", _title);
-                GUILayout.Label("Everyone at this table will disconnect.", _body);
-                GUILayout.Label("The table will not transfer to another host.", _body);
-                if (GUILayout.Button("Keep playing", GUILayout.Height(48)))
+                LanLine("close-title", "Close this local table?", _title, 58);
+                LanLine("everyone-disconnects", "Everyone at this table will disconnect.", _body);
+                LanLine("no-host-transfer", "The table will not transfer to another host.", _body);
+                if (LanButton("keep-playing", "Keep playing", 48))
                     _nextLanClosePrompt = false;
-                if (GUILayout.Button("Close table for everyone", GUILayout.Height(48)))
+                if (LanButton("close-everyone", "Close table for everyone", 48))
                     _lanExit = LanExit.Home;
                 return;
             }
             _matchTable.SuppressMotion();
-            GUILayout.Label(_client.Status, _title);
             if (_client.PairedBeforeEnd)
             {
-                GUILayout.Label("This session cannot move to another host.", _body);
-                GUILayout.Label("To play again, start or join a new local table.", _body);
+                LanLine("connection-ended", "Local table connection ended", _title, 58);
+                LanLine("no-host-transfer", "This session cannot move to another host.", _body);
+                LanLine("new-table", "To play again, start or join a new local table.", _body);
             }
             else
             {
-                GUILayout.Label("Check the local Wi-Fi and the host's address.", _body);
-                GUILayout.Label("Ask the host for your private seat code.", _body);
+                LanLine("join-failed", "Could not join the local table", _title, 58);
+                LanLine("check-wifi", "Check the local Wi-Fi and the host's address.", _body);
+                LanLine("ask-code", "Ask the host for your private seat code.", _body);
             }
-            if (GUILayout.Button("Open local play options", GUILayout.Height(48)))
+            if (LanButton("local-options", "Open local play options", 48))
                 _lanExit = LanExit.LocalTools;
-            if (GUILayout.Button("Back to tables", GUILayout.Height(48)))
+            if (LanButton("back-tables", "Back to tables", 48))
                 _lanExit = LanExit.Home;
+        }
+
+        private void LanLine(string key, string english, GUIStyle style, int height = 34)
+        {
+            var area = GUILayoutUtility.GetRect(0f, height, GUILayout.ExpandWidth(true));
+            if (Event.current.type == EventType.Repaint &&
+                !(_lobby?.UsesPersian == true && _lanExitFa.TryDraw(area, style.normal.textColor, key)))
+                GUI.Label(area, english, style);
+        }
+
+        private bool LanButton(string key, string english, int height)
+        {
+            bool localized = _lobby?.UsesPersian == true && _lanExitFa.HasLabel(key);
+            bool pressed = GUILayout.Button(localized ? "" : english, GUILayout.Height(height));
+            if (localized && Event.current.type == EventType.Repaint)
+                _lanExitFa.TryDraw(GUILayoutUtility.GetLastRect(), _body.normal.textColor, key);
+            return pressed;
         }
 
         private void StartOnlinePractice(int difficulty)
@@ -264,7 +346,9 @@ namespace Hokmnameh.Unity
                 }
                 if (_mode == Mode.Online && _online?.State?.room?.mode == "practice")
                     GUILayout.Label("Online practice | " + PracticeLevels[Mathf.Clamp(_online.State.room.practiceDifficulty, 0, 2)], _body);
-                if (GUILayout.Button("← Back to menu", GUILayout.Height(46)))
+                bool localMode = _mode == Mode.Host || _mode == Mode.Client;
+                if (localMode ? LanButton("back-menu", "← Back to menu", 46) :
+                    GUILayout.Button("← Back to menu", GUILayout.Height(46)))
                 {
                     if (_mode == Mode.Host && _host != null &&
                         (_host.ConnectedPlayers > 1 || _host.Game.Round > 0 || _host.CutSeat >= 0))
@@ -290,7 +374,7 @@ namespace Hokmnameh.Unity
                 }
                 if (_mode == Mode.Host || _mode == Mode.Client)
                 {
-                    GUILayout.Label("Local table | No online XP, coins or rank", _body);
+                    LanLine("no-rewards", "Local table | No online XP, coins or rank", _body);
                     int replacements = _mode == Mode.Host ? _host?.ReplacementMask ?? 0 : _client?.ReplacementMask ?? 0;
                     for (int seat = 1; seat < 4; seat++)
                         if ((replacements & (1 << seat)) != 0)
@@ -351,8 +435,11 @@ namespace Hokmnameh.Unity
         private void DrawMenu()
         {
             GUILayout.Space(24);
-            if (_lobby != null && GUILayout.Button("Back to tables", GUILayout.Height(48)))
-            { _showLobbyTools = false; SyncLobby(); return; }
+            if (_lobby != null && LanButton("back-tables", "Back to tables", 48))
+            {
+                _lanStart = LanStart.None; _lanMenuError = LanMenuError.None;
+                _lanJoinCode = ""; _showLobbyTools = false; SyncLobby(); return;
+            }
             _cardSkins.DrawOption(_body);
             GUILayout.Label("Practice difficulty (offline / online)", _body);
             _practiceDifficulty = GUILayout.Toolbar(_practiceDifficulty, PracticeLevels, GUILayout.Height(44));
@@ -360,12 +447,11 @@ namespace Hokmnameh.Unity
                 StartOfflinePractice(_practiceDifficulty);
             if (GUILayout.Button("Quick start online bot practice", GUILayout.Height(70)))
                 StartOnlinePractice(_practiceDifficulty);
-            GUILayout.Label("Local matches don't grant online ranks, XP or coins.", _body);
-            if (GUILayout.Button("Host local game (1 + 3 phones)", GUILayout.Height(70)))
-            {
-                try { _host = new LanHost(); _host.Start(); _mode = Mode.Host; }
-                catch (Exception e) { _error = e.Message; }
-            }
+            LanLine("no-rewards", "Local matches don't grant online ranks, XP or coins.", _body);
+            if (LanButton("host-game", "Host local game (1 + 3 phones)", 70))
+                _lanStart = LanStart.Host;
+            if (_lanMenuError == LanMenuError.HostStartFailed)
+                LanLine("host-start-failed", "Could not open the local table. Check network settings.", _body);
             GUILayout.Label("API URL (use local 127.0.0.1 for dev phone login)", _body);
             _onlineUrl = GUILayout.TextField(_onlineUrl, GUILayout.Height(44));
             if (GUILayout.Button("Online guest (live)", GUILayout.Height(70)))
@@ -386,21 +472,19 @@ namespace Hokmnameh.Unity
             }
             GUI.enabled = true;
             if (!localDemo) GUILayout.Label("Use a local HTTP URL to enable demo phone login.", _body);
-            GUILayout.Label("Enter host phone's local IPv4 address", _body);
+            LanLine("host-address", "Enter host phone's local IPv4 address", _body);
             _hostIp = GUILayout.TextField(_hostIp, GUILayout.Height(48));
-            GUILayout.Label("Private seat joining code from the host", _body);
+            LanLine("private-seat-code", "Private seat joining code from the host", _body);
             _lanJoinCode = GUILayout.TextField(_lanJoinCode, GUILayout.Height(48));
-            if (GUILayout.Button("Join local game", GUILayout.Height(70)))
-            {
-                try
-                {
-                    _client = new LanClient(); _mode = Mode.Client;
-                    var task = _client.ConnectAsync(_hostIp, _lanJoinCode);
-                    task.ContinueWith(t => { if (t.IsFaulted) Debug.LogError(t.Exception); });
-                }
-                catch (Exception e) { _error = e.Message; }
-            }
-            GUILayout.Label("For hotspot: join host Wi-Fi, then enter host gateway IP.", _body);
+            if (LanButton("join-game", "Join local game", 70))
+                _lanStart = LanStart.Join;
+            if (_lanMenuError == LanMenuError.InvalidAddress)
+                LanLine("invalid-address", "Enter a valid local IPv4 address.", _body);
+            else if (_lanMenuError == LanMenuError.InvalidCode)
+                LanLine("invalid-code", "Enter the private 32-character seat code.", _body);
+            else if (_lanMenuError == LanMenuError.JoinStartFailed)
+                LanLine("join-start-failed", "Could not start connecting. Try again.", _body);
+            LanLine("hotspot-hint", "For hotspot: join host Wi-Fi, then enter host gateway IP.", _body);
         }
         private void DrawOnlineControls(bool showClock = true)
         {
@@ -739,7 +823,8 @@ namespace Hokmnameh.Unity
             _practice = null; _error = ""; _mode = Mode.Menu; _phoneDemo = false; _phoneReal = false;
             _phoneNumber = ""; _verificationCode = "";
             _lanJoinCode = ""; _confirmLeave = false; _cutView.Reset();
-            _lanExit = LanExit.None; _confirmCloseLanTable = false; _nextLanClosePrompt = null;
+            _lanExit = LanExit.None; _lanStart = LanStart.None; _lanMenuError = LanMenuError.None;
+            _confirmCloseLanTable = false; _nextLanClosePrompt = null;
             _showBehavior = false;
             _showAcademyHistory = false;
             _showPracticeResultHistory = _practiceResultHistoryRequested = false;

@@ -11,6 +11,17 @@ using UnityEngine;
 
 namespace Hokmnameh.Unity
 {
+    internal enum LanJoinInputError { Address, SeatCode }
+
+    internal sealed class LanJoinInputException : ArgumentException
+    {
+        public LanJoinInputError Error { get; }
+        public LanJoinInputException(LanJoinInputError error, string message) : base(message)
+        {
+            Error = error;
+        }
+    }
+
     public sealed class LanClient : IDisposable
     {
         private const string Ended = "<ended>"; // not a valid JSON packet
@@ -40,13 +51,25 @@ namespace Hokmnameh.Unity
         {
             if (_disposed || _socket != null) throw new InvalidOperationException("Client already started or closed");
             if (!IPAddress.TryParse(ip?.Trim(), out var address) || !LanWire.IsLocalAddress(address))
-                throw new ArgumentException("Enter the host's local IPv4 address");
+                throw new LanJoinInputException(LanJoinInputError.Address, "Enter the host's local IPv4 address");
             if (!LanSecureChannel.TryParseCode(joinCode, out var secret))
-                throw new ArgumentException("Enter the 32-character pairing code supplied privately by the host");
-            var socket = new TcpClient(AddressFamily.InterNetwork);
-            _socket = socket;
-            Status = "Connecting and pairing...";
-            return Task.Run(() => ConnectAndRead(socket, address, secret));
+                throw new LanJoinInputException(LanJoinInputError.SeatCode, "Enter the 32-character pairing code supplied privately by the host");
+            TcpClient socket = null;
+            try
+            {
+                socket = new TcpClient(AddressFamily.InterNetwork);
+                _socket = socket;
+                Status = "Connecting and pairing...";
+                return Task.Run(() => ConnectAndRead(socket, address, secret));
+            }
+            catch
+            {
+                // The background reader has not taken ownership of the secret.
+                Array.Clear(secret, 0, secret.Length);
+                socket?.Close();
+                _socket = null;
+                throw;
+            }
         }
         private async Task ConnectAndRead(TcpClient socket, IPAddress address, byte[] secret)
         {
@@ -83,8 +106,9 @@ namespace Hokmnameh.Unity
             finally
             {
                 Array.Clear(secret, 0, secret.Length);
-                socket.Close();
-                _outbox.CompleteAdding();
+                // Always signal termination, even if shutdown races with disposal.
+                try { socket.Close(); } catch (Exception) { }
+                try { _outbox.CompleteAdding(); } catch (InvalidOperationException) { }
                 if (!_disposed) _inbox.Enqueue(Ended);
             }
         }
@@ -97,6 +121,9 @@ namespace Hokmnameh.Unity
         public void Pump()
         {
             if (_disposed) return;
+            // EndSession is terminal. Discard any frames queued by a racing
+            // reader, rather than accepting a stale welcome or seat snapshot.
+            if (SessionEnded) { DiscardInbox(); return; }
             for (int count = 0; count < 64 && _inbox.TryDequeue(out var line); count++)
             {
                 if (line == Ended) { EndSession(); break; }
@@ -179,6 +206,7 @@ namespace Hokmnameh.Unity
         }
         private bool Queue(LanPacket packet)
         {
+            if (_disposed || SessionEnded) return false;
             try { if (_outbox.TryAdd(JsonUtility.ToJson(packet))) return true; }
             catch (InvalidOperationException) { }
             _socket?.Close(); _outbox.CompleteAdding(); EndSession(); return false;
@@ -191,14 +219,20 @@ namespace Hokmnameh.Unity
             Status = PairedBeforeEnd ? "Local table connection ended" : "Could not join the local table";
             _connected = false; _commandPending = false; Snapshot = null; _version = -1; Seat = -1;
             CutSeat = -1; CutCommitment = ""; _cutRound = 0; ReplacementMask = 0;
+            DiscardInbox();
+        }
+        private void DiscardInbox()
+        {
+            for (int count = 0; count < 64 && _inbox.TryDequeue(out _); count++) { }
         }
         public void Dispose()
         {
             if (_disposed) return;
             _disposed = true;
             _outbox.CompleteAdding(); _socket?.Close();
-            _connected = false; Snapshot = null; Seat = -1;
+            _connected = false; _commandPending = false; Snapshot = null; Seat = -1; _version = -1;
             CutSeat = -1; CutCommitment = ""; _cutRound = 0; ReplacementMask = 0;
+            DiscardInbox();
         }
     }
 }
