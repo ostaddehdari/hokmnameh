@@ -62,6 +62,11 @@ namespace Hokmnameh.Unity
         private static readonly string[] SuitNames = { "Spades", "Hearts", "Diamonds", "Clubs" };
         private static readonly string[] MotionModes = { "Reduced", "Fast", "Normal", "Cinematic" };
         private static readonly string[] SuitMarks = { "♠", "♥", "♦", "♣" };
+        // Camera elevation above the table plane. Use a shallow, bounded perspective
+        // for the horizontal pinhole scale; keep the labels and cards readable in 2D.
+        private const float TableElevationDegrees = 75f;
+        private static readonly float TableDepth = .65f * Mathf.Cos(TableElevationDegrees * Mathf.Deg2Rad);
+        private static readonly float TableForeshortening = Mathf.Sin(TableElevationDegrees * Mathf.Deg2Rad);
 
         public void ClearSelection() => _selected = -1;
         public void NotePendingCut() => _deal.NotePendingCut();
@@ -401,7 +406,9 @@ namespace Hokmnameh.Unity
             table = new Rect(table.center.x - width * .5f, table.y, width, table.height);
             Fill(table, TableShadow);
             if (_felt == null) _felt = BuildFelt();
-            var surface = new Rect(table.x + 10, table.y + 38, table.width - 20, table.height - 76);
+            float surfaceHeight = (table.height - 76f) * TableForeshortening;
+            var surface = new Rect(table.x + 10, table.center.y - surfaceHeight * .5f,
+                table.width - 20, surfaceHeight);
             if (surface.width > 0) GUI.DrawTexture(surface, _felt);
 
             _deal.Draw(table, s.hakem, s.yourSeat, visualNow, persian, DrawDealLabel, back);
@@ -440,7 +447,7 @@ namespace Hokmnameh.Unity
                     if (played.seat != seat) continue;
                     var place = position == 0 ? new Vector2(.50f, .72f) : position == 1 ? new Vector2(.29f, .50f) :
                         position == 2 ? new Vector2(.50f, .32f) : new Vector2(.71f, .50f);
-                    Rect card = At(table, place, 66, 39);
+                    Rect card = Centered(ProjectTablePoint(table, place), 66, 39);
                     if (showLast && played.seat == s.lastTrickWinner)
                         Fill(new Rect(card.x - 3, card.y - 3, card.width + 6, card.height + 6), WinnerOutline);
                     Fill(card, CardPaper);
@@ -464,7 +471,7 @@ namespace Hokmnameh.Unity
             {
                 float v = 1f - (float)y / (height - 1);
                 float bevel = Mathf.Clamp01(Mathf.Min(v, 1f - v) * 7f);
-                float halfWidth = Mathf.Lerp(.39f, .49f, v) - .08f * (1f - bevel);
+                float halfWidth = .49f * TableWidthAt(v) - .04f * (1f - bevel);
                 var felt = Color32.Lerp(farFelt, nearFelt, v);
                 for (int x = 0; x < width; x++)
                 {
@@ -574,8 +581,20 @@ namespace Hokmnameh.Unity
             _cardButton = new GUIStyle(GUI.skin.button) { fontSize = 22, fontStyle = FontStyle.Bold };
         }
 
+        private static float TableWidthAt(float depth) =>
+            (1f - TableDepth) / (1f - TableDepth * (2f * depth - 1f));
+
+        // Coordinates are normalized and seat-relative: the local player stays on the
+        // near edge regardless of actual seat/RTL. Never use projected positions as input.
+        internal static Vector2 ProjectTablePoint(Rect table, Vector2 anchor) => new Vector2(
+            table.center.x + (anchor.x - .5f) * table.width * TableWidthAt(anchor.y),
+            table.center.y + (anchor.y - .5f) * table.height * TableForeshortening);
+
         private static Rect At(Rect table, Vector2 anchor, float width, float height) =>
-            new Rect(table.x + table.width * anchor.x - width / 2f, table.y + table.height * anchor.y - height / 2f, width, height);
+            Centered(new Vector2(table.x + table.width * anchor.x, table.y + table.height * anchor.y), width, height);
+
+        private static Rect Centered(Vector2 point, float width, float height) =>
+            new Rect(point.x - width * .5f, point.y - height * .5f, width, height);
 
         private static void Fill(Rect area, Color tint)
         {
