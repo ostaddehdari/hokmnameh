@@ -24,7 +24,7 @@ namespace Hokmnameh.Unity
             _dragControl = 0;
         }
 
-        public void Draw(string scope, bool canEdit, bool localCutter, GUIStyle text, Action<int> send,
+        public void Draw(string scope, bool canEdit, bool localCutter, GUIStyle text, Action<int> send, CardBackPalette back,
             string waitingText = "Waiting for the authorized seat to cut.")
         {
             if (!string.Equals(scope, _scope, StringComparison.Ordinal))
@@ -40,7 +40,7 @@ namespace Hokmnameh.Unity
             var grip = GUIUtility.GetControlID(FocusType.Passive, deck);
             if (canDrag) HandleDrag(grip, stack);
             else CancelDrag();
-            CardDeckView.Draw(stack, canEdit && localCutter ? _draft : (int?)null);
+            CardDeckView.Draw(stack, canEdit && localCutter ? _draft : (int?)null, back);
             if (!canEdit || !localCutter)
             {
                 GUILayout.Label(localCutter ? "Waiting for an updated table state." : waitingText,
@@ -113,15 +113,13 @@ namespace Hokmnameh.Unity
             return new Rect(area.center.x - width * .5f, area.y + 13, width, 66);
         }
 
-        public static void Draw(Rect stack, int? draft)
+        public static void Draw(Rect stack, int? draft, CardBackPalette back)
         {
             if (Event.current.type != EventType.Repaint || stack.width < 40f) return;
             var previous = GUI.color;
             Fill(new Rect(stack.x + 5, stack.y + 9, stack.width, stack.height), new Color32(14, 29, 34, 255));
             Fill(new Rect(stack.x + 3, stack.y + 5, stack.width, stack.height), new Color32(20, 45, 50, 255));
-            Fill(stack, new Color32(231, 189, 112, 255));
-            Fill(new Rect(stack.x + 2, stack.y + 2, stack.width - 4, stack.height - 4), new Color32(28, 68, 61, 255));
-            Fill(new Rect(stack.x + 9, stack.center.y - 1, stack.width - 18, 2), new Color32(146, 174, 151, 255));
+            CardBackPainter.Draw(stack, back, wideDeck: true);
             if (draft.HasValue)
             {
                 float x = Mathf.Lerp(stack.x + 11, stack.xMax - 11, Mathf.InverseLerp(1f, 51f, draft.Value));
