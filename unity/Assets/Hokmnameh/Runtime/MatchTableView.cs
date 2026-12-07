@@ -76,7 +76,7 @@ namespace Hokmnameh.Unity
             Array.Clear(_practiceTricks, 0, _practiceTricks.Length);
         }
 
-        public void Draw(GameSnapshot view, bool canAct, bool offlinePractice, bool persian, bool authorityFresh, GUIStyle heading,
+        public void Draw(GameSnapshot view, bool canAct, bool offlinePractice, bool persian, bool authorityFresh, CardBackPalette back, GUIStyle heading,
             Action<int> trump, Action<int> play)
         {
             InitStyles();
@@ -110,7 +110,7 @@ namespace Hokmnameh.Unity
                 _deal.Observe(view.round, view.yourSeat, view.dealCursor, view.cutIndex, phase,
                     view.trick.Length != 0 || view.lastTrick.Length != 0, visualNow);
             else _deal.SuppressMotion();
-            DrawSeats(GUILayoutUtility.GetRect(0f, 245f, GUILayout.ExpandWidth(true)), view, visualNow, persian);
+            DrawSeats(GUILayoutUtility.GetRect(0f, 245f, GUILayout.ExpandWidth(true)), view, visualNow, persian, back);
             var hokm = view.trump >= 0 && view.trump < SuitNames.Length ? SuitNames[view.trump] : "not chosen";
             StatusLine(persian, "Hokm: " + hokm + "     Tricks: " + view.tricksWon[0] + " : " + view.tricksWon[1],
                 _plain, 32, "hokm", hokm == "not chosen" ? "not-chosen" : hokm,
@@ -268,7 +268,7 @@ namespace Hokmnameh.Unity
             }
         }
 
-        private void DrawSeats(Rect table, GameSnapshot s, double visualNow, bool persian)
+        private void DrawSeats(Rect table, GameSnapshot s, double visualNow, bool persian, CardBackPalette back)
         {
             if (Event.current.type != EventType.Repaint || table.width < 10) return;
             // Cap the artwork at a readable width instead of stretching it in a landscape window.
@@ -279,7 +279,7 @@ namespace Hokmnameh.Unity
             var surface = new Rect(table.x + 10, table.y + 38, table.width - 20, table.height - 76);
             if (surface.width > 0) GUI.DrawTexture(surface, _felt);
 
-            _deal.Draw(table, s.hakem, s.yourSeat, visualNow, _turn);
+            _deal.Draw(table, s.hakem, s.yourSeat, visualNow, _turn, back);
             bool showLast = s.trick.Length == 0 && s.lastTrick.Length > 0;
             var cards = showLast ? s.lastTrick : s.trick;
             if (showLast)

@@ -41,6 +41,7 @@ namespace Hokmnameh.Unity
         private GUIStyle _title;
         private GUIStyle _body;
         private readonly PlayerHeader _playerHeader = new PlayerHeader();
+        private readonly CardSkinResolver _cardSkins = new CardSkinResolver();
         private readonly MatchTableView _matchTable = new MatchTableView();
         private Vector2 _matchScroll;
         private Vector2 _toolsScroll;
@@ -72,6 +73,7 @@ namespace Hokmnameh.Unity
         private void Awake()
         {
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
+            _cardSkins.Load();
             _lobby = PlayerLobbyView.Create(transform, StartOfflinePractice, StartOnlinePractice,
                 StartOnlineGuest, () => { _showLobbyTools = true; SyncLobby(); });
         }
@@ -215,7 +217,7 @@ namespace Hokmnameh.Unity
             if (!string.IsNullOrEmpty(commitment))
                 GUILayout.Label("Round commitment: " + commitment.Substring(0, Math.Min(12, commitment.Length)), _body);
             bool canCut = _mode == Mode.Host ? _host?.CanCut == true : _client?.CanCut == true;
-            _cutView.Draw("lan:" + commitment, canCut && localSeat == cutSeat, localSeat == cutSeat, _body, SendLanCut);
+            _cutView.Draw("lan:" + commitment, canCut && localSeat == cutSeat, localSeat == cutSeat, _body, SendLanCut, _cardSkins.Back);
         }
 
         private void SendLanCut(int index)
@@ -233,6 +235,7 @@ namespace Hokmnameh.Unity
             GUILayout.Space(24);
             if (_lobby != null && GUILayout.Button("Back to tables", GUILayout.Height(48)))
             { _showLobbyTools = false; SyncLobby(); return; }
+            _cardSkins.DrawOption(_body);
             GUILayout.Label("Practice difficulty (offline / online)", _body);
             _practiceDifficulty = GUILayout.Toolbar(_practiceDifficulty, PracticeLevels, GUILayout.Height(44));
             if (GUILayout.Button("Play vs 3 bots (offline)", GUILayout.Height(70)))
@@ -314,7 +317,7 @@ namespace Hokmnameh.Unity
                 {
                     var state = _online.State;
                     _cutView.Draw("online:" + _online.InviteCode + ":" + state.stateVersion, _online.CanCut,
-                        state.isYourCut, _body, _online.Cut);
+                        state.isYourCut, _body, _online.Cut, _cardSkins.Back);
                 }
                 if (room?.mode == "practice") DrawAcademyControls();
                 // Once seated, leave the profile/identity editor in the lobby so
@@ -513,7 +516,7 @@ namespace Hokmnameh.Unity
             bool canAct = online ? _online?.CanTakeTurn == true : _mode != Mode.Client || _client?.CanAct == true;
             if (online && !string.IsNullOrEmpty(_online?.PhaseClockLabel))
                 GUILayout.Label(_online.PhaseClockLabel, _body, GUILayout.Height(30));
-            _matchTable.Draw(s, canAct, _mode == Mode.Practice, _lobby?.UsesPersian == true, authorityFresh, _title, DoTrump, DoPlay);
+            _matchTable.Draw(s, canAct, _mode == Mode.Practice, _lobby?.UsesPersian == true, authorityFresh, _cardSkins.Back, _title, DoTrump, DoPlay);
         }
         private void DoTrump(int suit)
         {

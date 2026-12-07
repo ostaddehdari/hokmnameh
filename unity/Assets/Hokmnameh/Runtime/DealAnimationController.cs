@@ -132,12 +132,12 @@ namespace Hokmnameh.Unity
             _lastStage = stage;
         }
 
-        public void Draw(Rect table, int hakem, int ownSeat, double now, GUIStyle text)
+        public void Draw(Rect table, int hakem, int ownSeat, double now, GUIStyle text, CardBackPalette back)
         {
             if (hakem < 0 || hakem > 3 || ownSeat < 0 || ownSeat > 3 || _speed <= 0) return;
             if (now >= _cutStart && now < _cutEnd)
             {
-                DrawConfirmedCut(table, (float)((now - _cutStart) / (_cutEnd - _cutStart)), text);
+                DrawConfirmedCut(table, (float)((now - _cutStart) / (_cutEnd - _cutStart)), text, back);
                 return;
             }
             for (int stage = 0; stage <= _lastStage; stage++)
@@ -159,31 +159,22 @@ namespace Hokmnameh.Unity
                         var end = new Vector2(table.x + target.x * table.width + (card - count * .5f) * 3f,
                             table.y + target.y * table.height);
                         var point = Vector2.Lerp(table.center, end, travel);
-                        DrawBack(new Rect(point.x - 9f, point.y - 13f, 18f, 26f));
+                        CardBackPainter.Draw(new Rect(point.x - 9f, point.y - 13f, 18f, 26f), back);
                     }
                 }
                 return;
             }
         }
 
-        private static void DrawConfirmedCut(Rect table, float time, GUIStyle text)
+        private static void DrawConfirmedCut(Rect table, float time, GUIStyle text, CardBackPalette back)
         {
             // Move two decorative backs only. The physical cut index is not a visual input.
             float separation = Mathf.Sin(Mathf.PI * time) * Mathf.Min(50f, table.width * .11f);
             var center = table.center;
             GUI.Label(new Rect(center.x - 100, center.y - 54, 200, 26), "Cut confirmed", text);
-            DrawBack(new Rect(center.x - separation - 18, center.y - 18, 30, 42));
-            DrawBack(new Rect(center.x + separation - 12, center.y - 22, 30, 42));
+            CardBackPainter.Draw(new Rect(center.x - separation - 18, center.y - 18, 30, 42), back);
+            CardBackPainter.Draw(new Rect(center.x + separation - 12, center.y - 22, 30, 42), back);
         }
 
-        private static void DrawBack(Rect rect)
-        {
-            var previous = GUI.color;
-            GUI.color = new Color32(239, 191, 107, 255);
-            GUI.DrawTexture(rect, Texture2D.whiteTexture);
-            GUI.color = new Color32(32, 77, 76, 255);
-            GUI.DrawTexture(new Rect(rect.x + 2, rect.y + 2, rect.width - 4, rect.height - 4), Texture2D.whiteTexture);
-            GUI.color = previous;
-        }
     }
 }
