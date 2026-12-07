@@ -6,6 +6,7 @@ namespace Hokmnameh.Unity
     // The local draft is never authoritative. Only the server/host advances past the cut.
     internal sealed class CutInteractionController
     {
+        private readonly MatchStatusFa _cutFa = new MatchStatusFa("CutFa", 3f);
         private string _scope;
         private int _draft = 26, _dragControl;
 
@@ -25,7 +26,7 @@ namespace Hokmnameh.Unity
         }
 
         public void Draw(string scope, bool canEdit, bool localCutter, GUIStyle text, Action<int> send, CardBackPalette back,
-            string waitingText = "Waiting for the authorized seat to cut.")
+            bool persian)
         {
             if (!string.Equals(scope, _scope, StringComparison.Ordinal))
             {
@@ -43,23 +44,51 @@ namespace Hokmnameh.Unity
             CardDeckView.Draw(stack, canEdit && localCutter ? _draft : (int?)null, back);
             if (!canEdit || !localCutter)
             {
-                GUILayout.Label(localCutter ? "Waiting for an updated table state." : waitingText,
-                    text, GUILayout.MinHeight(32));
+                Line(persian, localCutter ? "wait-state" : "wait-cutter",
+                    localCutter ? "Waiting for an updated table state." : "Waiting for the authorized seat to cut.", text, 32);
                 return;
             }
 
-            GUILayout.Label("Drag across the deck or use the slider, then confirm.", text, GUILayout.MinHeight(28));
+            Line(persian, "cut-help", "Drag across the deck or use the slider, then confirm.", text, 32);
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("−", GUILayout.Width(54), GUILayout.Height(44))) _draft = Mathf.Max(1, _draft - 1);
             _draft = Mathf.Clamp(Mathf.RoundToInt(GUILayout.HorizontalSlider(_draft, 1, 51,
                 GUILayout.Height(44), GUILayout.ExpandWidth(true))), 1, 51);
             if (GUILayout.Button("+", GUILayout.Width(54), GUILayout.Height(44))) _draft = Mathf.Min(51, _draft + 1);
             GUILayout.EndHorizontal();
-            if (GUILayout.Button("Send cut at " + _draft, GUILayout.Height(48)))
+            if (ConfirmCut(persian, text))
             {
                 CancelDrag();
                 send(_draft);
             }
+        }
+
+        private bool ConfirmCut(bool persian, GUIStyle text)
+        {
+            string digits = _draft.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            bool localized = persian && _cutFa.HasLabel("cut-confirm");
+            var parts = localized ? new string[digits.Length + 1] : null;
+            if (localized)
+            {
+                parts[0] = "cut-confirm";
+                for (int i = 0; i < digits.Length; i++)
+                {
+                    parts[i + 1] = "d" + digits[digits.Length - 1 - i];
+                    localized &= _cutFa.HasLabel(parts[i + 1]);
+                }
+            }
+            bool clicked = GUILayout.Button(localized ? "" : "Send cut at " + digits, GUILayout.Height(48));
+            if (localized && Event.current.type == EventType.Repaint)
+                _cutFa.TryDraw(GUILayoutUtility.GetLastRect(), text.normal.textColor, parts);
+            return clicked;
+        }
+
+        private void Line(bool persian, string key, string english, GUIStyle text, int height)
+        {
+            var area = GUILayoutUtility.GetRect(0f, height, GUILayout.ExpandWidth(true));
+            if (Event.current.type == EventType.Repaint &&
+                !(persian && _cutFa.TryDraw(area, text.normal.textColor, key)))
+                GUI.Label(area, english, text);
         }
 
         private void HandleDrag(int grip, Rect stack)
