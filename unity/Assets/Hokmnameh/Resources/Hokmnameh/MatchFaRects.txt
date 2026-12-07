@@ -26,3 +26,5 @@ Initial deal · 5|8|12|152|38
 Second deal · 4|176|9|155|41
 Final deal · 4|344|9|139|41
 Cut confirmed|512|12|152|38
+Motion settings|680|12|153|38
+Hide motion settings|848|22|150|28

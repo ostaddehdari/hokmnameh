@@ -41,6 +41,7 @@ namespace Hokmnameh.Unity
         private readonly ObservedTrick[] _previousPracticeTricks = new ObservedTrick[MaxTricks];
         private int _practiceRound, _practiceTrickHighWater, _previousPracticeRound, _previousPracticeTrickCount;
         private bool _showPracticeTricks;
+        private bool _showMotionSettings;
         // Zero follows the newest trick; an explicit number stays put while play advances.
         private int _reviewCurrentTrick, _reviewPreviousTrick;
 
@@ -81,6 +82,7 @@ namespace Hokmnameh.Unity
             _previousPracticeRound = 0;
             _previousPracticeTrickCount = 0;
             _showPracticeTricks = false;
+            _showMotionSettings = false;
             _reviewCurrentTrick = _reviewPreviousTrick = 0;
             Array.Clear(_previousPracticeTricks, 0, _previousPracticeTricks.Length);
             Array.Clear(_practiceTricks, 0, _practiceTricks.Length);
@@ -327,8 +329,22 @@ namespace Hokmnameh.Unity
 
         private void DrawDealControls(bool persian)
         {
-            DrawDealLabel(GUILayoutUtility.GetRect(0f, 27f, GUILayout.ExpandWidth(true)), "Deal motion", persian);
             int speed = _deal.Speed;
+            bool expanded = _showMotionSettings;
+            string settings = expanded ? "Hide motion settings" : "Motion settings";
+            GUILayout.BeginHorizontal();
+            for (int i = 0; i < 2; i++)
+            {
+                bool isSettings = persian ? i == 1 : i == 0;
+                if (isSettings)
+                {
+                    if (ActionButton(persian, settings, settings, 38)) _showMotionSettings = !expanded;
+                }
+                else if (ActionButton(persian, "Skip", "Skip animation", 38)) _deal.SkipNow();
+            }
+            GUILayout.EndHorizontal();
+            if (!expanded) return;
+
             int next = speed;
             GUILayout.BeginHorizontal();
             for (int i = 0; i < MotionModes.Length; i++)
@@ -349,7 +365,6 @@ namespace Hokmnameh.Unity
             }
             GUILayout.EndHorizontal();
             if (next != speed) _deal.SetSpeed(next);
-            if (ActionButton(persian, "Skip", "Skip animation", 38)) _deal.SkipNow();
         }
 
         private void DrawDealLabel(Rect rect, string label, bool persian)

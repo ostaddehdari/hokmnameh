@@ -170,8 +170,19 @@ namespace Hokmnameh.Unity
             var previousMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(frame.Scale, frame.Scale, 1));
             GUILayout.BeginArea(new Rect(frame.X, frame.Y, frame.Width, frame.Height));
-            GUILayout.Label("HOKMNAMEH", _title);
-            GUILayout.Label("Playable engineering prototype | v0.1", _body);
+            bool atTable = _mode switch
+            {
+                Mode.Practice => _practice != null,
+                Mode.Host => _host?.Game.Round > 0,
+                Mode.Client => _client?.Snapshot != null && _client.SessionEnded == false,
+                Mode.Online => _online?.State?.room?.started == true,
+                _ => false
+            };
+            if (!atTable)
+            {
+                GUILayout.Label("HOKMNAMEH", _title);
+                GUILayout.Label("Playable engineering prototype | v0.1", _body);
+            }
             if (_mode == Mode.Menu)
             {
                 _cutView.CancelDrag();
