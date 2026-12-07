@@ -12,12 +12,13 @@ namespace Hokmnameh.Unity
     public sealed class PlayerLobbyView : MonoBehaviour
     {
         private const string LanguagePreference = "Hokmnameh.Lobby.Persian";
-        private enum LobbyOverlay { None, Dashboard, Legacy }
+        private enum LobbyOverlay { None, Dashboard, Legacy, Rules }
         private RectTransform _safe, _home, _academy, _homeFa, _academyFa, _dashboard, _dashboardFa;
-        private RectTransform _legacy, _legacyFa;
+        private RectTransform _legacy, _legacyFa, _rules, _rulesFa;
         private Button _language, _dashboardEntry, _dashboardEntryFa, _dashboardClose, _dashboardCloseFa;
         private Button _legacyEntry, _legacyEntryFa, _legacyBack, _legacyBackFa;
-        private CanvasGroup _homeInput, _homeInputFa;
+        private Button _rulesEntry, _rulesEntryFa, _rulesBack, _rulesBackFa;
+        private CanvasGroup _homeInput, _homeInputFa, _academyInput, _academyInputFa;
         private LobbyOverlay _overlay;
         private Texture2D _faAtlas;
         private readonly Dictionary<string, RectInt> _faRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
@@ -65,6 +66,7 @@ namespace Hokmnameh.Unity
             if (_overlay != LobbyOverlay.None && Input.GetKeyDown(KeyCode.Escape))
             {
                 if (_overlay == LobbyOverlay.Legacy) BackToDashboard();
+                else if (_overlay == LobbyOverlay.Rules) BackToAcademy();
                 else CloseDashboard(true);
             }
 #endif
@@ -91,11 +93,13 @@ namespace Hokmnameh.Unity
             BuildPages(practice, onlinePractice, freePlay, tools, false, out var home, out var academy);
             _home = home; _academy = academy;
             _homeInput = home.gameObject.AddComponent<CanvasGroup>();
+            _academyInput = academy.gameObject.AddComponent<CanvasGroup>();
             if (LoadPersianLabels())
             {
                 BuildPages(practice, onlinePractice, freePlay, tools, true, out var homeFa, out var academyFa);
                 _homeFa = homeFa; _academyFa = academyFa;
                 _homeInputFa = homeFa.gameObject.AddComponent<CanvasGroup>();
+                _academyInputFa = academyFa.gameObject.AddComponent<CanvasGroup>();
                 _buildingPersian = false;
                 _language = Card(_safe, "FA / EN", null, .05f, .722f, .24f, .781f, () =>
                 {
@@ -108,10 +112,12 @@ namespace Hokmnameh.Unity
             }
             _dashboard = BuildDashboard(false, freePlay, out _dashboardClose, out _legacyEntry);
             _legacy = BuildLegacy(false, out _legacyBack);
+            _rules = BuildRules(false, out _rulesBack);
             if (_homeFa != null)
             {
                 _dashboardFa = BuildDashboard(true, freePlay, out _dashboardCloseFa, out _legacyEntryFa);
                 _legacyFa = BuildLegacy(true, out _legacyBackFa);
+                _rulesFa = BuildRules(true, out _rulesBackFa);
             }
             _buildingPersian = false;
             OpenHome();
@@ -149,11 +155,16 @@ namespace Hokmnameh.Unity
             _homeInput.interactable = _homeInput.blocksRaycasts = clear;
             if (_homeInputFa != null)
                 _homeInputFa.interactable = _homeInputFa.blocksRaycasts = clear;
+            _academyInput.interactable = _academyInput.blocksRaycasts = clear;
+            if (_academyInputFa != null)
+                _academyInputFa.interactable = _academyInputFa.blocksRaycasts = clear;
             if (_language != null) _language.gameObject.SetActive(clear);
             if (_dashboard != null) _dashboard.gameObject.SetActive(_overlay == LobbyOverlay.Dashboard && !_persian);
             if (_dashboardFa != null) _dashboardFa.gameObject.SetActive(_overlay == LobbyOverlay.Dashboard && _persian);
             if (_legacy != null) _legacy.gameObject.SetActive(_overlay == LobbyOverlay.Legacy && !_persian);
             if (_legacyFa != null) _legacyFa.gameObject.SetActive(_overlay == LobbyOverlay.Legacy && _persian);
+            if (_rules != null) _rules.gameObject.SetActive(_overlay == LobbyOverlay.Rules && !_persian);
+            if (_rulesFa != null) _rulesFa.gameObject.SetActive(_overlay == LobbyOverlay.Rules && _persian);
         }
 
         private void OpenDashboard()
@@ -185,6 +196,22 @@ namespace Hokmnameh.Unity
             _overlay = LobbyOverlay.Dashboard;
             ShowPage();
             Focus(_persian ? _legacyEntryFa : _legacyEntry);
+        }
+
+        private void OpenRules()
+        {
+            if (!_academyOpen || _overlay != LobbyOverlay.None) return;
+            _overlay = LobbyOverlay.Rules;
+            ShowPage();
+            Focus(_persian ? _rulesBackFa : _rulesBack);
+        }
+
+        private void BackToAcademy()
+        {
+            if (_overlay != LobbyOverlay.Rules) return;
+            _overlay = LobbyOverlay.None;
+            ShowPage();
+            Focus(_persian ? _rulesEntryFa : _rulesEntry);
         }
 
         private static void Focus(Button button)
@@ -251,6 +278,35 @@ namespace Hokmnameh.Unity
             return root;
         }
 
+        // A readable offline reference for Classic v1; game authority still lives in Core.
+        private RectTransform BuildRules(bool persian, out Button back)
+        {
+            var root = OverlayFrame("Classic rules", persian, out var pane);
+            Label(Place(pane, "Rules title", .08f, .872f, .92f, .98f), "Rules of Hokm", Brass, 46, FontStyle.Bold);
+            RuleBlock(pane, .65f, .86f, "Choose hokm",
+                "The Hakem chooses after five cards", "Then each player gets four and four");
+            RuleBlock(pane, .405f, .64f, "Follow the led suit",
+                "If you have none, play any card", "Highest trump wins; otherwise highest led suit");
+            RuleBlock(pane, .165f, .395f, "Score and win",
+                "Seven tricks win the hand", "A regular hand is worth one point",
+                "Sweep: Hakem’s team 2; opponents 3", "Reach seven points to win");
+            back = Card(pane, "Back to Academy", null, .16f, .038f, .84f, .146f, BackToAcademy);
+            return root;
+        }
+
+        private void RuleBlock(RectTransform pane, float bottom, float top, string title, params string[] lines)
+        {
+            var block = Place(pane, title, .07f, bottom, .93f, top);
+            Paint(block, Panel);
+            Label(Place(block, "Rule heading", .06f, .70f, .94f, .98f), title, Brass, 32, FontStyle.Bold);
+            float lineHeight = .65f / lines.Length;
+            for (int i = 0; i < lines.Length; i++)
+            {
+                float y = .69f - (i + 1) * lineHeight;
+                Label(Place(block, "Rule text " + i, .06f, y, .94f, y + lineHeight), lines[i], Paper, 22);
+            }
+        }
+
         private void BuildPages(Action<int> practice, Action<int> onlinePractice, Action freePlay, Action tools,
             bool persian, out RectTransform home, out RectTransform academy)
         {
@@ -283,7 +339,10 @@ namespace Hokmnameh.Unity
                 Card(academy, levels[i], null, .05f, top - .15f, .48f, top, () => practice(level));
                 Card(academy, levels[i], null, .52f, top - .15f, .95f, top, () => onlinePractice(level));
             }
-            Card(academy, "Back to tables", null, .05f, .035f, .95f, .15f, OpenHome);
+            Card(academy, "Back to tables", null, .05f, .035f, .48f, .15f, OpenHome);
+            var rulesEntry = Card(academy, "Rules of Hokm", null, .52f, .035f, .95f, .15f, OpenRules);
+            if (persian) _rulesEntryFa = rulesEntry;
+            else _rulesEntry = rulesEntry;
         }
 
         private void Title(RectTransform page, string heading, string subheading)

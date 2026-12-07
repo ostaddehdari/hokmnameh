@@ -37,6 +37,19 @@ LABELS = {
     "Portraits hide another clue": "سرنخی دیگر میان پرتره‌هاست",
     "Progress and rewards are not live": "پیشرفت و پاداش هنوز فعال نیست",
     "Back to dashboard": "بازگشت به داشبورد",
+    "Rules of Hokm": "راهنمای بازی حکم",
+    "Back to Academy": "بازگشت به آکادمی",
+    "Choose hokm": "انتخاب حکم",
+    "The Hakem chooses after five cards": "حاکم بعد از پنج کارت حکم را انتخاب می‌کند",
+    "Then each player gets four and four": "بعد به هر نفر دو دستهٔ چهارتایی می‌رسد",
+    "Follow the led suit": "از خال شروع پیروی کنید",
+    "If you have none, play any card": "اگر از آن خال ندارید، هر کارتی آزاد است",
+    "Highest trump wins; otherwise highest led suit": "بالاترین حکم؛ بی‌حکم، بالاترینِ خال شروع",
+    "Score and win": "امتیاز و برد",
+    "Seven tricks win the hand": "با هفت دورِ برده، دست را می‌برید",
+    "A regular hand is worth one point": "برد معمولی یک امتیاز دارد",
+    "Sweep: Hakem’s team 2; opponents 3": "هفت‌صفر: حاکم ۲، حریفِ حاکم ۳",
+    "Reach seven points to win": "برد بازی با حداقل هفت امتیاز",
 }
 
 def main():
@@ -55,7 +68,7 @@ def main():
     rows = []
     for i, (key, text) in enumerate(LABELS.items()):
         col, row = i % 3, i // 3
-        x, y = col * 336 + 8, row * 72 + 8
+        x, y = col * 336 + 8, row * 68 + 8
         for size in range(52, 16, -1):
             font = ImageFont.truetype(str(args.font), size, layout_engine=ImageFont.Layout.RAQM)
             opts = {"font": font, "direction": "rtl", "language": "fa"}
@@ -65,6 +78,8 @@ def main():
                 break
         else:
             raise ValueError(f"Label would exceed its atlas cell: {key}")
+        if y + h > height:
+            raise ValueError(f"Label exceeds atlas height: {key}")
         draw.text((x + 4 - l, y + 4 - t), text, fill=(255, 255, 255, 255), **opts)
         rows.append(f"{key}|{x}|{height - y - h}|{w}|{h}")
     args.output.mkdir(parents=True, exist_ok=True)

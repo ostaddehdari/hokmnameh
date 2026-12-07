@@ -116,3 +116,11 @@ of Forgotten Kings. This overlay is distinct from the dashboard, blocks backgrou
 input and returns focus to the entry button. It is story-only: no fabricated piece
 counts, rank, balances or claim actions. Live content, progress, reward claims and
 the official ranked result integration remain separate work.
+
+## Academy Classic rules reference (S06-W03-T03)
+
+The offline-capable Academy menu links to a Persian/English guide to Classic v1:
+5+4+4 dealing, choosing Hokm, following suit, trick resolution, and 7-point
+match scoring including sweeps. The guide cannot issue game commands; it closes
+back to Academy with focus restored and does not change any rule. Replay and
+visual acceptance remain separate work.
