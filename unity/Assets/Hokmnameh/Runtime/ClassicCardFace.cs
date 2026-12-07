@@ -33,10 +33,16 @@ namespace Hokmnameh.Unity
                 symbol = new Rect(left + group - iconSize, area.center.y - iconSize * .5f, iconSize, iconSize);
             }
             GUI.Label(rank, Ranks[HokmGame.RankOf(card) - 2], style);
+            DrawSymbol(symbol, suit, style.normal.textColor);
+        }
+
+        internal void DrawSymbol(Rect symbol, int suit, Color tint)
+        {
+            if ((uint)suit >= (uint)_symbols.Length || symbol.width < 5f || symbol.height < 5f) return;
             var texture = _symbols[suit];
             if (texture == null) _symbols[suit] = texture = BuildSymbol((Suit)suit);
             Color old = GUI.color;
-            GUI.color = style.normal.textColor;
+            GUI.color = tint;
             GUI.DrawTexture(symbol, texture);
             GUI.color = old;
         }

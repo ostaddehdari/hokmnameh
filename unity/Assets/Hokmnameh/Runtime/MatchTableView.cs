@@ -139,11 +139,7 @@ namespace Hokmnameh.Unity
                     view.trick.Length != 0 || view.lastTrick.Length != 0, offlinePractice, visualNow);
             else _deal.SuppressMotion();
             DrawSeats(GUILayoutUtility.GetRect(0f, 245f, GUILayout.ExpandWidth(true)), view, visualNow, persian, back);
-            var hokm = view.trump >= 0 && view.trump < SuitNames.Length ? SuitNames[view.trump] : "not chosen";
-            StatusLine(persian, "Hokm: " + hokm + "     Tricks: " + view.tricksWon[0] + " : " + view.tricksWon[1],
-                _plain, 32, "hokm", hokm == "not chosen" ? "not-chosen" : hokm,
-                "divider", "tricks", "team", Num(1), "colon", Num(view.tricksWon[0]),
-                "divider", "team", Num(2), "colon", Num(view.tricksWon[1]));
+            DrawTrumpAndTricks(view, persian);
             if (view.trick.Length == 0 && view.lastTrick.Length > 0 && view.lastTrickWinner >= 0 && view.lastTrickWinner < 4)
             {
                 string winner = view.lastTrickWinner == view.yourSeat ? "You" :
@@ -161,7 +157,7 @@ namespace Hokmnameh.Unity
                 for (int visual = 0; visual < SuitNames.Length; ++visual)
                 {
                     int suit = persian ? SuitNames.Length - 1 - visual : visual;
-                    if (ActionButton(persian, SuitNames[suit], SuitNames[suit], 54)) trump(suit);
+                    if (TrumpButton(persian, suit)) trump(suit);
                 }
                 GUI.enabled = wasEnabled;
                 GUILayout.EndHorizontal();
@@ -523,6 +519,59 @@ namespace Hokmnameh.Unity
         {
             crop = default;
             return persian && _faLabels != null && _faLabels.TryGetValue(key, out crop);
+        }
+
+        private bool TrumpButton(bool persian, int suit)
+        {
+            string name = SuitNames[suit];
+            bool shaped = TryFa(persian, name, out var crop);
+            bool clicked = GUILayout.Button(new GUIContent("", name), GUILayout.Height(54), GUILayout.ExpandWidth(true));
+            if (Event.current.type != EventType.Repaint) return clicked;
+            var button = GUILayoutUtility.GetLastRect();
+            if (button.width < 12f) return clicked;
+
+            // Both the name and the shape remain visible even with a fallback font.
+            float size = Mathf.Min(20f, button.width * .42f);
+            var symbol = new Rect(button.center.x - size * .5f, button.y + 5f, size, size);
+            var caption = new Rect(button.x, button.y + 26f, button.width, button.height - 28f);
+            Color tint = GUI.enabled ? _plain.normal.textColor : (Color)new Color32(143, 154, 153, 255);
+            DrawSuitChip(symbol, suit, GUI.enabled);
+            if (shaped) PaintFa(caption, crop, tint);
+            else GUI.Label(caption, name, _plain);
+            return clicked;
+        }
+
+        private void DrawTrumpAndTricks(GameSnapshot view, bool persian)
+        {
+            var area = GUILayoutUtility.GetRect(0f, 34f, GUILayout.ExpandWidth(true));
+            if (Event.current.type != EventType.Repaint) return;
+            bool chosen = view.trump >= 0 && view.trump < SuitNames.Length;
+            string name = chosen ? SuitNames[view.trump] : "not chosen";
+            float badgeWidth = area.width * .42f;
+            var badge = new Rect(persian ? area.xMax - badgeWidth : area.x, area.y, badgeWidth, area.height);
+            var tricks = new Rect(persian ? area.x : area.x + badgeWidth, area.y, area.width - badgeWidth, area.height);
+            if (chosen && badge.width >= 75f)
+            {
+                Fill(badge, ActiveSeatBackground);
+                var symbol = new Rect(persian ? badge.xMax - 31f : badge.x + 7f, badge.center.y - 12f, 24f, 24f);
+                DrawSuitChip(symbol, view.trump, true);
+                if (persian) badge.xMax -= 37f;
+                else badge.xMin += 37f;
+            }
+            StatusAt(badge, persian, "Hokm: " + name, chosen ? _turn : _plain,
+                "hokm", chosen ? name : "not-chosen");
+            StatusAt(tricks, persian, "Tricks: " + view.tricksWon[0] + " : " + view.tricksWon[1],
+                _plain, "tricks", "team", Num(1), "colon", Num(view.tricksWon[0]),
+                "divider", "team", Num(2), "colon", Num(view.tricksWon[1]));
+        }
+
+        private void DrawSuitChip(Rect area, int suit, bool enabled)
+        {
+            Fill(area, enabled ? CardPaper : UnavailableCardPaper);
+            float inset = area.width * .13f;
+            var ink = suit == (int)Suit.Hearts || suit == (int)Suit.Diamonds ? _redPaper : _paper;
+            _face.DrawSymbol(new Rect(area.x + inset, area.y + inset, area.width - inset * 2f,
+                area.height - inset * 2f), suit, ink.normal.textColor);
         }
 
         private bool ActionButton(bool persian, string key, string english, int height, string card = null)
