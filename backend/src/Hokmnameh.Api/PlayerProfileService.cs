@@ -41,7 +41,7 @@ public sealed class PlayerProfileService(string connectionString)
 
     private static string ValidateAvatar(string? avatar)
     {
-        if (avatar == null || !Enumerable.Range(1,8).Any(i => avatar == $"avatar-{i:00}"))
+        if (avatar == null || !CosmeticCatalog.Starter.CanSelectStarterAvatar(avatar))
             throw new ArgumentException("Unknown avatar");
         return avatar;
     }

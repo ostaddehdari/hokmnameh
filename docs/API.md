@@ -49,6 +49,18 @@ The fake phone routes are registered only when **both** `ASPNETCORE_ENVIRONMENT=
 
 The source contains an IPPanel Edge pattern transport adapter for future real OTP delivery. It posts to the fixed provider endpoint with one E.164 recipient and the configured sender, pattern code and code-variable name. The API key must be supplied as a secret; no key, sender or pattern is committed. A CI fake HTTP handler checks request structure without sending an SMS. **No public OTP request/verify route is enabled by this adapter alone.** A server-side random challenge, delivery rate/cost controls, secure settings and live provider acceptance still gate public activation.
 
+## Cosmetic catalog (S08-W01-T02)
+
+- `GET /api/v1/catalog/cosmetics` is read-only and public. It returns a
+  `revision` and `items` with `id`, `kind`, `assetKey`, `starterSelectable`,
+  `availableFrom` and `availableUntil`. Availability starts inclusively and
+  ends exclusively in UTC; a null boundary is unbounded.
+- The initial revision lists only the eight existing starter avatars, with the
+  same exact IDs accepted by profile writes. No paid items, prices, user
+  inventory, gameplay effects or purchase operations are exposed. Listing
+  future time-limited card backs or tables will not itself grant ownership or
+  allow the profile API to equip them.
+
 ## Rooms
 
 - `POST /api/v1/rooms`, header `Authorization: Bearer <token>`, JSON `{ "mode": "free" }` -> `{ room, seat }` (seat 0). Every room includes immutable `rulesetVersion`; it is captured at match creation and cannot change for that active match. Other supported mode: `practice` automatically assigns three heuristic bots.

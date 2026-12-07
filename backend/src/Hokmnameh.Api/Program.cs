@@ -220,6 +220,9 @@ api.MapDelete("/api/v1/identity/sessions/{sessionId:guid}", async (Guid sessionI
         Results.NoContent() : Results.NotFound();
 }).RequireRateLimiting("authenticated-command");
 
+api.MapGet("/api/v1/catalog/cosmetics", () =>
+    TypedResults.Ok(CosmeticCatalog.Starter.AvailableAt(DateTimeOffset.UtcNow)));
+
 api.MapGet("/api/v1/profile/progress", async (HttpRequest req, AuthService auth,
     XpLedger progress, CancellationToken ct) =>
 {
