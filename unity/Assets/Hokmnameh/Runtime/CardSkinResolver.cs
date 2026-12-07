@@ -39,6 +39,25 @@ namespace Hokmnameh.Unity
         }
     }
 
+    // One small alpha mask shared by lobby headers and the uniform card backs.
+    internal static class HokmOrnament
+    {
+        private static Texture2D _rosette;
+        private static bool _loaded;
+        public static Texture2D Rosette
+        {
+            get
+            {
+                if (!_loaded)
+                {
+                    _rosette = Resources.Load<Texture2D>("Hokmnameh/HokmRosette");
+                    _loaded = true;
+                }
+                return _rosette;
+            }
+        }
+    }
+
     internal static class CardBackPainter
     {
         // All callers draw the same back; the painter cannot tell one card from another.
@@ -52,8 +71,18 @@ namespace Hokmnameh.Unity
                 Fill(new Rect(rect.x + 9, rect.center.y - 1, rect.width - 18, 2), palette.Inlay);
             else if (rect.width >= 14f && rect.height >= 18f)
             {
-                Fill(new Rect(rect.center.x - 3, rect.center.y - 1, 6, 2), palette.Inlay);
-                Fill(new Rect(rect.center.x - 1, rect.center.y - 3, 2, 6), palette.Inlay);
+                var inlay = HokmOrnament.Rosette;
+                if (inlay != null)
+                {
+                    float size = Mathf.Min(rect.width - 6f, rect.height * .44f);
+                    GUI.color = palette.Inlay;
+                    GUI.DrawTexture(new Rect(rect.center.x - size / 2f, rect.center.y - size / 2f, size, size), inlay);
+                }
+                else
+                {
+                    Fill(new Rect(rect.center.x - 3, rect.center.y - 1, 6, 2), palette.Inlay);
+                    Fill(new Rect(rect.center.x - 1, rect.center.y - 3, 2, 6), palette.Inlay);
+                }
             }
             GUI.color = previous;
         }

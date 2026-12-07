@@ -402,8 +402,25 @@ namespace Hokmnameh.Unity
 
         private void Title(RectTransform page, string heading, string subheading)
         {
-            Label(Place(page, "Heading", .05f, .85f, .95f, .98f), heading, Brass, 72, FontStyle.Bold);
+            var ornament = HokmOrnament.Rosette;
+            float margin = ornament != null ? .16f : .05f;
+            Label(Place(page, "Heading", margin, .85f, 1f - margin, .98f), heading, Brass, 72, FontStyle.Bold);
             Label(Place(page, "Subheading", .05f, .79f, .95f, .85f), subheading, Paper, 32);
+            if (ornament == null) return;
+            AddRosette(Place(page, "Left title ornament", .055f, .88f, .135f, .95f), ornament);
+            AddRosette(Place(page, "Right title ornament", .865f, .88f, .945f, .95f), ornament);
+        }
+
+        private static void AddRosette(RectTransform boundary, Texture2D texture)
+        {
+            var node = Place(boundary, "Tilework medallion", 0, 0, 1, 1);
+            var image = node.gameObject.AddComponent<RawImage>();
+            image.texture = texture;
+            image.color = Brass;
+            image.raycastTarget = false;
+            var fit = node.gameObject.AddComponent<AspectRatioFitter>();
+            fit.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+            fit.aspectRatio = 1f;
         }
 
         private void ApplySafeArea()
