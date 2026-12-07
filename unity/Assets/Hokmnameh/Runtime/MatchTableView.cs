@@ -46,6 +46,7 @@ namespace Hokmnameh.Unity
         private int _reviewCurrentTrick, _reviewPreviousTrick;
 
         private readonly DealAnimationController _deal = new DealAnimationController();
+        private readonly ClassicCardFace _face = new ClassicCardFace();
         private readonly MatchStatusFa _statusFa = new MatchStatusFa();
         private int _selected = -1;
         private TurnStamp _selectionTurn;
@@ -76,6 +77,7 @@ namespace Hokmnameh.Unity
         {
             if (_felt != null) UnityEngine.Object.Destroy(_felt);
             _felt = null;
+            _face.Release();
         }
 
         public void Reset()
@@ -204,7 +206,7 @@ namespace Hokmnameh.Unity
                         if (card == _selected) Fill(rect, WinnerOutline);
                         var face = new Rect(rect.x + 3, rect.y + 3, Mathf.Max(0, rect.width - 6), rect.height - 6);
                         Fill(face, playing && !isLegal ? UnavailableCardPaper : CardPaper);
-                        GUI.Label(face, CardText(card), IsRedSuit(card) ? _redPaper : _paper);
+                        _face.Draw(face, card, _paper, _redPaper);
                     }
                 }
                 GUILayout.EndHorizontal();
@@ -327,7 +329,7 @@ namespace Hokmnameh.Unity
                         Fill(face, played.Seat == entry.Winner ? WinnerOutline : TableShadow);
                         var inset = new Rect(face.x + 3f, face.y + 3f, face.width - 6f, face.height - 6f);
                         Fill(inset, CardPaper);
-                        GUI.Label(inset, CardText(played.Card), IsRedSuit(played.Card) ? _redPaper : _paper);
+                        _face.Draw(inset, played.Card, _paper, _redPaper);
                     }
                     GUILayout.EndVertical();
                 }
@@ -451,7 +453,7 @@ namespace Hokmnameh.Unity
                     if (showLast && played.seat == s.lastTrickWinner)
                         Fill(new Rect(card.x - 3, card.y - 3, card.width + 6, card.height + 6), WinnerOutline);
                     Fill(card, CardPaper);
-                    GUI.Label(card, CardText(played.card), IsRedSuit(played.card) ? _redPaper : _paper);
+                    _face.Draw(card, played.card, _paper, _redPaper);
                 }
             }
         }
@@ -602,12 +604,6 @@ namespace Hokmnameh.Unity
             GUI.color = tint;
             GUI.DrawTexture(area, Texture2D.whiteTexture);
             GUI.color = previous;
-        }
-
-        private static bool IsRedSuit(int card)
-        {
-            int suit = HokmGame.SuitOf(card);
-            return suit == (int)Suit.Hearts || suit == (int)Suit.Diamonds;
         }
 
         private static string CardText(int card)
