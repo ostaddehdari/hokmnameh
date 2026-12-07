@@ -49,7 +49,7 @@ Classic 4-player Hokm is frozen as `iranian-hokm-classic-v1`: seats (0,2) vs (1,
 
 - Unlimited free practice, casual and ranked entry. No coin admission fee.
 - Practice bots never mint coins. XP awards are future economy work, not yet implemented.
-- No free text inside a match; later allow vetted preset emotes subject to anti-signal design.
+- No free text inside a match. `GET /api/v1/catalog/table-reactions` is read-only metadata: stable IDs, bilingual labels and fixed glyphs, with `deliveryEnabled: false`. There is no send route, room event or bot trigger. A future delivery path must validate exact IDs against the server catalog, reject bot senders and client-supplied content, and apply the separate room/anti-signaling policy before enabling delivery.
 - Ranked allows solo/duo; prefer same-type matchmaking. No ranked engine in v0.1.
 - Ranked seasonal structure must support three-month seasons.
 - Sponsor skins never influence rules/MMR.
