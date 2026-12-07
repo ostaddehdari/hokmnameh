@@ -173,8 +173,8 @@ namespace Hokmnameh.Unity
                         float start = (order * count + card) * .028f;
                         if (time < start || time >= start + .33f) continue;
                         float travel = Mathf.SmoothStep(0f, 1f, (time - start) / .33f);
-                        var end = new Vector2(table.x + target.x * table.width + (card - count * .5f) * 3f,
-                            table.y + target.y * table.height);
+                        var end = MatchTableView.ProjectTablePoint(table, target);
+                        end.x += (card - (count - 1) * .5f) * 3f;
                         var point = Vector2.Lerp(table.center, end, travel);
                         CardBackPainter.Draw(new Rect(point.x - 9f, point.y - 13f, 18f, 26f), back);
                     }
