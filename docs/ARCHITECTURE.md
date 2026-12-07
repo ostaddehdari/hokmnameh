@@ -97,3 +97,14 @@ first opened after the initial deal or already showing public play does not repl
 old deals. Reduced motion, speed changes, Skip and slow frames affect presentation
 only; hands, live deadlines and legal commands always use the latest authoritative
 snapshot. This change does not add a shuffle or cut-confirmation animation.
+
+## Royal Legacy award planning (S08-W03-T01)
+
+The internal award planner accepts only an authoritative final ranked outcome and a
+focus snapshot taken at MatchStarted. For an eligible winning account from the four
+original humans, it proposes at most one not-yet-owned piece in the locked collection
+revision, in published order without randomness. It cannot grant currency, transfer
+pieces, accept client results, or publish a catalog. Collection publication and
+participation thresholds are not selected here. The future adjudication adapter must
+commit unique match/player and player/piece records atomically before issuing any
+reward, keep historical revisions, and handle review reversals as explicit compensation.
