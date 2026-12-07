@@ -450,7 +450,8 @@ namespace Hokmnameh.Unity
             if (!string.IsNullOrEmpty(commitment))
                 GUILayout.Label("Round commitment: " + commitment.Substring(0, Math.Min(12, commitment.Length)), _body);
             bool canCut = _mode == Mode.Host ? _host?.CanCut == true : _client?.CanCut == true;
-            _cutView.Draw("lan:" + commitment, canCut && localSeat == cutSeat, localSeat == cutSeat, _body, SendLanCut, _cardSkins.Back);
+            _cutView.Draw("lan:" + commitment, canCut && localSeat == cutSeat, localSeat == cutSeat, _body, SendLanCut, _cardSkins.Back,
+                _lobby?.UsesPersian == true);
         }
 
         private void SendLanCut(int index)
@@ -550,7 +551,7 @@ namespace Hokmnameh.Unity
                 {
                     var state = _online.State;
                     _cutView.Draw("online:" + _online.InviteCode + ":" + state.stateVersion, _online.CanCut,
-                        state.isYourCut, _body, _online.Cut, _cardSkins.Back);
+                        state.isYourCut, _body, _online.Cut, _cardSkins.Back, _lobby?.UsesPersian == true);
                 }
                 if (room?.mode == "practice") DrawAcademyControls();
                 // Once seated, leave the profile/identity editor in the lobby so
