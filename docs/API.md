@@ -66,6 +66,16 @@ The source contains an IPPanel Edge pattern transport adapter for future real OT
   successful but empty catalog prevents switching without changing the saved
   avatar. Only the existing profile write can save a new avatar.
 
+## Recent online Academy rounds (S06-W03-T03)
+
+- `GET /api/v1/academy/recent-rounds` requires a bearer and returns
+  `{ rounds: [{ completedAt, won, xp }] }` for at most 20 of the account's
+  most recent recorded practice rounds within 30 days, newest first. XP is
+  the actual award on that round, or zero. The response is private and not
+  cacheable, with no account, match or opponent identifiers, cards, or replay.
+- The Unity online profile displays this history on demand. A server without
+  the route shows an unavailable state, not an empty or fabricated result.
+
 ## Rooms
 
 - `POST /api/v1/rooms`, header `Authorization: Bearer <token>`, JSON `{ "mode": "free" }` -> `{ room, seat }` (seat 0). Every room includes immutable `rulesetVersion`; it is captured at match creation and cannot change for that active match. Other supported mode: `practice` automatically assigns three heuristic bots.

@@ -22,6 +22,8 @@ namespace Hokmnameh.Unity
     [Serializable] public sealed class OnlineProfile { public string accountId; public string nickname; public string avatarId; public long version; public long nicknameVersion; }
     [Serializable] public sealed class ProfileUpdate { public string nickname; public string avatarId; }
     [Serializable] public sealed class OnlineAcademy { public long completedRounds; public long practiceXp; public bool starterClaimed; public int starterCredit; }
+    [Serializable] public sealed class OnlineAcademyRound { public string completedAt; public bool won; public int xp; }
+    [Serializable] public sealed class OnlineAcademyHistory { public OnlineAcademyRound[] rounds; }
     [Serializable] public sealed class OnlineProgress { public string accountId; public long xp; public int level; }
     [Serializable] public sealed class OnlineReputation { public int score; public long version; }
     [Serializable] public sealed class OnlineBehaviorIncident { public string matchId; public long eventSequence; public string happenedAt; public string category; public bool appealRequested; }
@@ -60,6 +62,10 @@ namespace Hokmnameh.Unity
         public OnlineProgress Progress { get; private set; }
         public OnlineAcademy Academy { get; private set; }
         public bool AcademyClaimPending { get; private set; }
+        internal OnlineAcademyHistory AcademyHistory { get; private set; }
+        internal bool AcademyHistoryPending { get; private set; }
+        internal bool AcademyHistoryUnavailable { get; private set; }
+        private int _academyHistoryGeneration;
         private int _academyGeneration;
         public OnlineReputation Reputation { get; private set; }
         public OnlineBehaviorReview BehaviorReview { get; private set; }
@@ -105,6 +111,28 @@ namespace Hokmnameh.Unity
             }
             _deviceId = saved;
         }
+        internal void RefreshAcademyHistory()
+        {
+            if (_stopped || AcademyHistoryPending || Profile == null || string.IsNullOrEmpty(_token)) return;
+            int requestGeneration = _academyHistoryGeneration;
+            AcademyHistoryPending = true;
+            AcademyHistoryUnavailable = false;
+            _runner.StartCoroutine(Request("GET", "/api/v1/academy/recent-rounds", null, data =>
+            {
+                if (requestGeneration != _academyHistoryGeneration) return;
+                var history = JsonUtility.FromJson<OnlineAcademyHistory>(data);
+                if (history?.rounds == null || history.rounds.Length > 20)
+                    throw new FormatException("Invalid academy history");
+                AcademyHistory = history;
+                AcademyHistoryPending = false;
+            }, null, () =>
+            {
+                if (requestGeneration != _academyHistoryGeneration) return;
+                AcademyHistoryPending = false;
+                AcademyHistoryUnavailable = true;
+            }, quiet: true));
+        }
+
         public void RequestDevPhone(string phone)
         {
             if (_stopped) return;
@@ -170,6 +198,8 @@ namespace Hokmnameh.Unity
             _phoneChallenge = null;
             _hudRefresh.Reset();
             Profile = null; Progress = null; Reputation = null; ResetAcademy();
+            _academyHistoryGeneration++;
+            AcademyHistory = null; AcademyHistoryPending = false; AcademyHistoryUnavailable = false;
             _accountId = identity.accountId;
             _token = identity.accessToken;
             Status = status;
@@ -505,7 +535,7 @@ namespace Hokmnameh.Unity
             return true;
         }
         private IEnumerator Request(string method, string path, string json, Action<string> onSuccess,
-            string ifMatch = null, Action onFailure = null)
+            string ifMatch = null, Action onFailure = null, bool quiet = false)
         {
             using (var request = new UnityWebRequest(_baseUrl + path, method))
             {
@@ -525,7 +555,7 @@ namespace Hokmnameh.Unity
                 if (_stopped) yield break;
                 if (request.result != UnityWebRequest.Result.Success)
                 {
-                    Status = "HTTP " + request.responseCode + " " + request.error;
+                    if (!quiet) Status = "HTTP " + request.responseCode + " " + request.error;
                     onFailure?.Invoke();
                 }
                 else
@@ -533,7 +563,7 @@ namespace Hokmnameh.Unity
                     try { if (!_stopped) onSuccess?.Invoke(request.downloadHandler.text); }
                     catch (Exception e)
                     {
-                        Status = "Invalid server response: " + e.Message;
+                        if (!quiet) Status = "Invalid server response: " + e.Message;
                         onFailure?.Invoke();
                     }
                 }

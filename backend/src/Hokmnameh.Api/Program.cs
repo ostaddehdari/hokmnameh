@@ -240,6 +240,15 @@ api.MapGet("/api/v1/academy/progress", async (HttpRequest req, AuthService auth,
     return Results.Ok(await academy.ReadAsync(identity.AccountId, ct));
 }).RequireRateLimiting("authenticated-command");
 
+api.MapGet("/api/v1/academy/recent-rounds", async (HttpContext context, AuthService auth,
+    AcademyProgress academy, CancellationToken ct) =>
+{
+    context.Response.Headers.CacheControl = "private, no-store";
+    var identity = await auth.ValidateAsync(context.Request, ct);
+    if (identity == null) return Results.Unauthorized();
+    return Results.Ok(await academy.ReadRecentRoundsAsync(identity.AccountId, ct));
+}).RequireRateLimiting("authenticated-command");
+
 api.MapPost("/api/v1/academy/starter-credit/claim", async (HttpRequest req, AuthService auth,
     AcademyProgress academy, CancellationToken ct) =>
 {

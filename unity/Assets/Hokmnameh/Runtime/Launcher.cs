@@ -31,6 +31,7 @@ namespace Hokmnameh.Unity
         private readonly CutInteractionController _cutView = new CutInteractionController();
         private bool _confirmLeave;
         private bool _showBehavior;
+        private bool _showAcademyHistory;
         private string _error = "";
         private string _nickname = "";
         private int _avatarChoice = 1;
@@ -371,6 +372,7 @@ namespace Hokmnameh.Unity
             DrawAcademyControls();
             if (profile != null)
             {
+                DrawAcademyHistory();
                 if (GUILayout.Button(_showBehavior ? "Hide behavior review" : "View behavior review", GUILayout.Height(40)))
                 {
                     _showBehavior = !_showBehavior;
@@ -393,6 +395,36 @@ namespace Hokmnameh.Unity
             if (GUILayout.Button("Join room by code", GUILayout.Height(44))) _online.Join(_inviteCode);
             GUI.enabled = true;
         }
+        private void DrawAcademyHistory()
+        {
+            if (GUILayout.Button(_showAcademyHistory ? "Hide practice history" : "Recent practice rounds",
+                GUILayout.Height(40)))
+            {
+                _showAcademyHistory = !_showAcademyHistory;
+                if (_showAcademyHistory) _online.RefreshAcademyHistory();
+            }
+            if (!_showAcademyHistory) return;
+            if (_online.AcademyHistoryPending)
+                GUILayout.Label("Loading online practice history…", _body);
+            else if (_online.AcademyHistoryUnavailable)
+            {
+                GUILayout.Label("Practice history is unavailable.", _body);
+                if (GUILayout.Button("Retry history", GUILayout.Height(36))) _online.RefreshAcademyHistory();
+            }
+            else if (_online.AcademyHistory?.rounds is { } rounds)
+            {
+                if (rounds.Length == 0) GUILayout.Label("No completed online practice rounds in the last 30 days.", _body);
+                foreach (var round in rounds)
+                {
+                    if (round == null || round.xp < 0 ||
+                        !DateTimeOffset.TryParse(round.completedAt, System.Globalization.CultureInfo.InvariantCulture,
+                            System.Globalization.DateTimeStyles.AssumeUniversal, out var completed)) continue;
+                    GUILayout.Label(completed.ToLocalTime().ToString("yyyy-MM-dd HH:mm") + "   "
+                        + (round.won ? "Won" : "Lost") + "   XP: " + round.xp, _body);
+                }
+            }
+        }
+
         private void DrawAcademyControls()
         {
             if (_online?.Academy != null)
@@ -480,6 +512,7 @@ namespace Hokmnameh.Unity
             _phoneNumber = ""; _verificationCode = "";
             _lanJoinCode = ""; _confirmLeave = false; _cutView.Reset();
             _showBehavior = false;
+            _showAcademyHistory = false;
             _seenProfileVersion = 0;
             _seenNicknameVersion = 0;
             _avatarEdited = false;
