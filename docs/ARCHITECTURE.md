@@ -70,3 +70,13 @@ entire roster was Ready, never splitting a Duo. No player-facing endpoint or mat
 A future authenticated queue adapter must durably commit transitions using reservation/fence/revision,
 ensure exclusive claims, and atomically distinguish pre-handoff expiry from allocator-owned return.
 The live timeout value and acceptance are not implied by this implementation.
+
+## Internal ranked queue admission (S07-W04-T01/T02/T03)
+
+Only Solo and explicitly accepted two-human parties can produce the internal ranked tickets.
+Leader invite and recipient acceptance are separate actions; stale invite/party versions cannot
+rebind a ticket. A two-person ticket can opt into mixed matches only with consent from both
+accounts. Admission takes authoritative session, reputation, suspension, skill and participation
+facts and cannot take commercial inputs. It does not publish an endpoint, start a match, or send
+invitations. To activate it, the durable queue adapter must bind an active ticket to the party
+version, revalidate eligibility at reservation time, and enforce exclusive account claims.

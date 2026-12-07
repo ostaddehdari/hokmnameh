@@ -66,7 +66,7 @@ internal sealed class RankedSkillQuality
     }
 
     private static double Square(double value) => value * value;
-    private static bool Valid(RankedSkill skill) =>
+    internal static bool Valid(RankedSkill skill) =>
         double.IsFinite(skill.Mean) && Math.Abs(skill.Mean) <= MaxMagnitude &&
         double.IsFinite(skill.Uncertainty) && skill.Uncertainty > 0d && skill.Uncertainty <= MaxMagnitude;
 
