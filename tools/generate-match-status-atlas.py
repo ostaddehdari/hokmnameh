@@ -22,17 +22,60 @@ LABELS = {
 DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 LABELS.update({f"n{i}": str(i).translate(DIGITS) for i in range(32)})
 
-def build(font_path: Path, output: Path) -> None:
+LAN_LABELS = {
+    "close-title": "میز محلی بسته شود؟",
+    "everyone-disconnects": "اتصال همه بازیکنان این میز قطع می‌شود.",
+    "no-host-transfer": "این میز به میزبان دیگری منتقل نمی‌شود.",
+    "keep-playing": "ادامه بازی",
+    "close-everyone": "بستن میز برای همه",
+    "connection-ended": "اتصال میز محلی پایان یافت",
+    "join-failed": "اتصال به میز محلی برقرار نشد",
+    "new-table": "برای ادامه، میز محلی تازه‌ای بسازید یا به آن بپیوندید.",
+    "check-wifi": "شبکه وای‌فای و نشانی میزبان را بررسی کنید.",
+    "ask-code": "کد خصوصی صندلی خود را از میزبان بگیرید.",
+    "local-options": "تنظیمات بازی محلی",
+    "back-tables": "بازگشت به زمین‌ها",
+    "back-menu": "بازگشت به منو",
+    "no-rewards": "بازی محلی امتیاز تجربه، سکه یا رتبه آنلاین ندارد.",
+    "host-game": "میزبان بازی محلی، چهار نفر",
+    "join-game": "پیوستن به میز محلی",
+    "host-address": "نشانی محلی دستگاه میزبان",
+    "private-seat-code": "کد خصوصی صندلی از میزبان",
+    "hotspot-hint": "به وای‌فای میزبان وصل شوید و نشانی محلی را وارد کنید.",
+    "invalid-address": "نشانی معتبر محلی میزبان را وارد کنید.",
+    "invalid-code": "کد خصوصی ۳۲ کاراکتری صندلی را وارد کنید.",
+    "host-start-failed": "میز محلی باز نشد؛ تنظیمات شبکه را بررسی کنید.",
+    "join-start-failed": "شروع اتصال ناموفق بود؛ دوباره تلاش کنید.",
+}
+
+def build(font_path: Path, output: Path, labels=LABELS, basename="MatchStatusFa", font_size=40, dense=False) -> None:
     if not features.check("raqm"):
         raise SystemExit("Pillow libraqm is required for Persian shaping")
-    font = ImageFont.truetype(str(font_path), 40, layout_engine=ImageFont.Layout.RAQM)
+    font = ImageFont.truetype(str(font_path), font_size, layout_engine=ImageFont.Layout.RAQM)
     width, max_height, pad = 1024, 1024, 6
     atlas = Image.new("RGBA", (width, max_height))
     draw = ImageDraw.Draw(atlas)
     x = y = pad
     row_height = 0
     entries = []
-    for key, label in LABELS.items():
+    ordered = list(labels.items())
+    if dense:
+        # First-fit decreasing shelves reduce unused space for long UI sentences.
+        def cell_width(item):
+            b = draw.textbbox((0, 0), item[1], font=font, direction="rtl", language="fa")
+            return b[2] - b[0] + 4 + pad
+        shelves = []
+        for item in sorted(ordered, key=cell_width, reverse=True):
+            needed = cell_width(item)
+            for shelf in shelves:
+                if shelf[0] + needed <= width - pad:
+                    shelf[0] += needed
+                    shelf[1].append(item)
+                    break
+            else:
+                shelves.append([needed, [item]])
+        ordered = [item for _, shelf in shelves for item in shelf]
+    for key, label in ordered:
         measure = draw.textbbox((0, 0), label, font=font, direction="rtl", language="fa")
         w, h = measure[2] - measure[0] + 4, measure[3] - measure[1] + 4
         if x + w + pad > width:
@@ -48,9 +91,9 @@ def build(font_path: Path, output: Path) -> None:
     height = 1 << (used - 1).bit_length()
     atlas = atlas.crop((0, 0, width, height))
     output.mkdir(parents=True, exist_ok=True)
-    atlas.save(output / "MatchStatusFa.png", optimize=True)
+    atlas.save(output / (basename + ".png"), optimize=True)
     # Unity texture UV origin is bottom-left, unlike Pillow.
-    (output / "MatchStatusFaRects.txt").write_text(
+    (output / (basename + "Rects.txt")).write_text(
         "".join(f"{key}|{x}|{height-y-h}|{w}|{h}\n" for key, x, y, w, h in entries),
         encoding="utf-8",
     )
@@ -60,5 +103,9 @@ if __name__ == "__main__":
     parser.add_argument("--font", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path(
         "unity/Assets/Hokmnameh/Resources/Hokmnameh"))
+    parser.add_argument("--atlas", choices=("match", "lan"), default="match")
     args = parser.parse_args()
-    build(args.font, args.output)
+    if args.atlas == "lan":
+        build(args.font, args.output, LAN_LABELS, "LanExitFa", font_size=32, dense=True)
+    else:
+        build(args.font, args.output)
