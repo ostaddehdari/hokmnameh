@@ -59,3 +59,14 @@ Classic 4-player Hokm is frozen as `iranian-hokm-classic-v1`: seats (0,2) vs (1,
 ## Dependency minimization
 
 Use .NET SDK APIs where possible, Npgsql only for DB, Unity built-in UI/socket networking for the prototype. Do not integrate a paid networking asset or an AI inference API before functional LAN/online smoke tests.
+
+## Internal ranked Ready transition (S07-W06-T02/T03)
+
+The immutable Ready model freezes the admitted ticket/seat mapping and takes a server-provided
+UTC deadline, reservation ID and fencing value. Both Duo members must answer independently. Only
+four affirmative receipts before expiry are eligible for the existing prepared-allocation handoff.
+On decline or expiry, the return projection preserves original enqueue time for tickets whose
+entire roster was Ready, never splitting a Duo. No player-facing endpoint or match start is added.
+A future authenticated queue adapter must durably commit transitions using reservation/fence/revision,
+ensure exclusive claims, and atomically distinguish pre-handoff expiry from allocator-owned return.
+The live timeout value and acceptance are not implied by this implementation.
