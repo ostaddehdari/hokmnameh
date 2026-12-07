@@ -83,21 +83,22 @@ namespace Hokmnameh.Unity
         public bool AwaitingRoomState => !string.IsNullOrEmpty(_roomId) &&
             (_waitingForSnapshot || (!HasLiveSocket && !HasRecentHttpSnapshot));
         public bool IsCutPending => State?.room?.cutPhase == "CUT_PENDING";
-        public string PhaseClockLabel
+        internal enum LinkState { NoRoom, Synchronizing, Live, HttpFallback, Reconnecting }
+
+        internal int? RemainingPhaseSeconds
         {
             get
             {
-                if (AwaitingRoomState || !_phaseDeadlineUtc.HasValue) return "";
+                if (AwaitingRoomState || !_phaseDeadlineUtc.HasValue) return null;
                 double left = (_phaseDeadlineUtc.Value - DateTimeOffset.UtcNow).TotalSeconds;
-                return (IsCutPending ? "Cut time" : "Turn time") + " (approx.): " +
-                    Math.Max(0, Math.Ceiling(left)).ToString(CultureInfo.InvariantCulture) + " s";
+                return (int)Math.Min(int.MaxValue, Math.Max(0, Math.Ceiling(left)));
             }
         }
-        public string TransportStatus => string.IsNullOrEmpty(_roomId) ? "No room" :
-            _waitingForSnapshot ? "Synchronizing room..." :
-            HasLiveSocket ? "Live WebSocket" :
-            HasRecentHttpSnapshot ? "Connected via HTTP | WebSocket retrying" :
-            "Reconnecting | Moves paused";
+
+        internal LinkState Connection => string.IsNullOrEmpty(_roomId) ? LinkState.NoRoom :
+            _waitingForSnapshot ? LinkState.Synchronizing :
+            HasLiveSocket ? LinkState.Live :
+            HasRecentHttpSnapshot ? LinkState.HttpFallback : LinkState.Reconnecting;
         public OnlineClient(MonoBehaviour runner, string baseUrl)
         {
             _runner = runner; _baseUrl = baseUrl.TrimEnd('/');

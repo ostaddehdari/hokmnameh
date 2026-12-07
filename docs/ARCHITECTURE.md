@@ -139,3 +139,12 @@ The private hand keeps exactly the same legal-card checks and confirmation actio
 with high-contrast suit colors, muted unavailable cards and a gold selection border.
 No backend, card IDs, RNG, rewards, or snapshot contract change. Editor/device
 visual and touch acceptance is still pending.
+
+## Unity online connection display (S04-W02-T03)
+
+The match shows live, HTTP fallback, or paused/synchronizing status next to
+the active table rather than below the hand. The approximate cut/turn countdown
+uses the latest received deadline and is hidden when room authority is stale.
+Persian and English share the same state and no server deadline, command gate,
+seat assignment, or reconnection behavior changes. Editor/device acceptance
+remains pending.
