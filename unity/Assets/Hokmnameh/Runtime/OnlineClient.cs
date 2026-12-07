@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using Hokmnameh.Core;
@@ -54,6 +55,8 @@ namespace Hokmnameh.Unity
         private float _lastHudRefresh = -30f;
         public string Status { get; private set; } = "Not signed in";
         public OnlineProfile Profile { get; private set; }
+        private bool _starterCatalogRequested;
+        internal IReadOnlyList<int> StarterAvatars { get; private set; } = StarterAvatarCatalog.Bundled;
         public OnlineProgress Progress { get; private set; }
         public OnlineAcademy Academy { get; private set; }
         public bool AcademyClaimPending { get; private set; }
@@ -211,10 +214,29 @@ namespace Hokmnameh.Unity
                         string.IsNullOrWhiteSpace(profile.avatarId))
                         throw new FormatException("Profile response is incomplete");
                     Profile = profile;
+                    if (!_starterCatalogRequested)
+                    {
+                        _starterCatalogRequested = true;
+                        _runner.StartCoroutine(LoadStarterAvatars());
+                    }
                     onReady?.Invoke();
                 },
                 null, onFailure));
         }
+        // Cosmetic metadata is public and optional. A legacy or unavailable API leaves
+        // the built-in choices intact without overwriting profile status or sending tokens.
+        private IEnumerator LoadStarterAvatars()
+        {
+            using (var request = UnityWebRequest.Get(_baseUrl + "/api/v1/catalog/cosmetics"))
+            {
+                request.timeout = 6;
+                yield return request.SendWebRequest();
+                if (_stopped || request.result != UnityWebRequest.Result.Success) yield break;
+                var choices = StarterAvatarCatalog.Parse(request.downloadHandler.text);
+                if (choices != null) StarterAvatars = choices;
+            }
+        }
+
         public void SaveProfile(string nickname, string avatarId, Action onSaved = null,
             Action onFailure = null)
         {
