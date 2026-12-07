@@ -16,3 +16,13 @@ Next trick|680|183|249|49
 Play again|8|109|215|55
 Back to Academy|344|109|319|55
 Offline practice does not award online XP, coins, or rank.|680|118|311|46
+Deal motion|8|62|151|34
+Reduced|176|55|117|41
+Fast|344|55|100|41
+Normal|512|54|83|42
+Cinematic|680|54|136|42
+Skip|848|62|154|34
+Initial deal · 5|8|12|152|38
+Second deal · 4|176|9|155|41
+Final deal · 4|344|9|139|41
+Cut confirmed|512|12|152|38

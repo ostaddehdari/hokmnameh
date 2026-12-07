@@ -74,6 +74,21 @@ MATCH_LABELS = {
 }
 
 
+# Small fixed labels in two compact rows below the existing three-column match labels.
+MATCH_MOTION_LABELS = {
+    "Deal motion": "حرکت کارت‌ها",
+    "Reduced": "کم‌تحرک",
+    "Fast": "سریع",
+    "Normal": "عادی",
+    "Cinematic": "سینمایی",
+    "Skip": "رد کردن حرکت",
+    "Initial deal · 5": "توزیع ۵ کارت",
+    "Second deal · 4": "۴ کارت دوم",
+    "Final deal · 4": "۴ کارت آخر",
+    "Cut confirmed": "برش تأیید شد",
+}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("font", type=Path)
@@ -90,15 +105,19 @@ def main():
     atlas = Image.new("RGBA", (width, height), (255, 255, 255, 0))
     draw = ImageDraw.Draw(atlas)
     rows = []
-    for i, (key, text) in enumerate(labels.items()):
-        col, row = i % 3, i // 3
-        x, y = col * 336 + 8, row * 68 + 8
-        for size in range(52, 16, -1):
+    cells = [(key, label, i % 3 * 336 + 8, i // 3 * 68 + 8, 320, 55, 52)
+             for i, (key, label) in enumerate(labels.items())]
+    if args.match:
+        motion_top = ((len(labels) + 2) // 3) * 68 + 8
+        cells.extend((key, label, i % 6 * 168 + 8, motion_top + i // 6 * 46, 156, 42, 42)
+                     for i, (key, label) in enumerate(MATCH_MOTION_LABELS.items()))
+    for key, text, x, y, max_w, max_h, max_size in cells:
+        for size in range(max_size, 16, -1):
             font = ImageFont.truetype(str(args.font), size, layout_engine=ImageFont.Layout.RAQM)
             opts = {"font": font, "direction": "rtl", "language": "fa"}
             l, t, r, b = draw.textbbox((0, 0), text, **opts)
             w, h = r - l + 8, b - t + 8
-            if w <= 320 and h <= 55:
+            if w <= max_w and h <= max_h:
                 break
         else:
             raise ValueError(f"Label would exceed its atlas cell: {key}")
