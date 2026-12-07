@@ -124,3 +124,18 @@ The offline-capable Academy menu links to a Persian/English guide to Classic v1:
 match scoring including sweeps. The guide cannot issue game commands; it closes
 back to Academy with focus restored and does not change any rule. Replay and
 visual acceptance remain separate work.
+
+## Persian match status presentation (S06-W03-T01)
+
+The shared Unity match view reads the current seat snapshot for round, team scores,
+trick totals, selected trump, seat counts and the completed-trick and final-result
+labels. Persian is selected through the existing lobby preference. The bounded
+pre-shaped status atlas contains words and Persian numbers 0–31, composed in RTL
+with explicit team numbers; missing/out-of-range crops fall back to the English
+line. No dynamic shaping package or gameplay dependency is introduced. The atlas
+is reproducible using `tools/generate-match-status-atlas.py` with Pillow/libraqm and
+Noto Sans Arabic Regular (SIL OFL 1.1); only rasterized labels are distributed.
+The private hand keeps exactly the same legal-card checks and confirmation action,
+with high-contrast suit colors, muted unavailable cards and a gold selection border.
+No backend, card IDs, RNG, rewards, or snapshot contract change. Editor/device
+visual and touch acceptance is still pending.

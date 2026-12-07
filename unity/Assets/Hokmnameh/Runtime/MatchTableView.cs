@@ -37,6 +37,7 @@ namespace Hokmnameh.Unity
         private bool _showPracticeTricks;
 
         private readonly DealAnimationController _deal = new DealAnimationController();
+        private readonly MatchStatusFa _statusFa = new MatchStatusFa();
         private int _selected = -1;
         private TurnStamp _selectionTurn;
         private GUIStyle _plain, _turn, _paper, _redPaper, _cardButton;
@@ -47,6 +48,7 @@ namespace Hokmnameh.Unity
         private static readonly Color32 TableShadow = new Color32(9, 24, 27, 255);
         private static readonly Color32 ActiveSeatBackground = new Color32(31, 51, 48, 255);
         private static readonly Color32 CardPaper = new Color32(250, 239, 213, 255);
+        private static readonly Color32 UnavailableCardPaper = new Color32(169, 184, 177, 255);
         private static readonly Color32 WinnerOutline = new Color32(255, 202, 97, 255);
         private static readonly string[] SuitNames = { "Spades", "Hearts", "Diamonds", "Clubs" };
         private static readonly string[] SuitMarks = { "♠", "♥", "♦", "♣" };
@@ -86,12 +88,16 @@ namespace Hokmnameh.Unity
             if (!playing || !_selectionTurn.Equals(stamp) || Array.IndexOf(legal, _selected) < 0)
                 ClearSelection();
 
-            GUILayout.Label("Round " + view.round + "     Score " + view.matchPoints[0] + " : " + view.matchPoints[1], _plain,
-                GUILayout.Height(33));
+            StatusLine(persian, "Round " + view.round + "     Score " + view.matchPoints[0] + " : " + view.matchPoints[1],
+                _plain, 33, "round", Num(view.round), "divider", "score", "team", Num(1), "colon",
+                Num(view.matchPoints[0]), "divider", "team", Num(2), "colon", Num(view.matchPoints[1]));
             if (phase == GamePhase.Finished)
             {
-                GUILayout.Label("Team " + (view.winnerTeam + 1) + " wins", heading, GUILayout.Height(60));
-                GUILayout.Label("Final score " + view.matchPoints[0] + " : " + view.matchPoints[1], _plain);
+                StatusLine(persian, "Team " + (view.winnerTeam + 1) + " wins", heading, 60,
+                    "team", Num(view.winnerTeam + 1), "wins");
+                StatusLine(persian, "Final score " + view.matchPoints[0] + " : " + view.matchPoints[1], _plain, 33,
+                    "final-score", "team", Num(1), "colon", Num(view.matchPoints[0]), "divider",
+                    "team", Num(2), "colon", Num(view.matchPoints[1]));
                 if (offlinePractice) DrawPracticeTricks(persian);
                 return;
             }
@@ -102,13 +108,18 @@ namespace Hokmnameh.Unity
                 view.trick.Length != 0 || view.lastTrick.Length != 0, visualNow);
             DrawSeats(GUILayoutUtility.GetRect(0f, 245f, GUILayout.ExpandWidth(true)), view, visualNow, persian);
             var hokm = view.trump >= 0 && view.trump < SuitNames.Length ? SuitNames[view.trump] : "not chosen";
-            GUILayout.Label("Hokm: " + hokm + "     Tricks: " + view.tricksWon[0] + " : " + view.tricksWon[1], _plain,
-                GUILayout.Height(32));
+            StatusLine(persian, "Hokm: " + hokm + "     Tricks: " + view.tricksWon[0] + " : " + view.tricksWon[1],
+                _plain, 32, "hokm", hokm == "not chosen" ? "not-chosen" : hokm,
+                "divider", "tricks", "team", Num(1), "colon", Num(view.tricksWon[0]),
+                "divider", "team", Num(2), "colon", Num(view.tricksWon[1]));
             if (view.trick.Length == 0 && view.lastTrick.Length > 0 && view.lastTrickWinner >= 0 && view.lastTrickWinner < 4)
             {
                 string winner = view.lastTrickWinner == view.yourSeat ? "You" :
                     (view.lastTrickWinner - view.yourSeat + 4) % 4 == 2 ? "Your partner" : "Seat " + (view.lastTrickWinner + 1);
-                GUILayout.Label(winner + " won the last trick", _turn, GUILayout.Height(27));
+                string[] winnerParts = view.lastTrickWinner == view.yourSeat ? new[] { "you", "won-last" } :
+                    (view.lastTrickWinner - view.yourSeat + 4) % 4 == 2 ? new[] { "partner", "won-last" } :
+                    new[] { "seat", Num(view.lastTrickWinner + 1), "won-last" };
+                StatusLine(persian, winner + " won the last trick", _turn, 27, winnerParts);
             }
             bool choosing = phase == GamePhase.ChoosingTrump;
             if (choosing && view.yourSeat == view.hakem)
@@ -143,15 +154,25 @@ namespace Hokmnameh.Unity
                         continue;
                     }
                     int card = view.hand[start + offset];
-                    var previousTint = GUI.backgroundColor;
-                    GUI.backgroundColor = card == _selected ? new Color32(235, 185, 89, 255) : Color.white;
-                    GUI.enabled = wasEnabled && playing && Array.IndexOf(legal, card) >= 0;
-                    if (GUILayout.Button(CardText(card), _cardButton, GUILayout.Height(58), GUILayout.ExpandWidth(true)))
+                    bool isLegal = playing && Array.IndexOf(legal, card) >= 0;
+                    GUI.enabled = wasEnabled && isLegal;
+                    if (GUILayout.Button("", _cardButton, GUILayout.Height(58), GUILayout.ExpandWidth(true)))
                     {
                         _selected = card;
                         _selectionTurn = stamp;
                     }
-                    GUI.enabled = wasEnabled; GUI.backgroundColor = previousTint;
+                    GUI.enabled = wasEnabled;
+                    if (Event.current.type == EventType.Repaint)
+                    {
+                        // Render over the same hit area; selection/authority guards above
+                        // remain unchanged. Muting only illegal cards on the player's turn
+                        // preserves hand readability while other players act.
+                        Rect rect = GUILayoutUtility.GetLastRect();
+                        if (card == _selected) Fill(rect, WinnerOutline);
+                        var face = new Rect(rect.x + 3, rect.y + 3, Mathf.Max(0, rect.width - 6), rect.height - 6);
+                        Fill(face, playing && !isLegal ? UnavailableCardPaper : CardPaper);
+                        GUI.Label(face, CardText(card), IsRedSuit(card) ? _redPaper : _paper);
+                    }
                 }
                 GUILayout.EndHorizontal();
             }
@@ -218,22 +239,27 @@ namespace Hokmnameh.Unity
             if (ActionButton(persian, title, title, 44)) _showPracticeTricks = !_showPracticeTricks;
             if (!_showPracticeTricks) return;
 
-            DrawPracticeRound(_practiceRound, _practiceTrickHighWater, _practiceTricks);
+            DrawPracticeRound(_practiceRound, _practiceTrickHighWater, _practiceTricks, persian);
             if (_previousPracticeRound > 0)
-                DrawPracticeRound(_previousPracticeRound, _previousPracticeTrickCount, _previousPracticeTricks);
+                DrawPracticeRound(_previousPracticeRound, _previousPracticeTrickCount, _previousPracticeTricks, persian);
         }
 
-        private void DrawPracticeRound(int round, int count, ObservedTrick[] tricks)
+        private void DrawPracticeRound(int round, int count, ObservedTrick[] tricks, bool persian)
         {
-            GUILayout.Label("Round " + round + " · Completed tricks", _turn, GUILayout.Height(30));
+            StatusLine(persian, "Round " + round + " · Completed tricks", _turn, 30,
+                "round", Num(round), "completed-tricks");
             if (count == 0)
-                GUILayout.Label("No completed tricks in this round.", _plain, GUILayout.Height(30));
+                StatusLine(persian, "No completed tricks in this round.", _plain, 30, "no-tricks");
             for (int number = count; number > 0; number--)
             {
                 var entry = tricks[number - 1];
                 var label = entry == null ? "Trick " + number + " · Not observed" :
                     "Trick " + number + " · Seat " + (entry.Winner + 1) + " won";
-                GUILayout.Label(label, _plain, GUILayout.Height(28));
+                if (entry == null)
+                    StatusLine(persian, label, _plain, 28, "trick", Num(number), "not-observed");
+                else
+                    StatusLine(persian, label, _plain, 28, "trick", Num(number), "divider",
+                        "seat", Num(entry.Winner + 1), "won");
                 if (entry != null) GUILayout.Label(entry.Cards, _turn, GUILayout.Height(28));
             }
         }
@@ -270,7 +296,16 @@ namespace Hokmnameh.Unity
                     position == 2 ? new Vector2(.5f, .09f) : new Vector2(.82f, .24f);
                 Rect seatLabel = At(table, at, Mathf.Min(150, table.width / 3), 29);
                 if (seat == activeSeat) Fill(seatLabel, ActiveSeatBackground);
-                GUI.Label(seatLabel, label, seat == activeSeat ? _turn : _plain);
+                var seatStyle = seat == activeSeat ? _turn : _plain;
+                if (persian)
+                {
+                    var parts = new List<string>(6) { position == 0 ? "you" : position == 2 ? "partner" : "seat" };
+                    if (position == 1 || position == 3) parts.Add(Num(seat + 1));
+                    if (seat == s.hakem) parts.Add("hakem");
+                    if (seat != s.yourSeat) { parts.Add(Num(s.handCounts[seat])); parts.Add("cards"); }
+                    StatusAt(seatLabel, true, label, seatStyle, parts.ToArray());
+                }
+                else GUI.Label(seatLabel, label, seatStyle);
                 foreach (var played in cards)
                 {
                     if (played.seat != seat) continue;
@@ -379,6 +414,21 @@ namespace Hokmnameh.Unity
             GUI.color = tint;
             GUI.DrawTextureWithTexCoords(dest, _faAtlas, uv);
             GUI.color = previous;
+        }
+
+        private static string Num(int value) => MatchStatusFa.Number(value);
+
+        private void StatusLine(bool persian, string english, GUIStyle style, int height, params string[] parts)
+        {
+            var area = GUILayoutUtility.GetRect(0f, height, GUILayout.ExpandWidth(true));
+            StatusAt(area, persian, english, style, parts);
+        }
+
+        private void StatusAt(Rect area, bool persian, string english, GUIStyle style, params string[] parts)
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            if (!persian || !_statusFa.TryDraw(area, style.normal.textColor, parts))
+                GUI.Label(area, english, style);
         }
 
         private void InitStyles()
