@@ -1,0 +1,6 @@
+router-fallback|6|206|882|44
+copy-address|6|160|723|40
+hotspot-settings|6|118|710|36
+addresses|6|77|620|35
+no-address|632|71|373|41
+refresh|6|30|333|35

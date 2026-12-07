@@ -48,6 +48,15 @@ LAN_LABELS = {
     "join-start-failed": "شروع اتصال ناموفق بود؛ دوباره تلاش کنید.",
 }
 
+DISCOVERY_LABELS = {
+    "addresses": "نشانی‌های محلی میزبان در شبکه وای‌فای مشترک",
+    "no-address": "نشانی محلی سازگار پیدا نشد.",
+    "copy-address": "برای کپی نشانی روی آن بزنید؛ کد صندلی را جداگانه بدهید.",
+    "refresh": "تازه‌سازی نشانی‌های محلی",
+    "hotspot-settings": "نشانی را در تنظیمات وای‌فای یا هات‌اسپات بررسی کنید.",
+    "router-fallback": "در صورت مشکل هات‌اسپات، هر چهار گوشی به یک مودم وصل شوند.",
+}
+
 def build(font_path: Path, output: Path, labels=LABELS, basename="MatchStatusFa", font_size=40, dense=False) -> None:
     if not features.check("raqm"):
         raise SystemExit("Pillow libraqm is required for Persian shaping")
@@ -103,9 +112,11 @@ if __name__ == "__main__":
     parser.add_argument("--font", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path(
         "unity/Assets/Hokmnameh/Resources/Hokmnameh"))
-    parser.add_argument("--atlas", choices=("match", "lan"), default="match")
+    parser.add_argument("--atlas", choices=("match", "lan", "discovery"), default="match")
     args = parser.parse_args()
     if args.atlas == "lan":
         build(args.font, args.output, LAN_LABELS, "LanExitFa", font_size=32, dense=True)
+    elif args.atlas == "discovery":
+        build(args.font, args.output, DISCOVERY_LABELS, "LanDiscoveryFa", font_size=32, dense=True)
     else:
         build(args.font, args.output)

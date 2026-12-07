@@ -7,8 +7,10 @@
 3. From menu **Hokmnameh > Setup Build Scene**, click Play to exercise the same shared rules source with three heuristic bots.
 4. Change build target to Android, set IL2CPP, ARM64, package name, and confirm Android INTERNET permission. Build & Run.
 5. On phone A enable a personal hotspot (no mobile data required for LAN) or connect four phones to the same router. Start `Host local game` on A.
-6. On phones B/C/D join A's hotspot. Enter the host handset's local IPv4 address and the individual private 32-character seat code shared by A; click `Join local game`. Do not share another player's code.
+6. On phones B/C/D join A's hotspot. While waiting for players, A sees a bounded list of local IPv4 candidates (private Wi-Fi/Ethernet addresses first; link-local last). Tap to copy the address on the shared network, then use the separate individual private 32-character seat code shared by A; click `Join local game`. Do not share another player's code.
 7. After all four join, the host announces the E-04 Cut. The authorized seat cuts, the first five cards are distributed, Hakem selects trump, and the remaining two packets of four are dealt before play.
+
+**Address discovery:** the app takes a local interface inventory on host startup or when Refresh is tapped, not on each render frame. It filters loopback, public IPv4, IPv6, down and known tunnel interfaces, deduplicates addresses, and shows at most eight candidates. This is not a reachability check: if the correct address is absent or unreachable, check the hotspot/Wi-Fi settings and use a shared router. Persian/English copy and fallback hints use `LanDiscoveryFa` (regenerate with `--atlas discovery`). No QR, external lookup, automatic pairing or code broadcast is added.
 
 **Hotspot note:** Not all Android devices permit peer-to-peer access between hotspot clients. Some isolate peers or assign gateways differently. Test target handset brands and Android releases before committing to this method. Use a normal Wi-Fi router as a deterministic fallback.
 

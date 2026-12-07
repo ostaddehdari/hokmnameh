@@ -1,7 +1,4 @@
 using System;
-using System.Net;
-using System.Net.NetworkInformation;
-using System.Net.Sockets;
 using Hokmnameh.Core;
 using UnityEngine;
 
@@ -28,6 +25,9 @@ namespace Hokmnameh.Unity
         private LanStart _lanStart;
         private LanMenuError _lanMenuError;
         private readonly MatchStatusFa _lanExitFa = new MatchStatusFa("LanExitFa", 3f);
+        private readonly MatchStatusFa _lanDiscoveryFa = new MatchStatusFa("LanDiscoveryFa", 3f);
+        private string[] _lanHostAddresses = Array.Empty<string>();
+        private bool _refreshLanAddresses;
         private bool _confirmCloseLanTable;
         private bool? _nextLanClosePrompt;
         private OnlineClient _online;
@@ -73,6 +73,12 @@ namespace Hokmnameh.Unity
             ApplyPracticeExit();
             ApplyLanExit();
             ApplyLanStart();
+            if (_refreshLanAddresses)
+            {
+                _refreshLanAddresses = false;
+                if (_mode == Mode.Host && _host != null)
+                    _lanHostAddresses = LanHostAddresses.Read();
+            }
             SyncLobby();
             _host?.Pump();
             _client?.Pump();
@@ -162,6 +168,7 @@ namespace Hokmnameh.Unity
                 {
                     candidate = new LanHost();
                     candidate.Start();
+                    _lanHostAddresses = LanHostAddresses.Read();
                     _host = candidate;
                     _mode = Mode.Host;
                 }
@@ -237,21 +244,44 @@ namespace Hokmnameh.Unity
                 _lanExit = LanExit.Home;
         }
 
-        private void LanLine(string key, string english, GUIStyle style, int height = 34)
+        private void LanLine(string key, string english, GUIStyle style, int height = 34, MatchStatusFa atlas = null)
         {
             var area = GUILayoutUtility.GetRect(0f, height, GUILayout.ExpandWidth(true));
+            var labels = atlas ?? _lanExitFa;
             if (Event.current.type == EventType.Repaint &&
-                !(_lobby?.UsesPersian == true && _lanExitFa.TryDraw(area, style.normal.textColor, key)))
+                !(_lobby?.UsesPersian == true && labels.TryDraw(area, style.normal.textColor, key)))
                 GUI.Label(area, english, style);
         }
 
-        private bool LanButton(string key, string english, int height)
+        private bool LanButton(string key, string english, int height, MatchStatusFa atlas = null)
         {
-            bool localized = _lobby?.UsesPersian == true && _lanExitFa.HasLabel(key);
+            var labels = atlas ?? _lanExitFa;
+            bool localized = _lobby?.UsesPersian == true && labels.HasLabel(key);
             bool pressed = GUILayout.Button(localized ? "" : english, GUILayout.Height(height));
             if (localized && Event.current.type == EventType.Repaint)
-                _lanExitFa.TryDraw(GUILayoutUtility.GetLastRect(), _body.normal.textColor, key);
+                labels.TryDraw(GUILayoutUtility.GetLastRect(), _body.normal.textColor, key);
             return pressed;
+        }
+
+        private void DrawLanHostAddresses()
+        {
+            LanLine("addresses", "Local host addresses (choose one on the shared Wi-Fi)", _body, atlas: _lanDiscoveryFa);
+            if (_lanHostAddresses.Length == 0)
+                LanLine("no-address", "No compatible local address was detected.", _body, atlas: _lanDiscoveryFa);
+            else
+            {
+                LanLine("copy-address", "Tap an address to copy it; share your seat code separately.", _body,
+                    atlas: _lanDiscoveryFa);
+                foreach (string address in _lanHostAddresses)
+                    if (GUILayout.Button(address, GUILayout.Height(42)))
+                        GUIUtility.systemCopyBuffer = address;
+            }
+            if (LanButton("refresh", "Refresh local addresses", 44, _lanDiscoveryFa))
+                _refreshLanAddresses = true;
+            LanLine("hotspot-settings", "If needed, check the host address in hotspot/Wi-Fi settings.", _body,
+                atlas: _lanDiscoveryFa);
+            LanLine("router-fallback", "If hotspot blocks peer access, connect all four phones to one Wi-Fi router.", _body,
+                atlas: _lanDiscoveryFa);
         }
 
         private void StartOnlinePractice(int difficulty)
@@ -360,9 +390,10 @@ namespace Hokmnameh.Unity
                 if (_mode == Mode.Client) GUILayout.Label(_client?.Status + " | Seat " + _client?.Seat, _body);
                 if (_mode == Mode.Host)
                 {
-                    GUILayout.Label(_host?.Status + " | Host IP: " + LocalIp(), _body);
+                    GUILayout.Label(_host?.Status ?? "Local table", _body);
                     if (_host != null && _host.Game.Round == 0 && _host.CutSeat < 0)
                     {
+                        DrawLanHostAddresses();
                         GUILayout.Label("Share each private seat code only with its intended player.", _body);
                         for (int seat = 1; seat < 4; seat++)
                         {
@@ -824,6 +855,7 @@ namespace Hokmnameh.Unity
             _phoneNumber = ""; _verificationCode = "";
             _lanJoinCode = ""; _confirmLeave = false; _cutView.Reset();
             _lanExit = LanExit.None; _lanStart = LanStart.None; _lanMenuError = LanMenuError.None;
+            _lanHostAddresses = Array.Empty<string>(); _refreshLanAddresses = false;
             _confirmCloseLanTable = false; _nextLanClosePrompt = null;
             _showBehavior = false;
             _showAcademyHistory = false;
@@ -834,15 +866,6 @@ namespace Hokmnameh.Unity
             _avatarEdited = false;
             _matchScroll = Vector2.zero; _matchTable.Reset();
             _showLobbyTools = false; _lobby?.OpenHome(); SyncLobby();
-        }
-        private static string LocalIp()
-        {
-            foreach (var network in NetworkInterface.GetAllNetworkInterfaces())
-                foreach (var address in network.GetIPProperties().UnicastAddresses)
-                    if (address.Address.AddressFamily == AddressFamily.InterNetwork &&
-                        !IPAddress.IsLoopback(address.Address) && !address.Address.ToString().StartsWith("169.254"))
-                        return address.Address.ToString();
-            return "Check Android hotspot gateway";
         }
     }
 }
