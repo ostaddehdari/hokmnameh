@@ -3,6 +3,10 @@ namespace Hokmnameh.Api;
 internal enum RankedReadyStatus { Pending, AllReady, Declined, Expired }
 internal enum RankedReadyDecision { Ready, Decline }
 
+// Trusted persisted input for one Ready revision, never a request DTO.
+internal readonly record struct RankedCommittedReadyAnswer(int Revision, Guid AccountId, Guid TicketId,
+    Guid ReceiptId, RankedReadyDecision Decision, DateTimeOffset AnsweredAt);
+
 // Internal transition model. The adapter must supply authenticated account and server time,
 // write transitions with a durable compare-and-swap on reservation/fence/revision, and only
 // hand off the committed revision. This model does not itself claim tickets or allocate rooms.
@@ -107,6 +111,45 @@ internal sealed class RankedReadyCheck
         return new RankedReadyCheck(candidateId, reservationId, serverId, fence, utcNow,
             utcNow + readyWindow, ticketCount == 3,
             members.Select(m => new Seat(m, tickets[m.TicketId].EnqueuedAt)).ToArray());
+    }
+
+    // Rebuild a committed Ready check for a future durable queue adapter. Reuse
+    // the same transition rules as live commands; never trust a stored ready
+    // count, a new ticket snapshot, or an expired row as an allocator proof.
+    // The adapter must supply one atomic read of the frozen reservation and
+    // ordered journal, and use CAS before applying the next transition.
+    internal static RankedReadyCheck RestoreCommitted(Guid candidateId, Guid reservationId, Guid serverId,
+        long fence, RankedLineup frozenLineup, IReadOnlyList<RankedQueueTicket> frozenTickets,
+        DateTimeOffset opened, DateTimeOffset deadline, bool mixedApproved,
+        IReadOnlyList<RankedCommittedReadyAnswer> orderedAnswers, DateTimeOffset? expiredAt,
+        int persistedRevision, RankedReadyStatus persistedStatus)
+    {
+        ArgumentNullException.ThrowIfNull(orderedAnswers);
+        if (deadline.Offset != TimeSpan.Zero || deadline <= opened || orderedAnswers.Count > 4 ||
+            persistedRevision != orderedAnswers.Count + (expiredAt.HasValue ? 1 : 0))
+            throw new InvalidOperationException("Invalid committed Ready journal metadata.");
+
+        var check = Open(candidateId, reservationId, serverId, fence, frozenLineup, frozenTickets,
+            opened, deadline - opened, mixedApproved);
+        foreach (var answer in orderedAnswers)
+        {
+            if (answer.Revision != check.Revision + 1)
+                throw new InvalidOperationException("Non-contiguous committed Ready answer.");
+            check = check.Respond(reservationId, fence, check.Revision, answer.AccountId,
+                answer.TicketId, answer.ReceiptId, answer.Decision, answer.AnsweredAt);
+            if (check.Revision != answer.Revision)
+                throw new InvalidOperationException("Duplicate answer in committed Ready journal.");
+        }
+
+        if (expiredAt is DateTimeOffset expiry)
+        {
+            check = check.ExpireBeforeAllocation(reservationId, fence, check.Revision, expiry);
+            if (check.Status != RankedReadyStatus.Expired)
+                throw new InvalidOperationException("Invalid committed Ready expiry.");
+        }
+        if (check.Revision != persistedRevision || check.Status != persistedStatus)
+            throw new InvalidOperationException("Committed Ready status does not match the journal.");
+        return check;
     }
 
     public RankedReadyCheck Respond(Guid reservationId, long fence, int expectedRevision,

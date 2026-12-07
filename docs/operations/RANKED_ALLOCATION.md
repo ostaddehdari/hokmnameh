@@ -21,3 +21,14 @@ The existing public room endpoints remain free/practice. A future ranked worker 
 - `PendingQueueReturns` is bounded, non-consuming discovery after restart. A trusted queue worker uses the reservation UUID as a deduplication key and restores original tickets and wait history atomically; Duo must stay intact.
 - Only after durable queue acknowledgement may `ConfirmQueueReturn` update to `returned` and release the four active claims, in the same PostgreSQL transaction. The same acknowledgement receipt is safe to retry. A repeated candidate is never assigned a new MatchId.
 - Started-match completion/release, queue persistence, authenticated Ready receipt verification and live E-04 worker activation remain dependent on S07/S02 and S04 recovery. This slice intentionally does not expose ranked creation, grant rewards, delete matches, or activate a public ranked mode.
+
+### Restoring Ready before allocation
+
+The internal Ready model can reconstruct a reservation from its frozen lineup,
+tickets, fence, opening/deadline, ordered committed answers and an optional
+pre-allocation expiry. It replays every revision through the same transition
+rules as live Ready, fails closed if the journal does not match its stored
+status or revision, and does not grant allocation after the deadline.
+Store and load these inputs atomically in the future queue adapter. A live
+queue, CAS persistence, post-handoff recovery, and ranked activation are
+not provided by this restore method. No new migration or endpoint is required.
