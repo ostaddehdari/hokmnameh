@@ -117,7 +117,7 @@ namespace Hokmnameh.Unity
             double visualNow = Time.unscaledTimeAsDouble;
             if (authorityFresh)
                 _deal.Observe(view.round, view.yourSeat, view.dealCursor, view.cutIndex, phase,
-                    view.trick.Length != 0 || view.lastTrick.Length != 0, visualNow);
+                    view.trick.Length != 0 || view.lastTrick.Length != 0, offlinePractice, visualNow);
             else _deal.SuppressMotion();
             DrawSeats(GUILayoutUtility.GetRect(0f, 245f, GUILayout.ExpandWidth(true)), view, visualNow, persian, back);
             var hokm = view.trump >= 0 && view.trump < SuitNames.Length ? SuitNames[view.trump] : "not chosen";

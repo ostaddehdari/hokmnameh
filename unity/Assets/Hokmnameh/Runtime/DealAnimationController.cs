@@ -12,7 +12,8 @@ namespace Hokmnameh.Unity
         private static readonly string[] Stages = { "Initial deal · 5", "Second deal · 4", "Final deal · 4" };
         private static readonly float[] Seconds = { 0f, .26f, .55f, .82f };
         private static readonly float[] CutSeconds = { 0f, .14f, .28f, .42f };
-        private double _cutStart, _cutEnd;
+        private static readonly float[] ShuffleSeconds = { 0f, .18f, .34f, .52f };
+        private double _shuffleStart, _shuffleEnd, _cutStart, _cutEnd;
         private bool _cutPendingSeen;
         private int _skipFrame = -1;
         private readonly double[] _start = new double[3];
@@ -64,6 +65,8 @@ namespace Hokmnameh.Unity
 
         private void ClearTimeline()
         {
+            _shuffleStart = 0;
+            _shuffleEnd = 0;
             _cutStart = 0;
             _cutEnd = 0;
             System.Array.Clear(_start, 0, _start.Length);
@@ -71,7 +74,7 @@ namespace Hokmnameh.Unity
         }
 
         public void Observe(int round, int seat, int cursor, int cutIndex, GamePhase phase,
-            bool publicPlayStarted, double now)
+            bool publicPlayStarted, bool offlinePractice, double now)
         {
             // A pending marker is not a confirmation. It can survive a temporary waiting
             // snapshot, but will be consumed only by the next usable public deal snapshot.
@@ -93,8 +96,10 @@ namespace Hokmnameh.Unity
                 return;
 
             bool newRound = _round != round || _seat != seat;
-            bool showConfirmedCut = _cutPendingSeen && newRound && stage == 0 &&
-                phase == GamePhase.ChoosingTrump && cutIndex >= 1 && cutIndex <= 51;
+            bool sawFirstDeal = newRound && stage == 0 && phase == GamePhase.ChoosingTrump;
+            bool showConfirmedCut = _cutPendingSeen && sawFirstDeal && cutIndex >= 1 && cutIndex <= 51;
+            // Do not play a shuffle for an online/LAN late join that did not see the cut pending.
+            bool showShuffle = showConfirmedCut || (offlinePractice && sawFirstDeal);
             _cutPendingSeen = false;
             if (newRound)
             {
@@ -116,10 +121,16 @@ namespace Hokmnameh.Unity
             double next = _lastStage >= 0 ? System.Math.Max(now, _end[_lastStage]) : now;
             if (_speed > 0 && _skipFrame != Time.frameCount)
             {
+                if (showShuffle)
+                {
+                    _shuffleStart = next;
+                    _shuffleEnd = next + ShuffleSeconds[_speed];
+                    next = _shuffleEnd;
+                }
                 if (showConfirmedCut)
                 {
-                    _cutStart = now;
-                    _cutEnd = now + CutSeconds[_speed];
+                    _cutStart = next;
+                    _cutEnd = next + CutSeconds[_speed];
                     next = _cutEnd;
                 }
                 for (int i = _lastStage + 1; i <= stage; i++)
@@ -135,6 +146,11 @@ namespace Hokmnameh.Unity
         public void Draw(Rect table, int hakem, int ownSeat, double now, GUIStyle text, CardBackPalette back)
         {
             if (hakem < 0 || hakem > 3 || ownSeat < 0 || ownSeat > 3 || _speed <= 0) return;
+            if (now >= _shuffleStart && now < _shuffleEnd)
+            {
+                DrawShuffle(table, (float)((now - _shuffleStart) / (_shuffleEnd - _shuffleStart)), back);
+                return;
+            }
             if (now >= _cutStart && now < _cutEnd)
             {
                 DrawConfirmedCut(table, (float)((now - _cutStart) / (_cutEnd - _cutStart)), text, back);
@@ -163,6 +179,21 @@ namespace Hokmnameh.Unity
                     }
                 }
                 return;
+            }
+        }
+
+        private static void DrawShuffle(Rect table, float time, CardBackPalette back)
+        {
+            // Fixed backs riffle toward center. No card order, cut index, or RNG feeds this cue.
+            var center = table.center;
+            float spread = Mathf.Min(53f, table.width * .14f);
+            for (int i = 0; i < 3; i++)
+            {
+                float t = Mathf.Clamp01((time - i * .12f) / .76f);
+                float slide = spread * (1f - Mathf.SmoothStep(0f, 1f, t));
+                float lift = Mathf.Sin(t * Mathf.PI) * (8f + 2f * i);
+                CardBackPainter.Draw(new Rect(center.x - 16f - slide, center.y - 22f + lift - 2f * i, 32f, 44f), back);
+                CardBackPainter.Draw(new Rect(center.x - 16f + slide, center.y - 22f - lift - 2f * i, 32f, 44f), back);
             }
         }
 
