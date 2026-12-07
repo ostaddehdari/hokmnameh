@@ -11,10 +11,12 @@ namespace Hokmnameh.Unity
     public sealed class Launcher : MonoBehaviour
     {
         private enum Mode { Menu, Practice, Host, Client, Online }
+        private enum PracticeExit { None, Rematch, Academy }
         private Mode _mode;
         private PlayerLobbyView _lobby;
         private bool _showLobbyTools;
         private HokmGame _practice;
+        private PracticeExit _practiceExit;
         private int _practiceDifficulty = HokmBot.Intermediate;
         private static readonly string[] PracticeLevels = { "Beginner", "Intermediate", "Hard" };
         private LanHost _host;
@@ -56,6 +58,7 @@ namespace Hokmnameh.Unity
         }
         private void Update()
         {
+            ApplyPracticeExit();
             SyncLobby();
             _host?.Pump();
             _client?.Pump();
@@ -83,8 +86,36 @@ namespace Hokmnameh.Unity
         private void StartOfflinePractice(int difficulty)
         {
             _practiceDifficulty = Mathf.Clamp(difficulty, HokmBot.Beginner, HokmBot.Hard);
+            _practiceExit = PracticeExit.None;
+            _error = "";
+            _matchScroll = Vector2.zero;
+            _cutView.Reset();
+            _matchTable.Reset();
             _practice = new HokmGame(); _practice.StartRound(0); _mode = Mode.Practice;
             SyncLobby();
+        }
+        private void ApplyPracticeExit()
+        {
+            // Do not change the active screen or discard the current game during an IMGUI pass.
+            var exit = _practiceExit;
+            _practiceExit = PracticeExit.None;
+            if (exit == PracticeExit.None || _mode != Mode.Practice || _practice?.Phase != GamePhase.Finished)
+                return;
+            if (exit == PracticeExit.Rematch)
+                StartOfflinePractice(_practiceDifficulty);
+            else
+            {
+                ResetAll();
+                _lobby?.OpenAcademy();
+            }
+        }
+
+        private void QueuePracticeExit(PracticeExit exit)
+        {
+            if (_practiceExit != PracticeExit.None || _mode != Mode.Practice || _practice?.Phase != GamePhase.Finished)
+                return;
+            _practiceExit = exit;
+            GUI.FocusControl(null);
         }
         private void StartOnlinePractice(int difficulty)
         {
@@ -516,7 +547,8 @@ namespace Hokmnameh.Unity
             bool canAct = online ? _online?.CanTakeTurn == true : _mode != Mode.Client || _client?.CanAct == true;
             if (online && !string.IsNullOrEmpty(_online?.PhaseClockLabel))
                 GUILayout.Label(_online.PhaseClockLabel, _body, GUILayout.Height(30));
-            _matchTable.Draw(s, canAct, _mode == Mode.Practice, _lobby?.UsesPersian == true, authorityFresh, _cardSkins.Back, _title, DoTrump, DoPlay);
+            _matchTable.Draw(s, canAct, _mode == Mode.Practice, _lobby?.UsesPersian == true, authorityFresh, _cardSkins.Back, _title, DoTrump, DoPlay,
+                () => QueuePracticeExit(PracticeExit.Rematch), () => QueuePracticeExit(PracticeExit.Academy));
         }
         private void DoTrump(int suit)
         {
@@ -552,6 +584,7 @@ namespace Hokmnameh.Unity
             _host?.Dispose(); _host = null;
             _client?.Dispose(); _client = null;
             _online?.Stop(); _online = null;
+            _practiceExit = PracticeExit.None;
             _practice = null; _error = ""; _mode = Mode.Menu; _phoneDemo = false; _phoneReal = false;
             _phoneNumber = ""; _verificationCode = "";
             _lanJoinCode = ""; _confirmLeave = false; _cutView.Reset();
