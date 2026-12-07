@@ -24,6 +24,7 @@ namespace Hokmnameh.Unity
         private LanExit _lanExit;
         private LanStart _lanStart;
         private LanMenuError _lanMenuError;
+        private readonly MatchStatusFa _onlineConnectionFa = new MatchStatusFa("OnlineConnectionFa", 4f);
         private readonly MatchStatusFa _lanExitFa = new MatchStatusFa("LanExitFa", 3f);
         private readonly MatchStatusFa _lanDiscoveryFa = new MatchStatusFa("LanDiscoveryFa", 3f);
         private string[] _lanHostAddresses = Array.Empty<string>();
@@ -520,14 +521,51 @@ namespace Hokmnameh.Unity
                 LanLine("join-start-failed", "Could not start connecting. Try again.", _body);
             LanLine("hotspot-hint", "For hotspot: join host Wi-Fi, then enter host gateway IP.", _body);
         }
+        private void DrawOnlineLinkStatus()
+        {
+            var (key, fallback) = (_online?.Connection ?? OnlineClient.LinkState.NoRoom) switch
+            {
+                OnlineClient.LinkState.Synchronizing => ("sync", "Synchronizing your seat. Moves are paused."),
+                OnlineClient.LinkState.Live => ("live", "Live connection"),
+                OnlineClient.LinkState.HttpFallback => ("fallback", "Table updating while the live connection retries."),
+                OnlineClient.LinkState.Reconnecting => ("reconnecting", "Reconnecting. Moves are paused."),
+                _ => ("no-room", "No room"),
+            };
+            var area = GUILayoutUtility.GetRect(0f, 30f, GUILayout.ExpandWidth(true));
+            if (Event.current.type == EventType.Repaint &&
+                !(_lobby?.UsesPersian == true && _onlineConnectionFa.TryDraw(area, _body.normal.textColor, key)))
+                GUI.Label(area, fallback, _body);
+        }
+
+        private void DrawOnlineClock()
+        {
+            if (_online?.RemainingPhaseSeconds is not int seconds) return;
+            var area = GUILayoutUtility.GetRect(0f, 30f, GUILayout.ExpandWidth(true));
+            if (Event.current.type != EventType.Repaint) return;
+            var cut = _online.IsCutPending;
+            string digits = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (_lobby?.UsesPersian == true)
+            {
+                var parts = new string[digits.Length + 2];
+                parts[0] = cut ? "cut-clock" : "turn-clock";
+                for (int i = 0; i < digits.Length; i++) parts[i + 1] = "d" + digits[digits.Length - 1 - i];
+                parts[parts.Length - 1] = "seconds";
+                if (_onlineConnectionFa.TryDraw(area, _body.normal.textColor, parts)) return;
+            }
+            GUI.Label(area, (cut ? "Cut time" : "Turn time") + " (approx.): " + digits + " s", _body);
+        }
+
         private void DrawOnlineControls(bool showClock = true)
         {
             GUILayout.Label(_online?.Status ?? "Offline", _body);
             if (!string.IsNullOrEmpty(_online?.InviteCode))
             {
-                GUILayout.Label(_online.TransportStatus + " | Room: " + _online.InviteCode, _body);
-                var clock = _online.PhaseClockLabel;
-                if (showClock && !string.IsNullOrEmpty(clock)) GUILayout.Label(clock, _body);
+                if (showClock)
+                {
+                    DrawOnlineLinkStatus();
+                    DrawOnlineClock();
+                }
+                GUILayout.Label("Room: " + _online.InviteCode, _body);
                 var room = _online.State?.room;
                 if (room?.started == true && room.phase != (int)GamePhase.Finished)
                 {
@@ -802,8 +840,7 @@ namespace Hokmnameh.Unity
         {
             bool online = _mode == Mode.Online;
             bool authorityFresh = !online || _online?.AwaitingRoomState == false;
-            if (!authorityFresh)
-                GUILayout.Label("Synchronizing your seat. Moves are paused.", _body);
+            if (online && s != null) DrawOnlineLinkStatus();
             if (s == null)
             {
                 _matchTable.ClearSelection();
@@ -814,8 +851,7 @@ namespace Hokmnameh.Unity
                 return;
             }
             bool canAct = online ? _online?.CanTakeTurn == true : _mode != Mode.Client || _client?.CanAct == true;
-            if (online && !string.IsNullOrEmpty(_online?.PhaseClockLabel))
-                GUILayout.Label(_online.PhaseClockLabel, _body, GUILayout.Height(30));
+            if (online) DrawOnlineClock();
             _matchTable.Draw(s, canAct, _mode == Mode.Practice, _lobby?.UsesPersian == true, authorityFresh, _cardSkins.Back, _title, frame, DoTrump, DoPlay,
                 () => QueuePracticeExit(PracticeExit.Rematch), () => QueuePracticeExit(PracticeExit.Academy));
         }

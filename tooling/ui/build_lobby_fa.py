@@ -114,6 +114,18 @@ CUT_LABELS = {
     "cut-confirm": "تأیید برش در موقعیت",
 }
 
+ONLINE_CONNECTION_LABELS = {
+    "sync": "همگام‌سازی صندلی؛ حرکت متوقف است",
+    "live": "ارتباط زنده برقرار است",
+    "fallback": "میز به‌روز است؛ بازیابی ارتباط زنده",
+    "reconnecting": "اتصال دوباره؛ حرکت متوقف است",
+    "no-room": "به میزی وصل نیستید",
+    "cut-clock": "زمان تقریبی برش:",
+    "turn-clock": "زمان تقریبی نوبت:",
+    "seconds": "ثانیه",
+}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("font", type=Path)
@@ -122,6 +134,7 @@ def main():
     modes.add_argument("--match", action="store_true", help="Generate the match table atlas")
     modes.add_argument("--academy-history", action="store_true", help="Generate the Academy history atlas")
     modes.add_argument("--cut", action="store_true", help="Generate the local/online cut atlas")
+    modes.add_argument("--online-connection", action="store_true", help="Generate the online connection and clock atlas")
     args = parser.parse_args()
     digest = hashlib.sha256(args.font.read_bytes()).hexdigest()
     if digest != "f635fdbea28f265de395ba83b4b1570dcf2f58d13c65469e61903b1c2d2ae723":
@@ -133,13 +146,15 @@ def main():
         labels, stem = ACADEMY_HISTORY_LABELS, "AcademyHistoryFa"
     if args.cut:
         labels, stem = CUT_LABELS, "CutFa"
-    width, height = 1024, (256 if args.cut else 512 if args.match or args.academy_history else 1024)
+    if args.online_connection:
+        labels, stem = ONLINE_CONNECTION_LABELS, "OnlineConnectionFa"
+    width, height = 1024, (256 if args.cut or args.online_connection else 512 if args.match or args.academy_history else 1024)
     atlas = Image.new("RGBA", (width, height), (255, 255, 255, 0))
     draw = ImageDraw.Draw(atlas)
     rows = []
     cells = [(key, label, i % 3 * 336 + 8, i // 3 * 68 + 8, 320, 55, 52)
              for i, (key, label) in enumerate(labels.items())]
-    if args.academy_history or args.cut:
+    if args.academy_history or args.cut or args.online_connection:
         digits_top = ((len(labels) + 2) // 3) * 68 + 8
         cells.extend((f"d{i}", digit, i * 64 + 8, digits_top, 56, 49, 42)
                      for i, digit in enumerate(PERSIAN_DIGITS))
