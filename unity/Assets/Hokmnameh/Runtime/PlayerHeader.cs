@@ -50,17 +50,17 @@ namespace Hokmnameh.Unity
         private readonly LevelBadge _level=new LevelBadge();
         private readonly ReputationBadge _reputation=new ReputationBadge();
 
-        public void Draw(string nickname,string avatarId,int level,int reputation,bool rtl)
+        public void Draw(string nickname,string avatarId,int? level,int? reputation,bool rtl)
         {
             var area=GUILayoutUtility.GetRect(0,68,GUILayout.ExpandWidth(true));
             if (area.width < 280) return;
-            var layout=ProfileHudLayout.Create(area.width,rtl);
+            var layout=ProfileHudLayout.Create(area.width,rtl,level.HasValue,reputation.HasValue);
             Rect At(HudRect r) => new Rect(area.x+r.X,area.y+r.Y,r.Width,r.Height);
             var number=StarterAvatarId.ParseOrDefault(avatarId);
             _avatar.Draw(At(layout.Avatar),number);
             _name.Draw(At(layout.Name),nickname,rtl);
-            _level.Draw(At(layout.Level),level,rtl);
-            _reputation.Draw(At(layout.Reputation),reputation,rtl);
+            if (level is int knownLevel) _level.Draw(At(layout.Level),knownLevel,rtl);
+            if (reputation is int knownReputation) _reputation.Draw(At(layout.Reputation),knownReputation,rtl);
         }
     }
 }
