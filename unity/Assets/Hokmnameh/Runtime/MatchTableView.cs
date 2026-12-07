@@ -22,19 +22,27 @@ namespace Hokmnameh.Unity
         }
 
         // Offline practice only: remember cards already put on the public table.
-        // A missing snapshot stays a gap; this is not a replay or an authority.
+        // A missing observation stays a gap; review never reconstructs hands or changes authority.
         private const int MaxTricks = 13;
+        private readonly struct PlayedCard
+        {
+            public readonly int Seat, Card;
+            public PlayedCard(int seat, int card) { Seat = seat; Card = card; }
+        }
+
         private sealed class ObservedTrick
         {
-            public readonly string Cards;
+            public readonly PlayedCard[] Cards;
             public readonly int Winner;
-            public ObservedTrick(string cards, int winner) { Cards = cards; Winner = winner; }
+            public ObservedTrick(PlayedCard[] cards, int winner) { Cards = cards; Winner = winner; }
         }
 
         private readonly ObservedTrick[] _practiceTricks = new ObservedTrick[MaxTricks];
         private readonly ObservedTrick[] _previousPracticeTricks = new ObservedTrick[MaxTricks];
         private int _practiceRound, _practiceTrickHighWater, _previousPracticeRound, _previousPracticeTrickCount;
         private bool _showPracticeTricks;
+        // Zero follows the newest trick; an explicit number stays put while play advances.
+        private int _reviewCurrentTrick, _reviewPreviousTrick;
 
         private readonly DealAnimationController _deal = new DealAnimationController();
         private readonly MatchStatusFa _statusFa = new MatchStatusFa();
@@ -72,6 +80,7 @@ namespace Hokmnameh.Unity
             _previousPracticeRound = 0;
             _previousPracticeTrickCount = 0;
             _showPracticeTricks = false;
+            _reviewCurrentTrick = _reviewPreviousTrick = 0;
             Array.Clear(_previousPracticeTricks, 0, _previousPracticeTricks.Length);
             Array.Clear(_practiceTricks, 0, _practiceTricks.Length);
         }
@@ -221,6 +230,7 @@ namespace Hokmnameh.Unity
                 _previousPracticeTrickCount = 0;
             }
             _practiceRound = round;
+            _reviewCurrentTrick = _reviewPreviousTrick = 0;
             _practiceTrickHighWater = 0;
             Array.Clear(_practiceTricks, 0, _practiceTricks.Length);
         }
@@ -235,14 +245,14 @@ namespace Hokmnameh.Unity
             if (view.lastTrick == null || view.lastTrick.Length != 4 ||
                 view.lastTrickWinner < 0 || view.lastTrickWinner > 3) return;
             // Keep presentation data only; never hold a snapshot or read private hands.
-            var cards = new string[4];
+            var cards = new PlayedCard[4];
             for (int i = 0; i < cards.Length; i++)
             {
                 var move = view.lastTrick[i];
                 if (move == null || move.seat < 0 || move.seat > 3 || move.card < 0 || move.card > 51) return;
-                cards[i] = (move.seat + 1) + ": " + CardText(move.card);
+                cards[i] = new PlayedCard(move.seat, move.card);
             }
-            _practiceTricks[count - 1] = new ObservedTrick(string.Join("    ", cards), view.lastTrickWinner);
+            _practiceTricks[count - 1] = new ObservedTrick(cards, view.lastTrickWinner);
         }
 
         private void DrawPracticeTricks(bool persian)
@@ -252,29 +262,66 @@ namespace Hokmnameh.Unity
             if (ActionButton(persian, title, title, 44)) _showPracticeTricks = !_showPracticeTricks;
             if (!_showPracticeTricks) return;
 
-            DrawPracticeRound(_practiceRound, _practiceTrickHighWater, _practiceTricks, persian);
+            DrawPracticeRound(_practiceRound, _practiceTrickHighWater, _practiceTricks, persian, ref _reviewCurrentTrick);
             if (_previousPracticeRound > 0)
-                DrawPracticeRound(_previousPracticeRound, _previousPracticeTrickCount, _previousPracticeTricks, persian);
+                DrawPracticeRound(_previousPracticeRound, _previousPracticeTrickCount, _previousPracticeTricks, persian,
+                    ref _reviewPreviousTrick);
         }
 
-        private void DrawPracticeRound(int round, int count, ObservedTrick[] tricks, bool persian)
+        private void DrawPracticeRound(int round, int count, ObservedTrick[] tricks, bool persian, ref int selected)
         {
+            if (round <= 0) return;
             StatusLine(persian, "Round " + round + " · Completed tricks", _turn, 30,
                 "round", Num(round), "completed-tricks");
             if (count == 0)
-                StatusLine(persian, "No completed tricks in this round.", _plain, 30, "no-tricks");
-            for (int number = count; number > 0; number--)
             {
-                var entry = tricks[number - 1];
-                var label = entry == null ? "Trick " + number + " · Not observed" :
-                    "Trick " + number + " · Seat " + (entry.Winner + 1) + " won";
-                if (entry == null)
-                    StatusLine(persian, label, _plain, 28, "trick", Num(number), "not-observed");
-                else
-                    StatusLine(persian, label, _plain, 28, "trick", Num(number), "divider",
-                        "seat", Num(entry.Winner + 1), "won");
-                if (entry != null) GUILayout.Label(entry.Cards, _turn, GUILayout.Height(28));
+                StatusLine(persian, "No completed tricks in this round.", _plain, 30, "no-tricks");
+                return;
             }
+
+            int number = selected == 0 ? count : Mathf.Clamp(selected, 1, count);
+            var entry = tricks[number - 1];
+            if (entry == null)
+                StatusLine(persian, "Trick " + number + " · Not observed", _plain, 28,
+                    "trick", Num(number), "not-observed");
+            else
+            {
+                StatusLine(persian, "Trick " + number + " · Seat " + (entry.Winner + 1) + " won", _plain, 28,
+                    "trick", Num(number), "divider", "seat", Num(entry.Winner + 1), "won");
+                GUILayout.BeginHorizontal();
+                for (int i = 0; i < entry.Cards.Length; i++)
+                {
+                    var played = entry.Cards[persian ? entry.Cards.Length - 1 - i : i];
+                    GUILayout.BeginVertical(GUILayout.ExpandWidth(true));
+                    StatusLine(persian, "Seat " + (played.Seat + 1), _plain, 25, "seat", Num(played.Seat + 1));
+                    var face = GUILayoutUtility.GetRect(0f, 47f, GUILayout.ExpandWidth(true));
+                    if (Event.current.type == EventType.Repaint && face.width > 6f)
+                    {
+                        Fill(face, played.Seat == entry.Winner ? WinnerOutline : TableShadow);
+                        var inset = new Rect(face.x + 3f, face.y + 3f, face.width - 6f, face.height - 6f);
+                        Fill(inset, CardPaper);
+                        GUI.Label(inset, CardText(played.Card), IsRedSuit(played.Card) ? _redPaper : _paper);
+                    }
+                    GUILayout.EndVertical();
+                }
+                GUILayout.EndHorizontal();
+            }
+
+            GUILayout.BeginHorizontal();
+            bool wasEnabled = GUI.enabled;
+            int destination = number;
+            for (int i = 0; i < 2; i++)
+            {
+                bool earlier = persian ? i == 1 : i == 0;
+                int next = number + (earlier ? -1 : 1);
+                var label = earlier ? "Previous trick" : "Next trick";
+                GUI.enabled = wasEnabled && next >= 1 && next <= count;
+                if (ActionButton(persian, label, label, 44)) destination = next;
+            }
+            GUI.enabled = wasEnabled;
+            GUILayout.EndHorizontal();
+            if (destination != number)
+                selected = destination == count ? 0 : destination;
         }
 
         private void DrawSeats(Rect table, GameSnapshot s, double visualNow, bool persian, CardBackPalette back)

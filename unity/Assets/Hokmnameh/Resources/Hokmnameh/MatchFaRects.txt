@@ -11,6 +11,8 @@ Play selected card|8|245|275|55
 Last trick|344|245|160|55
 Show practice trick history|680|249|315|51
 Hide practice trick history|8|178|315|54
-Play again|344|177|215|55
-Back to Academy|680|177|319|55
-Offline practice does not award online XP, coins, or rank.|8|118|311|46
+Previous trick|344|178|201|54
+Next trick|680|183|249|49
+Play again|8|109|215|55
+Back to Academy|344|109|319|55
+Offline practice does not award online XP, coins, or rank.|680|118|311|46
