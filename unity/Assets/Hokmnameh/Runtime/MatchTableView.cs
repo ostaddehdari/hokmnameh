@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using Hokmnameh.Core;
 using UnityEngine;
 
@@ -39,6 +41,9 @@ namespace Hokmnameh.Unity
         private TurnStamp _selectionTurn;
         private GUIStyle _plain, _turn, _paper, _redPaper, _cardButton;
         private Texture2D _felt;
+        private Texture2D _faAtlas;
+        private Dictionary<string, RectInt> _faLabels;
+        private bool _faRead;
         private static readonly Color32 TableShadow = new Color32(9, 24, 27, 255);
         private static readonly Color32 ActiveSeatBackground = new Color32(31, 51, 48, 255);
         private static readonly Color32 CardPaper = new Color32(250, 239, 213, 255);
@@ -67,10 +72,11 @@ namespace Hokmnameh.Unity
             Array.Clear(_practiceTricks, 0, _practiceTricks.Length);
         }
 
-        public void Draw(GameSnapshot view, bool canAct, bool offlinePractice, GUIStyle heading,
+        public void Draw(GameSnapshot view, bool canAct, bool offlinePractice, bool persian, GUIStyle heading,
             Action<int> trump, Action<int> play)
         {
             InitStyles();
+            if (persian && !_faRead) LoadPersianLabels();
             bool wasEnabled = GUI.enabled;
             var phase = (GamePhase)view.phase;
             if (offlinePractice) BeginPracticeRound(view.round);
@@ -86,7 +92,7 @@ namespace Hokmnameh.Unity
             {
                 GUILayout.Label("Team " + (view.winnerTeam + 1) + " wins", heading, GUILayout.Height(60));
                 GUILayout.Label("Final score " + view.matchPoints[0] + " : " + view.matchPoints[1], _plain);
-                if (offlinePractice) DrawPracticeTricks();
+                if (offlinePractice) DrawPracticeTricks(persian);
                 return;
             }
 
@@ -94,7 +100,7 @@ namespace Hokmnameh.Unity
             double visualNow = Time.unscaledTimeAsDouble;
             _deal.Observe(view.round, view.yourSeat, view.dealCursor, phase,
                 view.trick.Length != 0 || view.lastTrick.Length != 0, visualNow);
-            DrawSeats(GUILayoutUtility.GetRect(0f, 245f, GUILayout.ExpandWidth(true)), view, visualNow);
+            DrawSeats(GUILayoutUtility.GetRect(0f, 245f, GUILayout.ExpandWidth(true)), view, visualNow, persian);
             var hokm = view.trump >= 0 && view.trump < SuitNames.Length ? SuitNames[view.trump] : "not chosen";
             GUILayout.Label("Hokm: " + hokm + "     Tricks: " + view.tricksWon[0] + " : " + view.tricksWon[1], _plain,
                 GUILayout.Height(32));
@@ -109,14 +115,22 @@ namespace Hokmnameh.Unity
             {
                 GUILayout.BeginHorizontal();
                 GUI.enabled = wasEnabled && canAct;
-                for (int suit = 0; suit < 4; ++suit)
-                    if (GUILayout.Button(SuitNames[suit], GUILayout.Height(54))) trump(suit);
+                for (int visual = 0; visual < SuitNames.Length; ++visual)
+                {
+                    int suit = persian ? SuitNames.Length - 1 - visual : visual;
+                    if (ActionButton(persian, SuitNames[suit], SuitNames[suit], 54)) trump(suit);
+                }
                 GUI.enabled = wasEnabled;
                 GUILayout.EndHorizontal();
             }
-            GUILayout.Label(playing ? "Choose a legal card, then confirm" :
-                choosing ? "Choosing hokm" : phase == GamePhase.DealingSecond || phase == GamePhase.DealingFinal
-                    ? "Waiting for the deal" : "Waiting for the next turn", playing ? _turn : _plain, GUILayout.Height(28));
+            string hint = playing ? "Choose a legal card, then confirm" :
+                choosing ? view.yourSeat == view.hakem && canAct ? "Choose hokm" : "Choosing hokm" :
+                phase == GamePhase.DealingSecond || phase == GamePhase.DealingFinal
+                    ? "Waiting for the deal" : "Waiting for the next turn";
+            var hintStyle = playing ? _turn : _plain;
+            if (TryFa(persian, hint, out var hintCrop))
+                PaintFa(GUILayoutUtility.GetRect(0f, 28f, GUILayout.ExpandWidth(true)), hintCrop, hintStyle.normal.textColor);
+            else GUILayout.Label(hint, hintStyle, GUILayout.Height(28));
             const int columns = 7;
             for (int start = 0; start < view.hand.Length; start += columns)
             {
@@ -144,7 +158,9 @@ namespace Hokmnameh.Unity
             if (phase == GamePhase.Playing)
             {
                 GUI.enabled = wasEnabled && playing && _selected >= 0;
-                if (GUILayout.Button(_selected < 0 ? "Play selected card" : "Play " + CardText(_selected), GUILayout.Height(49)))
+                string cardLabel = _selected >= 0 ? CardText(_selected) : null;
+                if (ActionButton(persian, "Play selected card", cardLabel == null ? "Play selected card" : "Play " + cardLabel,
+                        49, cardLabel))
                 {
                     int card = _selected;
                     ClearSelection();
@@ -152,7 +168,7 @@ namespace Hokmnameh.Unity
                 }
                 GUI.enabled = wasEnabled;
             }
-            if (offlinePractice) DrawPracticeTricks();
+            if (offlinePractice) DrawPracticeTricks(persian);
         }
 
         private void BeginPracticeRound(int round)
@@ -195,12 +211,11 @@ namespace Hokmnameh.Unity
             _practiceTricks[count - 1] = new ObservedTrick(string.Join("    ", cards), view.lastTrickWinner);
         }
 
-        private void DrawPracticeTricks()
+        private void DrawPracticeTricks(bool persian)
         {
             // Fixed header remains visible even when the new round has not played a card.
-            if (GUILayout.Button(_showPracticeTricks ? "Hide practice trick history" : "Show practice trick history",
-                    GUILayout.Height(44)))
-                _showPracticeTricks = !_showPracticeTricks;
+            var title = _showPracticeTricks ? "Hide practice trick history" : "Show practice trick history";
+            if (ActionButton(persian, title, title, 44)) _showPracticeTricks = !_showPracticeTricks;
             if (!_showPracticeTricks) return;
 
             DrawPracticeRound(_practiceRound, _practiceTrickHighWater, _practiceTricks);
@@ -223,7 +238,7 @@ namespace Hokmnameh.Unity
             }
         }
 
-        private void DrawSeats(Rect table, GameSnapshot s, double visualNow)
+        private void DrawSeats(Rect table, GameSnapshot s, double visualNow, bool persian)
         {
             if (Event.current.type != EventType.Repaint || table.width < 10) return;
             // Cap the artwork at a readable width instead of stretching it in a landscape window.
@@ -238,7 +253,11 @@ namespace Hokmnameh.Unity
             bool showLast = s.trick.Length == 0 && s.lastTrick.Length > 0;
             var cards = showLast ? s.lastTrick : s.trick;
             if (showLast)
-                GUI.Label(new Rect(table.center.x - 78, table.center.y - 11, 156, 22), "Last trick", _plain);
+            {
+                var label = new Rect(table.center.x - 78, table.center.y - 11, 156, 22);
+                if (TryFa(persian, "Last trick", out var last)) PaintFa(label, last, _plain.normal.textColor);
+                else GUI.Label(label, "Last trick", _plain);
+            }
 
             for (int seat = 0; seat < 4; seat++)
             {
@@ -304,6 +323,62 @@ namespace Hokmnameh.Unity
             texture.SetPixels32(pixels);
             texture.Apply(false, true);
             return texture;
+        }
+
+        private void LoadPersianLabels()
+        {
+            _faRead = true;
+            _faAtlas = Resources.Load<Texture2D>("Hokmnameh/MatchFa");
+            var list = Resources.Load<TextAsset>("Hokmnameh/MatchFaRects");
+            if (_faAtlas == null || list == null) return;
+            _faLabels = new Dictionary<string, RectInt>(StringComparer.Ordinal);
+            foreach (var line in list.text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var f = line.Split('|');
+                if (f.Length != 5 ||
+                    !int.TryParse(f[1], NumberStyles.None, CultureInfo.InvariantCulture, out int x) ||
+                    !int.TryParse(f[2], NumberStyles.None, CultureInfo.InvariantCulture, out int y) ||
+                    !int.TryParse(f[3], NumberStyles.None, CultureInfo.InvariantCulture, out int w) ||
+                    !int.TryParse(f[4], NumberStyles.None, CultureInfo.InvariantCulture, out int h) ||
+                    w <= 0 || h <= 0 || x > _faAtlas.width - w || y > _faAtlas.height - h)
+                    continue;
+                _faLabels[f[0]] = new RectInt(x, y, w, h);
+            }
+        }
+
+        private bool TryFa(bool persian, string key, out RectInt crop)
+        {
+            crop = default;
+            return persian && _faLabels != null && _faLabels.TryGetValue(key, out crop);
+        }
+
+        private bool ActionButton(bool persian, string key, string english, int height, string card = null)
+        {
+            string glyph = TryFa(persian, key, out var crop) ? "" : english;
+            bool clicked = GUILayout.Button(glyph, GUILayout.Height(height), GUILayout.ExpandWidth(true));
+            if (glyph.Length != 0 || Event.current.type != EventType.Repaint) return clicked;
+            Rect area = GUILayoutUtility.GetLastRect();
+            if (card != null)
+            {
+                GUI.Label(new Rect(area.x + 12, area.y, 52, area.height), card, _plain);
+                area.xMin += 64;
+            }
+            PaintFa(area, crop, GUI.enabled ? _plain.normal.textColor : (Color)new Color32(143, 154, 153, 255));
+            return clicked;
+        }
+
+        private void PaintFa(Rect area, RectInt crop, Color tint)
+        {
+            if (Event.current.type != EventType.Repaint || area.width <= 8f || area.height <= 6f) return;
+            float scale = Mathf.Min(.52f, Mathf.Min((area.width - 8f) / crop.width, (area.height - 6f) / crop.height));
+            var size = new Vector2(crop.width * scale, crop.height * scale);
+            var dest = new Rect(area.center - size / 2f, size);
+            var uv = new Rect((float)crop.x / _faAtlas.width, (float)crop.y / _faAtlas.height,
+                (float)crop.width / _faAtlas.width, (float)crop.height / _faAtlas.height);
+            var previous = GUI.color;
+            GUI.color = tint;
+            GUI.DrawTextureWithTexCoords(dest, _faAtlas, uv);
+            GUI.color = previous;
         }
 
         private void InitStyles()

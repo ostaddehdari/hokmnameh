@@ -46,6 +46,8 @@ namespace Hokmnameh.Unity
             return view;
         }
 
+        public bool UsesPersian => _persian;
+
         public void SetVisible(bool visible)
         {
             if (!visible && _overlay != LobbyOverlay.None) CloseDashboard(false);

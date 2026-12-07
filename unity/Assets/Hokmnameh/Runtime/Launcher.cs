@@ -498,7 +498,7 @@ namespace Hokmnameh.Unity
             bool canAct = online ? _online?.CanTakeTurn == true : _mode != Mode.Client || _client?.CanAct == true;
             if (online && !string.IsNullOrEmpty(_online?.PhaseClockLabel))
                 GUILayout.Label(_online.PhaseClockLabel, _body, GUILayout.Height(30));
-            _matchTable.Draw(s, canAct, _mode == Mode.Practice, _title, DoTrump, DoPlay);
+            _matchTable.Draw(s, canAct, _mode == Mode.Practice, _lobby?.UsesPersian == true, _title, DoTrump, DoPlay);
         }
         private void DoTrump(int suit)
         {
