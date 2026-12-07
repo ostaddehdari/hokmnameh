@@ -12,6 +12,7 @@ namespace Hokmnameh.Unity
     {
         private enum Mode { Menu, Practice, Host, Client, Online }
         private enum PracticeExit { None, Rematch, Academy }
+        private enum LanExit { None, Home, LocalTools }
         private Mode _mode;
         private PlayerLobbyView _lobby;
         private bool _showLobbyTools;
@@ -21,6 +22,9 @@ namespace Hokmnameh.Unity
         private static readonly string[] PracticeLevels = { "Beginner", "Intermediate", "Hard" };
         private LanHost _host;
         private LanClient _client;
+        private LanExit _lanExit;
+        private bool _confirmCloseLanTable;
+        private bool? _nextLanClosePrompt;
         private OnlineClient _online;
         private string _onlineUrl = "https://srun.ir/hokmnameh";
         private bool _phoneDemo;
@@ -62,6 +66,7 @@ namespace Hokmnameh.Unity
         private void Update()
         {
             ApplyPracticeExit();
+            ApplyLanExit();
             SyncLobby();
             _host?.Pump();
             _client?.Pump();
@@ -120,6 +125,53 @@ namespace Hokmnameh.Unity
             _practiceExit = exit;
             GUI.FocusControl(null);
         }
+        private void ApplyLanExit()
+        {
+            if (_nextLanClosePrompt.HasValue)
+            {
+                _confirmCloseLanTable = _mode == Mode.Host && _nextLanClosePrompt.Value;
+                _nextLanClosePrompt = null;
+            }
+            var next = _lanExit;
+            _lanExit = LanExit.None;
+            if (next == LanExit.None || (_mode != Mode.Host && _mode != Mode.Client)) return;
+            ResetAll();
+            if (next == LanExit.LocalTools) _showLobbyTools = true;
+        }
+
+        private void DrawLanExitPanel(bool hosting)
+        {
+            _cutView.CancelDrag();
+            _matchTable.ClearSelection();
+            if (hosting)
+            {
+                GUILayout.Label("Close this local table?", _title);
+                GUILayout.Label("Everyone at this table will disconnect.", _body);
+                GUILayout.Label("The table will not transfer to another host.", _body);
+                if (GUILayout.Button("Keep playing", GUILayout.Height(48)))
+                    _nextLanClosePrompt = false;
+                if (GUILayout.Button("Close table for everyone", GUILayout.Height(48)))
+                    _lanExit = LanExit.Home;
+                return;
+            }
+            _matchTable.SuppressMotion();
+            GUILayout.Label(_client.Status, _title);
+            if (_client.PairedBeforeEnd)
+            {
+                GUILayout.Label("This session cannot move to another host.", _body);
+                GUILayout.Label("To play again, start or join a new local table.", _body);
+            }
+            else
+            {
+                GUILayout.Label("Check the local Wi-Fi and the host's address.", _body);
+                GUILayout.Label("Ask the host for your private seat code.", _body);
+            }
+            if (GUILayout.Button("Open local play options", GUILayout.Height(48)))
+                _lanExit = LanExit.LocalTools;
+            if (GUILayout.Button("Back to tables", GUILayout.Height(48)))
+                _lanExit = LanExit.Home;
+        }
+
         private void StartOnlinePractice(int difficulty)
         {
             _practiceDifficulty = Mathf.Clamp(difficulty, HokmBot.Beginner, HokmBot.Hard);
@@ -181,7 +233,9 @@ namespace Hokmnameh.Unity
                 Mode.Online => _online?.State?.room?.started == true,
                 _ => false
             };
-            if (!atTable)
+            bool lanEnded = _mode == Mode.Client && _client?.SessionEnded == true;
+            bool confirmHostClose = _mode == Mode.Host && _confirmCloseLanTable;
+            if (!atTable && !lanEnded && !confirmHostClose)
             {
                 GUILayout.Label("HOKMNAMEH", _title);
                 GUILayout.Label("Playable engineering prototype | v0.1", _body);
@@ -192,6 +246,10 @@ namespace Hokmnameh.Unity
                 _toolsScroll = GUILayout.BeginScrollView(_toolsScroll);
                 DrawMenu();
                 GUILayout.EndScrollView();
+            }
+            else if (lanEnded || confirmHostClose)
+            {
+                DrawLanExitPanel(confirmHostClose);
             }
             else
             {
@@ -206,7 +264,14 @@ namespace Hokmnameh.Unity
                 }
                 if (_mode == Mode.Online && _online?.State?.room?.mode == "practice")
                     GUILayout.Label("Online practice | " + PracticeLevels[Mathf.Clamp(_online.State.room.practiceDifficulty, 0, 2)], _body);
-                if (GUILayout.Button("← Back to menu", GUILayout.Height(46))) ResetAll();
+                if (GUILayout.Button("← Back to menu", GUILayout.Height(46)))
+                {
+                    if (_mode == Mode.Host && _host != null &&
+                        (_host.ConnectedPlayers > 1 || _host.Game.Round > 0 || _host.CutSeat >= 0))
+                        _nextLanClosePrompt = true;
+                    else if (_mode == Mode.Host || _mode == Mode.Client) _lanExit = LanExit.Home;
+                    else ResetAll();
+                }
                 _matchScroll = GUILayout.BeginScrollView(_matchScroll);
                 if (_mode == Mode.Client) GUILayout.Label(_client?.Status + " | Seat " + _client?.Seat, _body);
                 if (_mode == Mode.Host)
@@ -674,6 +739,7 @@ namespace Hokmnameh.Unity
             _practice = null; _error = ""; _mode = Mode.Menu; _phoneDemo = false; _phoneReal = false;
             _phoneNumber = ""; _verificationCode = "";
             _lanJoinCode = ""; _confirmLeave = false; _cutView.Reset();
+            _lanExit = LanExit.None; _confirmCloseLanTable = false; _nextLanClosePrompt = null;
             _showBehavior = false;
             _showAcademyHistory = false;
             _showPracticeResultHistory = _practiceResultHistoryRequested = false;

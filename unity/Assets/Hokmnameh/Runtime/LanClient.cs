@@ -29,6 +29,7 @@ namespace Hokmnameh.Unity
         public string CutCommitment { get; private set; } = "";
         public bool CanCut => _connected && !_commandPending && CutSeat >= 0 && CutSeat == Seat;
         public bool SessionEnded { get; private set; }
+        public bool PairedBeforeEnd { get; private set; }
         public int ReplacementMask { get; private set; }
         private int _cutRound;
         public bool CanAct => _connected && !_commandPending && CutSeat < 0 && Snapshot != null && Snapshot.yourSeat == Seat &&
@@ -186,8 +187,8 @@ namespace Hokmnameh.Unity
         {
             if (SessionEnded) return;
             SessionEnded = true;
-            Status = Seat >= 1 ? "Host disconnected; local match ended. Start a new table to play again." :
-                "Pairing failed. Check local Wi-Fi, IP and your seat code; hotspot may isolate devices.";
+            PairedBeforeEnd = Seat >= 1;
+            Status = PairedBeforeEnd ? "Local table connection ended" : "Could not join the local table";
             _connected = false; _commandPending = false; Snapshot = null; _version = -1; Seat = -1;
             CutSeat = -1; CutCommitment = ""; _cutRound = 0; ReplacementMask = 0;
         }
