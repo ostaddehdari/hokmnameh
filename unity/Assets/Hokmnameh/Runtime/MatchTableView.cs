@@ -89,7 +89,7 @@ namespace Hokmnameh.Unity
         }
 
         public void Draw(GameSnapshot view, bool canAct, bool offlinePractice, bool persian, bool authorityFresh, CardBackPalette back, GUIStyle heading,
-            Action<int> trump, Action<int> play, Action rematch, Action academy)
+            SafeAreaFrame frame, Action<int> trump, Action<int> play, Action rematch, Action academy)
         {
             InitStyles();
             if (persian && !_faRead) LoadPersianLabels();
@@ -167,7 +167,10 @@ namespace Hokmnameh.Unity
             if (TryFa(persian, hint, out var hintCrop))
                 PaintFa(GUILayoutUtility.GetRect(0f, 28f, GUILayout.ExpandWidth(true)), hintCrop, hintStyle.normal.textColor);
             else GUILayout.Label(hint, hintStyle, GUILayout.Height(28));
-            const int columns = 7;
+            // Reserve room for the scroll bar and gaps. Prefer fewer columns on narrow
+            // safe areas, using the same physical hit area for enabled and disabled cards.
+            int columns = HandColumns(frame, view.hand.Length);
+            float cardHeight = Mathf.Clamp(48f / frame.Scale, 58f, 78f);
             for (int start = 0; start < view.hand.Length; start += columns)
             {
                 GUILayout.BeginHorizontal();
@@ -175,13 +178,13 @@ namespace Hokmnameh.Unity
                 {
                     if (start + offset >= view.hand.Length)
                     {
-                        GUILayout.Label("", _cardButton, GUILayout.Height(58), GUILayout.ExpandWidth(true));
+                        GUILayout.Label("", _cardButton, GUILayout.Height(cardHeight), GUILayout.ExpandWidth(true));
                         continue;
                     }
                     int card = view.hand[start + offset];
                     bool isLegal = playing && Array.IndexOf(legal, card) >= 0;
                     GUI.enabled = wasEnabled && isLegal;
-                    if (GUILayout.Button("", _cardButton, GUILayout.Height(58), GUILayout.ExpandWidth(true)))
+                    if (GUILayout.Button("", _cardButton, GUILayout.Height(cardHeight), GUILayout.ExpandWidth(true)))
                     {
                         _selected = card;
                         _selectionTurn = stamp;
@@ -215,6 +218,22 @@ namespace Hokmnameh.Unity
                 GUI.enabled = wasEnabled;
             }
             if (offlinePractice) DrawPracticeTricks(persian);
+        }
+
+        private static int HandColumns(SafeAreaFrame frame, int cardCount)
+        {
+            const int maxColumns = 7;
+            const float logicalSpacing = 8f;
+            const float logicalSideAllowance = 28f;
+            const float targetPixels = 48f;
+            float cell = Mathf.Max(56f, targetPixels / frame.Scale) + logicalSpacing;
+            int capacity = Mathf.Clamp(Mathf.FloorToInt((frame.Width - logicalSideAllowance) / cell), 1, maxColumns);
+            if (cardCount <= 0) return 1;
+
+            // Balance the rows so a 13-card hand doesn't end in a single card on its own
+            // when only six columns fit. Keep each card bound to its original hand index.
+            int rows = (cardCount + capacity - 1) / capacity;
+            return (cardCount + rows - 1) / rows;
         }
 
         private void BeginPracticeRound(int round)

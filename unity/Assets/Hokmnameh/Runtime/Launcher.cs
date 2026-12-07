@@ -243,7 +243,7 @@ namespace Hokmnameh.Unity
                     _online?.State?.room?.started == true;
                 if (_mode == Mode.Online && !onlineTableFirst) DrawOnlineControls();
                 if (cutSeat >= 0) { _matchTable.ClearSelection(); DrawLanCut(cutSeat); }
-                else if (!onlineCut && (_mode != Mode.Client || _client?.SessionEnded != true)) DrawGame(snapshot);
+                else if (!onlineCut && (_mode != Mode.Client || _client?.SessionEnded != true)) DrawGame(snapshot, frame);
                 else _matchTable.ClearSelection();
                 if (onlineTableFirst) DrawOnlineControls(showClock: false);
                 GUILayout.EndScrollView();
@@ -541,7 +541,7 @@ namespace Hokmnameh.Unity
                 GUI.enabled = enabled;
             }
         }
-        private void DrawGame(GameSnapshot s)
+        private void DrawGame(GameSnapshot s, SafeAreaFrame frame)
         {
             bool online = _mode == Mode.Online;
             bool authorityFresh = !online || _online?.AwaitingRoomState == false;
@@ -559,7 +559,7 @@ namespace Hokmnameh.Unity
             bool canAct = online ? _online?.CanTakeTurn == true : _mode != Mode.Client || _client?.CanAct == true;
             if (online && !string.IsNullOrEmpty(_online?.PhaseClockLabel))
                 GUILayout.Label(_online.PhaseClockLabel, _body, GUILayout.Height(30));
-            _matchTable.Draw(s, canAct, _mode == Mode.Practice, _lobby?.UsesPersian == true, authorityFresh, _cardSkins.Back, _title, DoTrump, DoPlay,
+            _matchTable.Draw(s, canAct, _mode == Mode.Practice, _lobby?.UsesPersian == true, authorityFresh, _cardSkins.Back, _title, frame, DoTrump, DoPlay,
                 () => QueuePracticeExit(PracticeExit.Rematch), () => QueuePracticeExit(PracticeExit.Academy));
         }
         private void DoTrump(int suit)
