@@ -16,6 +16,7 @@ namespace Hokmnameh.Unity
         private RectTransform _safe, _home, _academy, _homeFa, _academyFa, _dashboard, _dashboardFa;
         private RectTransform _legacy, _legacyFa, _rules, _rulesFa;
         private Button _language, _dashboardEntry, _dashboardEntryFa, _dashboardClose, _dashboardCloseFa;
+        private Button _homeAcademy, _homeAcademyFa, _academyFirst, _academyFirstFa;
         private Button _legacyEntry, _legacyEntryFa, _legacyBack, _legacyBackFa;
         private Button _rulesEntry, _rulesEntryFa, _rulesBack, _rulesBackFa;
         private CanvasGroup _homeInput, _homeInputFa, _academyInput, _academyInputFa;
@@ -62,16 +63,49 @@ namespace Hokmnameh.Unity
             ShowPage();
         }
 
+        private void OpenAcademy()
+        {
+            _academyOpen = true;
+            ShowPage();
+            Focus(_persian ? _academyFirstFa : _academyFirst);
+        }
+
+        private void ReturnFromAcademy()
+        {
+            OpenHome();
+            Focus(_persian ? _homeAcademyFa : _homeAcademy);
+        }
+
         private void Update()
         {
 #if ENABLE_LEGACY_INPUT_MANAGER
-            if (_overlay != LobbyOverlay.None && Input.GetKeyDown(KeyCode.Escape))
+            if ((_overlay != LobbyOverlay.None || _academyOpen) && Input.GetKeyDown(KeyCode.Escape))
             {
                 if (_overlay == LobbyOverlay.Legacy) BackToDashboard();
                 else if (_overlay == LobbyOverlay.Rules) BackToAcademy();
-                else CloseDashboard(true);
+                else if (_overlay == LobbyOverlay.Dashboard) CloseDashboard(true);
+                else ReturnFromAcademy();
             }
 #endif
+            RestoreFocusIfMissing();
+        }
+
+        private void RestoreFocusIfMissing()
+        {
+            if (_safe == null || !_safe.gameObject.activeInHierarchy) return;
+            var events = EventSystem.current;
+            if (events == null || events.alreadySelecting) return;
+            var selected = events.currentSelectedGameObject;
+            if (selected != null && selected.activeInHierarchy)
+            {
+                if (!selected.transform.IsChildOf(_safe)) return;
+                if (selected.TryGetComponent<Button>(out var active) && active.IsInteractable()) return;
+            }
+            Focus(_overlay == LobbyOverlay.Dashboard ? (_persian ? _dashboardCloseFa : _dashboardClose) :
+                _overlay == LobbyOverlay.Legacy ? (_persian ? _legacyBackFa : _legacyBack) :
+                _overlay == LobbyOverlay.Rules ? (_persian ? _rulesBackFa : _rulesBack) :
+                _academyOpen ? (_persian ? _academyFirstFa : _academyFirst) :
+                (_persian ? _homeAcademyFa : _homeAcademy));
         }
 
         private void Build(Action<int> practice, Action<int> onlinePractice, Action freePlay, Action tools)
@@ -218,8 +252,11 @@ namespace Hokmnameh.Unity
 
         private static void Focus(Button button)
         {
-            if (EventSystem.current != null)
-                EventSystem.current.SetSelectedGameObject(button == null ? null : button.gameObject);
+            var events = EventSystem.current;
+            if (events == null || events.alreadySelecting) return;
+            if (button == null) events.SetSelectedGameObject(null);
+            else if (button.gameObject.activeInHierarchy && button.IsInteractable())
+                events.SetSelectedGameObject(button.gameObject);
         }
 
         private RectTransform OverlayFrame(string name, bool persian, out RectTransform pane)
@@ -241,20 +278,33 @@ namespace Hokmnameh.Unity
             var root = OverlayFrame("Dashboard", persian, out var pane);
             Label(Place(pane, "Dashboard title", .08f, .80f, .92f, .95f), "Dashboard", Brass, 53, FontStyle.Bold);
             Label(Place(pane, "Entry note", .09f, .71f, .91f, .79f), "No coin entry fee", Muted, 25);
-            Card(pane, "Online profile", "VIEW ACCOUNT ONLINE", .09f, .535f, .91f, .70f, () =>
+            var profile = Card(pane, "Online profile", "VIEW ACCOUNT ONLINE", .09f, .535f, .91f, .70f, () =>
             {
                 CloseDashboard(false);
                 onlineProfile();
             });
-            Card(pane, "Academy", "PRACTICE WITH BOTS", .09f, .355f, .91f, .52f, () =>
+            var academy = Card(pane, "Academy", "PRACTICE WITH BOTS", .09f, .355f, .91f, .52f, () =>
             {
-                CloseDashboard(false);
-                _academyOpen = true;
-                ShowPage();
+                _overlay = LobbyOverlay.None;
+                OpenAcademy();
             });
             legacy = Card(pane, "Royal Legacy", "STORY PREVIEW", .09f, .175f, .91f, .34f, OpenLegacy);
             close = Card(pane, "Close", null, .25f, .042f, .75f, .146f, () => CloseDashboard(true));
+            LinkVertical(profile, academy, legacy, close);
             return root;
+        }
+
+        private static void LinkVertical(params Button[] buttons)
+        {
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                buttons[i].navigation = new Navigation
+                {
+                    mode = Navigation.Mode.Explicit,
+                    selectOnUp = i > 0 ? buttons[i - 1] : null,
+                    selectOnDown = i + 1 < buttons.Length ? buttons[i + 1] : null
+                };
+            }
         }
 
         private RectTransform BuildLegacy(bool persian, out Button back)
@@ -316,11 +366,9 @@ namespace Hokmnameh.Unity
             home = Place(_safe, persian ? "Home FA" : "Home EN", 0, 0, 1, 1);
             academy = Place(_safe, persian ? "Academy FA" : "Academy EN", 0, 0, 1, 1);
             Title(home, "HOKMNAMEH", "CHOOSE A TABLE");
-            Card(home, "Academy", "PRACTICE WITH BOTS", .05f, .47f, .48f, .71f, () =>
-            {
-                _academyOpen = true;
-                ShowPage();
-            });
+            var openAcademy = Card(home, "Academy", "PRACTICE WITH BOTS", .05f, .47f, .48f, .71f, OpenAcademy);
+            if (persian) _homeAcademyFa = openAcademy;
+            else _homeAcademy = openAcademy;
             Card(home, "Free Play", "CASUAL ONLINE", .52f, .47f, .95f, .71f, freePlay);
             Card(home, "Ranked", "NOT OPEN YET", .05f, .19f, .48f, .43f, null);
             Card(home, "Sponsored", "NOT OPEN YET", .52f, .19f, .95f, .43f, null);
@@ -338,10 +386,15 @@ namespace Hokmnameh.Unity
             {
                 int level = i;
                 float top = .68f - i * .17f;
-                Card(academy, levels[i], null, .05f, top - .15f, .48f, top, () => practice(level));
+                var offline = Card(academy, levels[i], null, .05f, top - .15f, .48f, top, () => practice(level));
+                if (i == 0)
+                {
+                    if (persian) _academyFirstFa = offline;
+                    else _academyFirst = offline;
+                }
                 Card(academy, levels[i], null, .52f, top - .15f, .95f, top, () => onlinePractice(level));
             }
-            Card(academy, "Back to tables", null, .05f, .035f, .48f, .15f, OpenHome);
+            Card(academy, "Back to tables", null, .05f, .035f, .48f, .15f, ReturnFromAcademy);
             var rulesEntry = Card(academy, "Rules of Hokm", null, .52f, .035f, .95f, .15f, OpenRules);
             if (persian) _rulesEntryFa = rulesEntry;
             else _rulesEntry = rulesEntry;
