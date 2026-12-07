@@ -25,6 +25,10 @@ LABELS = {
     "Online practice": "تمرین آنلاین",
     "ACADEMY PROGRESS": "پیشرفت آکادمی",
     "Back to tables": "بازگشت به زمین‌ها",
+    "Dashboard": "داشبورد",
+    "Online profile": "پروفایل آنلاین",
+    "VIEW ACCOUNT ONLINE": "مشاهدهٔ حساب آنلاین",
+    "Close": "بستن",
 }
 
 def main():
@@ -37,7 +41,7 @@ def main():
         raise SystemExit("Expected the pinned upstream Vazirmatn Bold font.")
     if not features.check_feature("raqm"):
         raise SystemExit("Pillow with libraqm is required for Persian shaping.")
-    width, height = 1024, 512
+    width, height = 1024, 1024
     atlas = Image.new("RGBA", (width, height), (255, 255, 255, 0))
     draw = ImageDraw.Draw(atlas)
     rows = []

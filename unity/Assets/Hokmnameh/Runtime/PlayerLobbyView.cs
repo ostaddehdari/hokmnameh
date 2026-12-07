@@ -12,7 +12,10 @@ namespace Hokmnameh.Unity
     public sealed class PlayerLobbyView : MonoBehaviour
     {
         private const string LanguagePreference = "Hokmnameh.Lobby.Persian";
-        private RectTransform _safe, _home, _academy, _homeFa, _academyFa;
+        private RectTransform _safe, _home, _academy, _homeFa, _academyFa, _dashboard, _dashboardFa;
+        private Button _language, _dashboardEntry, _dashboardEntryFa, _dashboardClose, _dashboardCloseFa;
+        private CanvasGroup _homeInput, _homeInputFa;
+        private bool _dashboardOpen;
         private Texture2D _faAtlas;
         private readonly Dictionary<string, RectInt> _faRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
         private bool _persian, _buildingPersian, _academyOpen;
@@ -41,14 +44,23 @@ namespace Hokmnameh.Unity
 
         public void SetVisible(bool visible)
         {
+            if (!visible && _dashboardOpen) CloseDashboard(false);
             if (gameObject.activeSelf != visible) gameObject.SetActive(visible);
             if (visible) ApplySafeArea();
         }
 
         public void OpenHome()
         {
+            if (_dashboardOpen) CloseDashboard(false);
             _academyOpen = false;
             ShowPage();
+        }
+
+        private void Update()
+        {
+#if ENABLE_LEGACY_INPUT_MANAGER
+            if (_dashboardOpen && Input.GetKeyDown(KeyCode.Escape)) CloseDashboard(true);
+#endif
         }
 
         private void Build(Action<int> practice, Action onlinePractice, Action freePlay, Action tools)
@@ -71,12 +83,14 @@ namespace Hokmnameh.Unity
             _safe = Place(root, "Safe area", 0, 0, 1, 1);
             BuildPages(practice, onlinePractice, freePlay, tools, false, out var home, out var academy);
             _home = home; _academy = academy;
+            _homeInput = home.gameObject.AddComponent<CanvasGroup>();
             if (LoadPersianLabels())
             {
                 BuildPages(practice, onlinePractice, freePlay, tools, true, out var homeFa, out var academyFa);
                 _homeFa = homeFa; _academyFa = academyFa;
+                _homeInputFa = homeFa.gameObject.AddComponent<CanvasGroup>();
                 _buildingPersian = false;
-                Card(_safe, "FA / EN", null, .05f, .722f, .24f, .781f, () =>
+                _language = Card(_safe, "FA / EN", null, .05f, .722f, .24f, .781f, () =>
                 {
                     _persian = !_persian;
                     PlayerPrefs.SetInt(LanguagePreference, _persian ? 1 : 0);
@@ -85,6 +99,9 @@ namespace Hokmnameh.Unity
                 });
                 _persian = PlayerPrefs.GetInt(LanguagePreference, 1) != 0;
             }
+            _dashboard = BuildDashboard(false, freePlay, out _dashboardClose);
+            if (_homeFa != null) _dashboardFa = BuildDashboard(true, freePlay, out _dashboardCloseFa);
+            _buildingPersian = false;
             OpenHome();
             ApplySafeArea();
         }
@@ -116,6 +133,61 @@ namespace Hokmnameh.Unity
             _academy.gameObject.SetActive(!_persian && _academyOpen);
             if (_homeFa != null) _homeFa.gameObject.SetActive(_persian && !_academyOpen);
             if (_academyFa != null) _academyFa.gameObject.SetActive(_persian && _academyOpen);
+            _homeInput.interactable = _homeInput.blocksRaycasts = !_dashboardOpen;
+            if (_homeInputFa != null)
+                _homeInputFa.interactable = _homeInputFa.blocksRaycasts = !_dashboardOpen;
+            if (_language != null) _language.gameObject.SetActive(!_dashboardOpen);
+            if (_dashboard != null) _dashboard.gameObject.SetActive(_dashboardOpen && !_persian);
+            if (_dashboardFa != null) _dashboardFa.gameObject.SetActive(_dashboardOpen && _persian);
+        }
+
+        private void OpenDashboard()
+        {
+            if (_academyOpen || _dashboardOpen) return;
+            _dashboardOpen = true;
+            ShowPage();
+            Focus(_persian ? _dashboardCloseFa : _dashboardClose);
+        }
+
+        private void CloseDashboard(bool focusEntry)
+        {
+            _dashboardOpen = false;
+            ShowPage();
+            Focus(focusEntry ? (_persian ? _dashboardEntryFa : _dashboardEntry) : null);
+        }
+
+        private static void Focus(Button button)
+        {
+            if (EventSystem.current != null)
+                EventSystem.current.SetSelectedGameObject(button == null ? null : button.gameObject);
+        }
+
+        private RectTransform BuildDashboard(bool persian, Action onlineProfile, out Button close)
+        {
+            _buildingPersian = persian;
+            var root = Place(_safe, persian ? "Dashboard FA" : "Dashboard EN", 0, 0, 1, 1);
+            root.gameObject.SetActive(false);
+            var barrier = Paint(root, new Color32(4, 12, 14, 195));
+            barrier.raycastTarget = true;
+            var frame = Place(root, "Dashboard border", .068f, .20f, .932f, .82f);
+            Paint(frame, new Color32(135, 186, 180, 240));
+            var pane = Place(frame, "Dashboard panel", .008f, .006f, .992f, .994f);
+            Paint(pane, new Color32(19, 51, 53, 246));
+            Label(Place(pane, "Dashboard title", .08f, .79f, .92f, .95f), "Dashboard", Brass, 53, FontStyle.Bold);
+            Label(Place(pane, "Entry note", .09f, .68f, .91f, .78f), "No coin entry fee", Muted, 25);
+            Card(pane, "Online profile", "VIEW ACCOUNT ONLINE", .09f, .46f, .91f, .67f, () =>
+            {
+                CloseDashboard(false);
+                onlineProfile();
+            });
+            Card(pane, "Academy", "PRACTICE WITH BOTS", .09f, .24f, .91f, .44f, () =>
+            {
+                CloseDashboard(false);
+                _academyOpen = true;
+                ShowPage();
+            });
+            close = Card(pane, "Close", null, .25f, .045f, .75f, .19f, () => CloseDashboard(true));
+            return root;
         }
 
         private void BuildPages(Action<int> practice, Action onlinePractice, Action freePlay, Action tools,
@@ -133,7 +205,10 @@ namespace Hokmnameh.Unity
             Card(home, "Free Play", "CASUAL ONLINE", .52f, .47f, .95f, .71f, freePlay);
             Card(home, "Ranked", "NOT OPEN YET", .05f, .19f, .48f, .43f, null);
             Card(home, "Sponsored", "NOT OPEN YET", .52f, .19f, .95f, .43f, null);
-            Card(home, "Local play & options", null, .05f, .035f, .95f, .15f, tools);
+            var entry = Card(home, "Dashboard", null, .05f, .035f, .48f, .15f, OpenDashboard);
+            if (persian) _dashboardEntryFa = entry;
+            else _dashboardEntry = entry;
+            Card(home, "Local play & options", null, .52f, .035f, .95f, .15f, tools);
             Label(Place(home, "Access", .26f, .722f, .94f, .78f), "No coin entry fee", Muted, 25);
 
             Title(academy, "ACADEMY", "PLAY AT YOUR PACE");
@@ -163,15 +238,16 @@ namespace Hokmnameh.Unity
             _safe.anchorMax = new Vector2(Mathf.Clamp01(area.xMax / width), Mathf.Clamp01(area.yMax / height));
         }
 
-        private void Card(RectTransform parent, string title, string detail, float x0, float y0, float x1, float y1, Action action)
+        private Button Card(RectTransform parent, string title, string detail, float x0, float y0, float x1, float y1, Action action)
         {
             var tile = _buildingPersian ? Place(parent, title, 1f - x1, y0, 1f - x0, y1)
                 : Place(parent, title, x0, y0, x1, y1);
             var image = Paint(tile, Panel);
             image.raycastTarget = action != null;
+            Button button = null;
             if (action != null)
             {
-                var button = tile.gameObject.AddComponent<Button>();
+                button = tile.gameObject.AddComponent<Button>();
                 button.targetGraphic = image;
                 var colors = button.colors;
                 colors.highlightedColor = new Color32(205, 244, 241, 255);
@@ -191,6 +267,7 @@ namespace Hokmnameh.Unity
                 Label(Place(tile, "Title", .07f, .34f, .93f, .77f), title, Paper, 40, FontStyle.Bold);
                 Label(Place(tile, "Detail", .06f, .1f, .94f, .32f), detail, Muted, 23);
             }
+            return button;
         }
 
         private void Label(RectTransform node, string value, Color tint, int size, FontStyle style = FontStyle.Normal)

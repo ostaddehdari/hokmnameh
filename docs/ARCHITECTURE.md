@@ -80,3 +80,10 @@ accounts. Admission takes authoritative session, reputation, suspension, skill a
 facts and cannot take commercial inputs. It does not publish an endpoint, start a match, or send
 invitations. To activate it, the durable queue adapter must bind an active ticket to the party
 version, revalidate eligibility at reservation time, and enforce exclusive account claims.
+
+## Lobby dashboard slice (S06-W02-T02)
+
+The Unity lobby has a separate Persian/English dashboard layer. While open it blocks
+underlying pointer and navigation input and keeps the selected game table untouched.
+Online profile and Academy navigate to the existing flows; the dashboard never shows
+guessed balances, rank or account state. Unity Editor visual acceptance remains pending.
