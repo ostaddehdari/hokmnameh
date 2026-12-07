@@ -13,10 +13,66 @@ internal readonly record struct RankedQueueSeat(Guid TicketId, Guid AccountId, i
 internal sealed record RankedLineup(RankedLineupKind Kind, RankedQueueSeat Team0First,
     RankedQueueSeat Team0Second, RankedQueueSeat Team1First, RankedQueueSeat Team1Second);
 
+// A frozen selector result for the trusted queue adapter. This is not a reservation.
+// The adapter must claim all chosen tickets in one durable operation and return the
+// committed snapshot before the proposal can be used to open Ready.
+internal sealed class RankedCandidateProposal
+{
+    private readonly RankedQueueTicket[] _tickets;
+    public RankedLineup Lineup { get; }
+    public IReadOnlyList<RankedQueueTicket> Tickets { get; }
+    public DateTimeOffset SelectedAt { get; }
+
+    internal RankedCandidateProposal(RankedLineup lineup, RankedQueueTicket[] chosen, DateTimeOffset selectedAt)
+    {
+        Lineup = lineup;
+        _tickets = (RankedQueueTicket[])chosen.Clone();
+        Tickets = Array.AsReadOnly(_tickets);
+        SelectedAt = selectedAt;
+    }
+
+    public RankedReadyCheck OpenFromCommittedReservation(Guid candidateId, Guid reservationId, Guid serverId,
+        long fence, IReadOnlyList<RankedQueueTicket> committedTickets, DateTimeOffset utcNow, TimeSpan readyWindow)
+    {
+        ArgumentNullException.ThrowIfNull(committedTickets);
+        if (utcNow < SelectedAt || committedTickets.Count != _tickets.Length)
+            throw new InvalidOperationException("Reservation must match the selected queue snapshot.");
+
+        // Detect a changed party roster, queue age, consent, missing ticket, or duplicate.
+        // Compare fields, not just ticket IDs, and do not depend on database row ordering.
+        var committed = committedTickets.ToArray();
+        if (committed.Length != _tickets.Length || !_tickets.All(ticket => committed.Contains(ticket)))
+            throw new InvalidOperationException("Reservation tickets changed after selection.");
+
+        return RankedReadyCheck.Open(candidateId, reservationId, serverId, fence, Lineup,
+            committed, utcNow, readyWindow, mixedApproved: Lineup.Kind == RankedLineupKind.DuoVs2Solo);
+    }
+}
+
 internal static class RankedCandidateSelection
 {
     // Do not truncate silently: the caller must page candidate buckets by age/region.
     public const int BatchLimit = 20;
+
+    public static RankedCandidateProposal? Propose(IReadOnlyList<RankedQueueTicket> snapshot, DateTimeOffset utcNow,
+        TimeSpan? minimumMixedWait, Func<RankedLineup, decimal?> evaluate)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (snapshot.Count > BatchLimit)
+            throw new ArgumentOutOfRangeException(nameof(snapshot), "Candidate batch exceeds its bound.");
+
+        var frozen = snapshot.ToArray();
+        var lineup = Choose(frozen, utcNow, minimumMixedWait, evaluate);
+        if (lineup is null) return null;
+        var ids = new HashSet<Guid>
+        {
+            lineup.Team0First.TicketId, lineup.Team0Second.TicketId,
+            lineup.Team1First.TicketId, lineup.Team1Second.TicketId
+        };
+        var chosen = frozen.Where(t => ids.Contains(t.TicketId))
+            .OrderBy(t => t.EnqueuedAt).ThenBy(t => t.TicketId).ToArray();
+        return new RankedCandidateProposal(lineup, chosen, utcNow);
+    }
 
     // Quality evaluator is mandatory, including for same-type matches. A null result
     // excludes a lineup; a non-negative result is the cost, with lower being better.
