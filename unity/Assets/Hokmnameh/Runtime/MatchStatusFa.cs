@@ -10,7 +10,20 @@ namespace Hokmnameh.Unity
     // their order/IDs or creates a result. Missing assets fall back as a whole line.
     internal sealed class MatchStatusFa
     {
-        private const float Gap = 9f;
+        private readonly string _resourceName;
+        private readonly float _gap;
+
+        internal MatchStatusFa(string resourceName = "MatchStatusFa", float gap = 9f)
+        {
+            _resourceName = resourceName;
+            _gap = gap;
+        }
+
+        internal bool HasLabel(string key)
+        {
+            if (!_loaded) Load();
+            return _atlas != null && _labels.ContainsKey(key);
+        }
         private readonly Dictionary<string, RectInt> _labels = new Dictionary<string, RectInt>(StringComparer.Ordinal);
         private readonly RectInt[] _scratch = new RectInt[16];
         private Texture2D _atlas;
@@ -24,7 +37,7 @@ namespace Hokmnameh.Unity
                 logicalParts.Length == 0 || logicalParts.Length > _scratch.Length) return false;
             if (!_loaded) Load();
             if (_atlas == null) return false;
-            float width = Gap * (logicalParts.Length - 1), height = 0;
+            float width = _gap * (logicalParts.Length - 1), height = 0;
             for (int i = 0; i < logicalParts.Length; i++)
             {
                 if (!_labels.TryGetValue(logicalParts[i], out var crop)) return false;
@@ -45,7 +58,7 @@ namespace Hokmnameh.Unity
                 var uv = new Rect((float)crop.x / _atlas.width, (float)crop.y / _atlas.height,
                     (float)crop.width / _atlas.width, (float)crop.height / _atlas.height);
                 GUI.DrawTextureWithTexCoords(dest, _atlas, uv);
-                right -= w + Gap * scale;
+                right -= w + _gap * scale;
             }
             GUI.color = previous;
             return true;
@@ -54,8 +67,8 @@ namespace Hokmnameh.Unity
         private void Load()
         {
             _loaded = true;
-            _atlas = Resources.Load<Texture2D>("Hokmnameh/MatchStatusFa");
-            var list = Resources.Load<TextAsset>("Hokmnameh/MatchStatusFaRects");
+            _atlas = Resources.Load<Texture2D>("Hokmnameh/" + _resourceName);
+            var list = Resources.Load<TextAsset>("Hokmnameh/" + _resourceName + "Rects");
             if (_atlas == null || list == null) return;
             foreach (var line in list.text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
             {
