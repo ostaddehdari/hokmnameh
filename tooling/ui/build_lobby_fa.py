@@ -29,6 +29,14 @@ LABELS = {
     "Online profile": "پروفایل آنلاین",
     "VIEW ACCOUNT ONLINE": "مشاهدهٔ حساب آنلاین",
     "Close": "بستن",
+    "Royal Legacy": "میراث پادشاهان",
+    "STORY PREVIEW": "پیش‌نمایش داستان",
+    "The Broken Crown": "تاج شکسته",
+    "A crown scattered in pieces": "تاجی که تکه‌هایش پراکنده‌اند",
+    "Hall of Forgotten Kings": "تالار پادشاهان فراموش‌شده",
+    "Portraits hide another clue": "سرنخی دیگر میان پرتره‌هاست",
+    "Progress and rewards are not live": "پیشرفت و پاداش هنوز فعال نیست",
+    "Back to dashboard": "بازگشت به داشبورد",
 }
 
 def main():

@@ -22,3 +22,11 @@ Dashboard|680|530|159|54
 Online profile|8|457|227|55
 VIEW ACCOUNT ONLINE|344|464|318|48
 Close|680|461|124|51
+Royal Legacy|8|386|301|54
+STORY PREVIEW|344|392|314|48
+The Broken Crown|680|385|216|55
+A crown scattered in pieces|8|332|318|36
+Hall of Forgotten Kings|344|327|316|41
+Portraits hide another clue|680|329|311|39
+Progress and rewards are not live|8|262|313|34
+Back to dashboard|344|243|318|53
