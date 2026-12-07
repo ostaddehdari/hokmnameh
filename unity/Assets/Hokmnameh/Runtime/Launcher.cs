@@ -35,6 +35,7 @@ namespace Hokmnameh.Unity
         private bool _showBehavior;
         private bool _showAcademyHistory;
         private bool _showPracticeResultHistory, _practiceResultHistoryRequested;
+        private readonly MatchStatusFa _academyHistoryFa = new MatchStatusFa("AcademyHistoryFa", 3f);
         private string _practiceResultRoomId;
         private string _error = "";
         private string _nickname = "";
@@ -491,8 +492,8 @@ namespace Hokmnameh.Unity
                 _practiceResultRoomId = roomId;
                 _showPracticeResultHistory = _practiceResultHistoryRequested = false;
             }
-            if (GUILayout.Button(_showPracticeResultHistory ? "Hide recorded practice XP" : "View recorded practice XP",
-                GUILayout.Height(44)))
+            if (AcademyHistoryButton(_showPracticeResultHistory ? "hide-xp" : "open-xp",
+                _showPracticeResultHistory ? "Hide recorded practice XP" : "View recorded practice XP", 44))
             {
                 _showPracticeResultHistory = !_showPracticeResultHistory;
                 if (_showPracticeResultHistory && !_practiceResultHistoryRequested)
@@ -502,13 +503,14 @@ namespace Hokmnameh.Unity
                 }
             }
             if (!_showPracticeResultHistory) return;
-            GUILayout.Label("Recent online practice rounds for your account, not just this game.", _body);
+            AcademyHistoryLine("scope", "Recent online practice rounds for your account.");
+            AcademyHistoryLine("not-match", "This list is not limited to this game.");
             DrawAcademyHistoryContent();
         }
         private void DrawAcademyHistory()
         {
-            if (GUILayout.Button(_showAcademyHistory ? "Hide practice history" : "Recent practice rounds",
-                GUILayout.Height(40)))
+            if (AcademyHistoryButton(_showAcademyHistory ? "hide-history" : "open-history",
+                _showAcademyHistory ? "Hide practice history" : "Recent practice rounds", 40))
             {
                 _showAcademyHistory = !_showAcademyHistory;
                 if (_showAcademyHistory) _online.RefreshAcademyHistory();
@@ -518,26 +520,63 @@ namespace Hokmnameh.Unity
         private void DrawAcademyHistoryContent()
         {
             if (_online.AcademyHistoryPending)
-                GUILayout.Label("Loading online practice history…", _body);
+                AcademyHistoryLine("loading", "Loading online practice history…");
             else if (_online.AcademyHistoryUnavailable)
             {
-                GUILayout.Label("Practice history is unavailable.", _body);
-                if (GUILayout.Button("Retry history", GUILayout.Height(36))) _online.RefreshAcademyHistory();
+                AcademyHistoryLine("unavailable", "Practice history is unavailable.");
+                if (AcademyHistoryButton("retry", "Retry history", 36)) _online.RefreshAcademyHistory();
             }
             else if (_online.AcademyHistory?.rounds is { } rounds)
             {
-                if (rounds.Length == 0) GUILayout.Label("No completed online practice rounds in the last 30 days.", _body);
+                if (rounds.Length == 0)
+                    AcademyHistoryLine("empty", "No completed online practice rounds in the last 30 days.");
                 foreach (var round in rounds)
                 {
                     if (round == null || round.xp < 0 ||
                         !DateTimeOffset.TryParse(round.completedAt, System.Globalization.CultureInfo.InvariantCulture,
                             System.Globalization.DateTimeStyles.AssumeUniversal, out var completed)) continue;
-                    GUILayout.Label(completed.ToLocalTime().ToString("yyyy-MM-dd HH:mm") + "   "
-                        + (round.won ? "Won" : "Lost") + "   XP: " + round.xp, _body);
+                    string date = completed.ToLocalTime().ToString("yyyy-MM-dd HH:mm",
+                        System.Globalization.CultureInfo.InvariantCulture);
+                    string english = (round.won ? "Won" : "Lost") + "   XP: " + round.xp;
+                    Rect row = GUILayoutUtility.GetRect(0f, 35f, GUILayout.ExpandWidth(true));
+                    if (Event.current.type != EventType.Repaint) continue;
+                    if (_lobby?.UsesPersian == true)
+                    {
+                        // The renderer lays tokens out right to left. Reverse the digit
+                        // tokens only so values like 120 keep their normal reading order.
+                        string xp = round.xp.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        var parts = new string[2 + xp.Length];
+                        parts[0] = round.won ? "won" : "lost";
+                        parts[1] = "xp";
+                        for (int digit = 0; digit < xp.Length; digit++)
+                            parts[2 + digit] = "d" + xp[xp.Length - 1 - digit];
+                        var result = new Rect(row.center.x, row.y, row.width * .5f, row.height);
+                        if (_academyHistoryFa.TryDraw(result, _body.normal.textColor, parts))
+                        {
+                            GUI.Label(new Rect(row.x, row.y, row.width * .5f, row.height), date, _body);
+                            continue;
+                        }
+                    }
+                    GUI.Label(row, date + "   " + english, _body);
                 }
             }
         }
 
+        private bool AcademyHistoryButton(string key, string english, int height)
+        {
+            bool hasPersian = _lobby?.UsesPersian == true && _academyHistoryFa.HasLabel(key);
+            bool pressed = GUILayout.Button(hasPersian ? "" : english, GUILayout.Height(height));
+            if (hasPersian && Event.current.type == EventType.Repaint)
+                _academyHistoryFa.TryDraw(GUILayoutUtility.GetLastRect(), _body.normal.textColor, key);
+            return pressed;
+        }
+        private void AcademyHistoryLine(string key, string english)
+        {
+            Rect area = GUILayoutUtility.GetRect(0f, 30f, GUILayout.ExpandWidth(true));
+            if (Event.current.type == EventType.Repaint &&
+                !(_lobby?.UsesPersian == true && _academyHistoryFa.TryDraw(area, _body.normal.textColor, key)))
+                GUI.Label(area, english, _body);
+        }
         private void DrawAcademyControls()
         {
             if (_online?.Academy != null)

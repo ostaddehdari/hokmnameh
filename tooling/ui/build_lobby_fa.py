@@ -91,11 +91,30 @@ MATCH_MOTION_LABELS = {
 }
 
 
+ACADEMY_HISTORY_LABELS = {
+    "open-xp": "نمایش امتیاز تجربهٔ ثبت‌شده",
+    "hide-xp": "بستن امتیاز تجربه",
+    "scope": "دورهای اخیر تمرین آنلاین این حساب",
+    "not-match": "این فهرست فقط مربوط به بازی فعلی نیست.",
+    "open-history": "دورهای اخیر تمرین",
+    "hide-history": "بستن سابقهٔ تمرین",
+    "loading": "در حال دریافت سابقهٔ تمرین…",
+    "unavailable": "سابقهٔ تمرین در دسترس نیست.",
+    "retry": "تلاش دوباره",
+    "empty": "در ۳۰ روز گذشته تمرین آنلاینی ثبت نشده.",
+    "won": "برد",
+    "lost": "باخت",
+    "xp": "تجربه",
+}
+ACADEMY_DIGITS = "۰۱۲۳۴۵۶۷۸۹"
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("font", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--match", action="store_true", help="Generate the match table atlas")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--match", action="store_true", help="Generate the match table atlas")
+    modes.add_argument("--academy-history", action="store_true", help="Generate the Academy history atlas")
     args = parser.parse_args()
     digest = hashlib.sha256(args.font.read_bytes()).hexdigest()
     if digest != "f635fdbea28f265de395ba83b4b1570dcf2f58d13c65469e61903b1c2d2ae723":
@@ -103,12 +122,18 @@ def main():
     if not features.check_feature("raqm"):
         raise SystemExit("Pillow with libraqm is required for Persian shaping.")
     labels, stem = (MATCH_LABELS, "MatchFa") if args.match else (LABELS, "LobbyFa")
-    width, height = 1024, (512 if args.match else 1024)
+    if args.academy_history:
+        labels, stem = ACADEMY_HISTORY_LABELS, "AcademyHistoryFa"
+    width, height = 1024, (512 if args.match or args.academy_history else 1024)
     atlas = Image.new("RGBA", (width, height), (255, 255, 255, 0))
     draw = ImageDraw.Draw(atlas)
     rows = []
     cells = [(key, label, i % 3 * 336 + 8, i // 3 * 68 + 8, 320, 55, 52)
              for i, (key, label) in enumerate(labels.items())]
+    if args.academy_history:
+        digits_top = ((len(labels) + 2) // 3) * 68 + 8
+        cells.extend((f"d{i}", digit, i * 64 + 8, digits_top, 56, 49, 42)
+                     for i, digit in enumerate(ACADEMY_DIGITS))
     if args.match:
         motion_top = ((len(labels) + 2) // 3) * 68 + 8
         cells.extend((key, label, i % 6 * 168 + 8, motion_top + i // 6 * 46, 156, 42, 42)
