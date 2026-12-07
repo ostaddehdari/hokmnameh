@@ -63,7 +63,7 @@ namespace Hokmnameh.Unity
             ShowPage();
         }
 
-        private void OpenAcademy()
+        public void OpenAcademy()
         {
             _academyOpen = true;
             ShowPage();

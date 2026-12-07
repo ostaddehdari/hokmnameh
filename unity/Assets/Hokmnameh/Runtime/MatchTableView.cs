@@ -77,7 +77,7 @@ namespace Hokmnameh.Unity
         }
 
         public void Draw(GameSnapshot view, bool canAct, bool offlinePractice, bool persian, bool authorityFresh, CardBackPalette back, GUIStyle heading,
-            Action<int> trump, Action<int> play)
+            Action<int> trump, Action<int> play, Action rematch, Action academy)
         {
             InitStyles();
             if (persian && !_faRead) LoadPersianLabels();
@@ -100,7 +100,16 @@ namespace Hokmnameh.Unity
                 StatusLine(persian, "Final score " + view.matchPoints[0] + " : " + view.matchPoints[1], _plain, 33,
                     "final-score", "team", Num(1), "colon", Num(view.matchPoints[0]), "divider",
                     "team", Num(2), "colon", Num(view.matchPoints[1]));
-                if (offlinePractice) DrawPracticeTricks(persian);
+                if (offlinePractice)
+                {
+                    const string noRewards = "Offline practice does not award online XP, coins, or rank.";
+                    if (TryFa(persian, noRewards, out var notice))
+                        PaintFa(GUILayoutUtility.GetRect(0f, 30f, GUILayout.ExpandWidth(true)), notice, _plain.normal.textColor);
+                    else GUILayout.Label(noRewards, _plain, GUILayout.Height(30));
+                    if (ActionButton(persian, "Play again", "Play again", 48)) rematch();
+                    if (ActionButton(persian, "Back to Academy", "Back to Academy", 44)) academy();
+                    DrawPracticeTricks(persian);
+                }
                 return;
             }
 

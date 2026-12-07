@@ -66,6 +66,9 @@ MATCH_LABELS = {
     "Last trick": "دور قبلی",
     "Show practice trick history": "نمایش تاریخچهٔ تمرین",
     "Hide practice trick history": "بستن تاریخچهٔ تمرین",
+    "Play again": "بازی دوباره",
+    "Back to Academy": "بازگشت به آکادمی",
+    "Offline practice does not award online XP, coins, or rank.": "بدون پاداش و رتبهٔ آنلاین",
 }
 
 
