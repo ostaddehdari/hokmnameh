@@ -28,7 +28,7 @@ namespace Hokmnameh.Unity
         private string _inviteCode = "";
         private string _hostIp = "192.168.43.1";
         private string _lanJoinCode = "";
-        private float _cutIndex = 26f;
+        private readonly CutInteractionController _cutView = new CutInteractionController();
         private bool _confirmLeave;
         private bool _showBehavior;
         private string _error = "";
@@ -162,10 +162,12 @@ namespace Hokmnameh.Unity
                     _mode == Mode.Client ? _client?.Snapshot : _online?.State?.game;
                 var cutSeat = _mode == Mode.Host ? _host?.CutSeat ?? -1 :
                     _mode == Mode.Client ? _client?.CutSeat ?? -1 : -1;
-                bool onlineTableFirst = _mode == Mode.Online && snapshot != null && _online?.State?.room?.started == true;
+                bool onlineCut = _mode == Mode.Online && _online?.IsCutPending == true;
+                bool onlineTableFirst = _mode == Mode.Online && !onlineCut && snapshot != null &&
+                    _online?.State?.room?.started == true;
                 if (_mode == Mode.Online && !onlineTableFirst) DrawOnlineControls();
                 if (cutSeat >= 0) { _matchTable.ClearSelection(); DrawLanCut(cutSeat); }
-                else if (_mode != Mode.Client || _client?.SessionEnded != true) DrawGame(snapshot);
+                else if (!onlineCut && (_mode != Mode.Client || _client?.SessionEnded != true)) DrawGame(snapshot);
                 else _matchTable.ClearSelection();
                 if (onlineTableFirst) DrawOnlineControls(showClock: false);
                 GUILayout.EndScrollView();
@@ -180,22 +182,20 @@ namespace Hokmnameh.Unity
             GUILayout.Label("Seat " + cutSeat + " cuts before the cards are dealt.", _body);
             if (!string.IsNullOrEmpty(commitment))
                 GUILayout.Label("Round commitment: " + commitment.Substring(0, Math.Min(12, commitment.Length)), _body);
-            if (localSeat != cutSeat) return;
-            _cutIndex = GUILayout.HorizontalSlider(_cutIndex, 1, 51, GUILayout.Height(36));
-            var index = Mathf.RoundToInt(_cutIndex);
-            var prior = GUI.enabled;
-            GUI.enabled = prior && (_mode == Mode.Host ? _host?.CanCut == true : _client?.CanCut == true);
-            if (GUILayout.Button("Cut at " + index, GUILayout.Height(46)))
-            {
-                try
-                {
-                    if (_mode == Mode.Host) _host?.LocalCut(index);
-                    else _client?.SelectCut(index);
-                }
-                catch (GameRuleException e) { _error = e.Message; }
-            }
-            GUI.enabled = prior;
+            bool canCut = _mode == Mode.Host ? _host?.CanCut == true : _client?.CanCut == true;
+            _cutView.Draw("lan:" + commitment, canCut && localSeat == cutSeat, localSeat == cutSeat, _body, SendLanCut);
         }
+
+        private void SendLanCut(int index)
+        {
+            try
+            {
+                if (_mode == Mode.Host) _host?.LocalCut(index);
+                else _client?.SelectCut(index);
+            }
+            catch (GameRuleException e) { _error = e.Message; }
+        }
+
         private void DrawMenu()
         {
             GUILayout.Space(24);
@@ -280,12 +280,9 @@ namespace Hokmnameh.Unity
                 }
                 if (_online.IsCutPending)
                 {
-                    GUILayout.Label("Cut position: " + Mathf.RoundToInt(_cutIndex), _body);
-                    var priorEnabled = GUI.enabled;
-                    GUI.enabled = priorEnabled && _online.CanCut;
-                    _cutIndex = GUILayout.HorizontalSlider(_cutIndex, 1, 51);
-                    if (GUILayout.Button("Cut the deck", GUILayout.Height(44))) _online.Cut(Mathf.RoundToInt(_cutIndex));
-                    GUI.enabled = priorEnabled;
+                    var state = _online.State;
+                    _cutView.Draw("online:" + _online.InviteCode + ":" + state.stateVersion, _online.CanCut,
+                        state.isYourCut, _body, _online.Cut);
                 }
                 if (room?.mode == "practice") DrawAcademyControls();
                 // Once seated, leave the profile/identity editor in the lobby so
@@ -459,7 +456,7 @@ namespace Hokmnameh.Unity
             _online?.Stop(); _online = null;
             _practice = null; _error = ""; _mode = Mode.Menu; _phoneDemo = false; _phoneReal = false;
             _phoneNumber = ""; _verificationCode = "";
-            _lanJoinCode = ""; _confirmLeave = false; _cutIndex = 26;
+            _lanJoinCode = ""; _confirmLeave = false; _cutView.Reset();
             _showBehavior = false;
             _seenProfileVersion = 0;
             _seenNicknameVersion = 0;
