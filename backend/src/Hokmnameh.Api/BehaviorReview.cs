@@ -16,31 +16,43 @@ public sealed class BehaviorReview(string connectionString)
         await using var c = new NpgsqlConnection(connectionString);
         await c.OpenAsync(ct);
         var incidents = new List<BehaviorIncident>();
+        // A single statement gives the total, evidence and appeal flags one
+        // PostgreSQL snapshot and one clock boundary. The 100-row page is
+        // presentation only and never limits the distinct-match review count.
         await using var cmd = new NpgsqlCommand("""
-            SELECT e.match_id,e.sequence,e.happened_at,e.kind,(a.account_id IS NOT NULL)
-            FROM match_events_v1 e
-            JOIN match_participants p ON p.match_id=e.match_id AND p.seat=e.actor_seat AND p.account_id=@account
-            JOIN recorded_matches m ON m.id=e.match_id AND m.game_mode<>'practice'
-            LEFT JOIN behavior_appeals_v1 a ON a.match_id=e.match_id AND a.event_sequence=e.sequence AND a.account_id=p.account_id
-            WHERE e.kind IN ('seat-abandoned','card-auto-played','trump-fallback','trump-staged-fallback')
-              AND e.happened_at>=now()-interval '30 days'
-            ORDER BY e.happened_at DESC,e.sequence DESC LIMIT 100
+            WITH evidence AS NOT MATERIALIZED (
+                SELECT e.match_id,e.sequence,e.happened_at,e.kind
+                FROM match_events_v1 e
+                JOIN match_participants p ON p.match_id=e.match_id AND p.seat=e.actor_seat AND p.account_id=@account
+                JOIN recorded_matches m ON m.id=e.match_id AND m.game_mode<>'practice'
+                WHERE e.kind IN ('seat-abandoned','card-auto-played','trump-fallback','trump-staged-fallback')
+                  AND e.happened_at>=now()-interval '30 days'
+            ), totals AS (
+                SELECT count(DISTINCT match_id) AS explicit_leave_matches
+                FROM evidence WHERE kind='seat-abandoned'
+            ), page AS (
+                SELECT match_id,sequence,happened_at,kind FROM evidence
+                ORDER BY happened_at DESC,sequence DESC,match_id DESC LIMIT 100
+            )
+            SELECT t.explicit_leave_matches,p.match_id,p.sequence,p.happened_at,p.kind,(a.account_id IS NOT NULL)
+            FROM totals t LEFT JOIN page p ON TRUE
+            LEFT JOIN behavior_appeals_v1 a ON a.match_id=p.match_id AND a.event_sequence=p.sequence AND a.account_id=@account
+            ORDER BY p.happened_at DESC,p.sequence DESC,p.match_id DESC
             """,c);
         cmd.Parameters.AddWithValue("account",account);
-        await using (var reader = await cmd.ExecuteReaderAsync(ct))
-            while (await reader.ReadAsync(ct))
-                incidents.Add(new BehaviorIncident(reader.GetGuid(0),reader.GetInt64(1),
-                    new DateTimeOffset(reader.GetDateTime(2).ToUniversalTime()),
-                    reader.GetString(3)=="seat-abandoned" ? "explicit-leave" : "automatic-turn",reader.GetBoolean(4)));
-        // Count distinct matches, even if a player has repeatedly left/reclaimed one seat.
-        await using var count = new NpgsqlCommand("""
-            SELECT count(DISTINCT e.match_id) FROM match_events_v1 e
-            JOIN match_participants p ON p.match_id=e.match_id AND p.seat=e.actor_seat AND p.account_id=@account
-            JOIN recorded_matches m ON m.id=e.match_id AND m.game_mode<>'practice'
-            WHERE e.kind='seat-abandoned' AND e.happened_at>=now()-interval '30 days'
-            """,c);
-        count.Parameters.AddWithValue("account",account);
-        var n = Convert.ToInt32(await count.ExecuteScalarAsync(ct));
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        int n = 0;
+        if (await reader.ReadAsync(ct))
+        {
+            n = checked((int)reader.GetInt64(0));
+            do
+            {
+                if (reader.IsDBNull(1)) continue; // the aggregate's row when the page is empty
+                incidents.Add(new BehaviorIncident(reader.GetGuid(1),reader.GetInt64(2),
+                    new DateTimeOffset(reader.GetDateTime(3).ToUniversalTime()),
+                    reader.GetString(4)=="seat-abandoned" ? "explicit-leave" : "automatic-turn",reader.GetBoolean(5)));
+            } while (await reader.ReadAsync(ct));
+        }
         return new BehaviorReviewView(n,n==0 ? "none" : n==1 ? "notice" : n<4 ? "review" : "priority-review",incidents.ToArray());
     }
 
