@@ -334,3 +334,16 @@ sample-selected best vs. the recorded choice. These bounds describe sampling
 noise, not model bias or the player's actual ability. Unsupported or
 inconsistent observations return no estimate. No endpoint, report delivery,
 live integration, persistence or hidden hand serialization was added.
+
+## Sponsored tournament admission (S10-W03-T01)
+
+Internal admission evaluation takes a published, event-versioned policy and
+trusted, account-bound eligibility and roster snapshots. It checks the
+registration window, age/region eligibility attestations, configurable minimum
+level and fair-play credit, and capacity. It returns explicit rejection causes;
+an existing registration returns the same ID without consuming a second seat.
+Only a version-bound seat **proposal** is produced for new applicants. The future
+writer must recheck the window and both revisions and reserve capacity and
+account uniqueness atomically. No age or region identifiers, fee, payment,
+prize, currency, RNG or MMR enter the contract. No event, public endpoint,
+registration store, bracket, operator control or legal prize approval is added.
