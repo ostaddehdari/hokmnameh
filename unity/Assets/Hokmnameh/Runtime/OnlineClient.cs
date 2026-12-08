@@ -70,6 +70,8 @@ namespace Hokmnameh.Unity
         public OnlineReputation Reputation { get; private set; }
         public OnlineBehaviorReview BehaviorReview { get; private set; }
         public bool BehaviorPending { get; private set; }
+        internal bool BehaviorReviewUnavailable { get; private set; }
+        internal bool BehaviorAppealFailed { get; private set; }
         public OnlineState State { get; private set; }
         public string InviteCode { get; private set; } = "";
         private bool HasLiveSocket => _realtime != null && _realtime.IsConnected;
@@ -351,24 +353,40 @@ namespace Hokmnameh.Unity
         {
             if (_stopped || BehaviorPending || string.IsNullOrEmpty(_token)) return;
             BehaviorPending = true;
+            BehaviorReviewUnavailable = false;
             _runner.StartCoroutine(Request("GET", "/api/v1/behavior/review", null, data =>
             {
+                var review = JsonUtility.FromJson<OnlineBehaviorReview>(data);
+                if (review?.incidents == null || review.explicitLeaveMatches < 0 ||
+                    review.reviewTier is not ("none" or "notice" or "review" or "priority-review"))
+                    throw new FormatException("Invalid behavior review.");
+                BehaviorReview = review;
                 BehaviorPending = false;
-                BehaviorReview = JsonUtility.FromJson<OnlineBehaviorReview>(data);
-            }, null, () => BehaviorPending = false));
+            }, null, () =>
+            {
+                BehaviorPending = false;
+                BehaviorReviewUnavailable = true;
+            }, quiet: true));
         }
+
         public void AppealBehavior(OnlineBehaviorIncident incident, string reason)
         {
             if (_stopped || BehaviorPending || incident == null || incident.appealRequested ||
                 incident.category != "explicit-leave" || !Guid.TryParse(incident.matchId, out var match) ||
                 incident.eventSequence < 1 || (reason != "connection" && reason != "accidental" && reason != "other")) return;
             BehaviorPending = true;
+            BehaviorAppealFailed = false;
             _runner.StartCoroutine(Request("POST", "/api/v1/behavior/appeals/" + match.ToString("D") + "/" +
-                incident.eventSequence.ToString(CultureInfo.InvariantCulture), "{\"reason\":\"" + reason + "\"}", data =>
+                incident.eventSequence.ToString(CultureInfo.InvariantCulture), "{\"reason\":\"" + reason + "\"}", _ =>
+            {
+                // A successful POST confirms receipt, not adjudication.
+                incident.appealRequested = true;
+                BehaviorPending = false;
+            }, null, () =>
             {
                 BehaviorPending = false;
-                RefreshBehavior();
-            }, null, () => BehaviorPending = false));
+                BehaviorAppealFailed = true;
+            }, quiet: true));
         }
         public void ClaimAcademyStarter()
         {
