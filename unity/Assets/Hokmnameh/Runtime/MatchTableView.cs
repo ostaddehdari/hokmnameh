@@ -58,6 +58,7 @@ namespace Hokmnameh.Unity
         private readonly MatchStatusFa _practiceReviewFa = new MatchStatusFa("PracticeReviewFa", 3f);
         private readonly MatchStatusFa _practiceCoverageFa = new MatchStatusFa("PracticeReviewCoverageFa", 3f);
         private readonly MatchStatusFa _keyboardFa = new MatchStatusFa("PracticeKeyboardFa");
+        private readonly MatchStatusFa _practiceRuleFa = new MatchStatusFa("PracticeTurnRuleFa");
         private bool _keyboardSelection, _keyboardConfirmHeld;
         private int _selected = -1;
         private TurnStamp _selectionTurn;
@@ -188,7 +189,12 @@ namespace Hokmnameh.Unity
                 phase == GamePhase.DealingSecond || phase == GamePhase.DealingFinal
                     ? "Waiting for the deal" : "Waiting for the next turn";
             var hintStyle = playing ? _turn : _plain;
-            if (TryFa(persian, hint, out var hintCrop))
+            if (offlinePractice && authorityFresh && playing && legal.Length > 0)
+                DrawPracticeRule(persian, view.ledSuit, legal, hintStyle);
+            else if (offlinePractice && authorityFresh && choosing && canAct &&
+                view.yourSeat == view.hakem && view.hand.Length == ClassicRules.PreliminaryCardsPerSeat)
+                DrawPracticeRuleLine(persian, "first-five", "Choose trump from your first five.", hintStyle);
+            else if (TryFa(persian, hint, out var hintCrop))
                 PaintFa(GUILayoutUtility.GetRect(0f, 28f, GUILayout.ExpandWidth(true)), hintCrop, hintStyle.normal.textColor);
             else GUILayout.Label(hint, hintStyle, GUILayout.Height(28));
             bool keyboardActive = offlinePractice && authorityFresh && playing && wasEnabled &&
@@ -256,6 +262,32 @@ namespace Hokmnameh.Unity
                 GUI.enabled = wasEnabled;
             }
             if (offlinePractice) DrawPracticeTricks(persian, finished: false);
+        }
+
+        private void DrawPracticeRule(bool persian, int ledSuit, int[] legal, GUIStyle style)
+        {
+            if (ledSuit < 0 || ledSuit >= SuitNames.Length)
+            {
+                DrawPracticeRuleLine(persian, "lead", "You lead. Any card is legal.", style);
+                return;
+            }
+
+            // The same Core legal list drives the buttons. No rankings or inferences
+            // about another seat enter the lesson.
+            bool follows = HokmGame.SuitOf(legal[0]) == ledSuit;
+            string suit = SuitNames[ledSuit];
+            DrawPracticeRuleLine(persian, (follows ? "follow-" : "void-") + suit,
+                follows ? "You have " + suit + ". Follow suit." :
+                    "No " + suit + ". Any card, even trump.", style);
+        }
+
+        private void DrawPracticeRuleLine(bool persian, string key, string english, GUIStyle style)
+        {
+            if (persian && _practiceRuleFa.HasLabel(key))
+                _practiceRuleFa.TryDraw(GUILayoutUtility.GetRect(0f, 28f, GUILayout.ExpandWidth(true)),
+                    style.normal.textColor, key);
+            else
+                GUILayout.Label(english, style, GUILayout.Height(28));
         }
 
         // Practice shortcuts are deliberately separate from LAN and online input.

@@ -52,6 +52,14 @@ PRACTICE_KEYBOARD_LABELS = {
     "choose-and-confirm": "کلیدهای چپ و راست: انتخاب کارت، اینتر: تأیید",
 }
 
+PRACTICE_TURN_RULE_LABELS = {
+    "first-five": "حکم را با همان پنج کارت اول انتخاب کنید.",
+    "lead": "شما دست را شروع می‌کنید؛ هر کارتی مجاز است.",
+}
+for english, persian in (("Spades", "پیک"), ("Hearts", "دل"), ("Diamonds", "خشت"), ("Clubs", "گشنیز")):
+    PRACTICE_TURN_RULE_LABELS[f"follow-{english}"] = f"خالِ شروع {persian} است؛ باید از همان خال بازی کنید."
+    PRACTICE_TURN_RULE_LABELS[f"void-{english}"] = f"{persian} ندارید؛ هر کارتی، حتی حکم، مجاز است."
+
 DISCOVERY_LABELS = {
     "addresses": "نشانی‌های محلی میزبان در شبکه وای‌فای مشترک",
     "no-address": "نشانی محلی سازگار پیدا نشد.",
@@ -138,7 +146,7 @@ if __name__ == "__main__":
     parser.add_argument("--font", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path(
         "unity/Assets/Hokmnameh/Resources/Hokmnameh"))
-    parser.add_argument("--atlas", choices=("match", "lan", "discovery", "invitation", "practice-keyboard"), default="match")
+    parser.add_argument("--atlas", choices=("match", "lan", "discovery", "invitation", "practice-keyboard", "practice-turn-rule"), default="match")
     args = parser.parse_args()
     if args.atlas == "lan":
         build(args.font, args.output, LAN_LABELS, "LanExitFa", font_size=32, dense=True)
@@ -148,5 +156,7 @@ if __name__ == "__main__":
         build(args.font, args.output, INVITATION_LABELS, "LanInvitationFa", font_size=32, dense=True)
     elif args.atlas == "practice-keyboard":
         build(args.font, args.output, PRACTICE_KEYBOARD_LABELS, "PracticeKeyboardFa", font_size=32)
+    elif args.atlas == "practice-turn-rule":
+        build(args.font, args.output, PRACTICE_TURN_RULE_LABELS, "PracticeTurnRuleFa", font_size=32, dense=True)
     else:
         build(args.font, args.output)

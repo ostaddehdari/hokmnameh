@@ -384,3 +384,12 @@ card IDs, replay secrets or private hands. This primitive is not registered at
 startup, called by live match processing, persisted or authorized for client
 use. A later producer must prove account-to-seat binding and a finished
 sequence, and supply a bounded replay reader; reports need a separate ACL.
+
+## Offline Academy turn lesson (S06-W03-T03)
+
+The offline table explains the first five at trump selection and, on the
+player's own turn, distinguishes leading, following the led suit, and being
+void in that suit. The follow/void lesson derives from the exact shared Core
+legal-card list already used for the buttons. Both languages give the rule
+without ranking cards or reading another seat's hand. No prompt is added to
+LAN or online/ranked play, and controls and game state are unchanged.
