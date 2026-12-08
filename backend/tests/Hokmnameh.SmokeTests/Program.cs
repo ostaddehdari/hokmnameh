@@ -305,6 +305,22 @@ foreach (int level in new[] { HokmBot.Beginner, HokmBot.Intermediate, HokmBot.Ha
 var lanGame = new HokmGame();
 lanGame.StartRound(0);
 var lanSeatView = lanGame.Snapshot(1);
+// Synthetic clipboard envelope: no real seat secret, socket, or external lookup.
+const string inviteFixtureCode = "0123456789ABCDEF0123456789ABCDEF";
+Assert(LanInvite.TryBuild("192.168.4.1", inviteFixtureCode, out var localInvite) &&
+    LanInvite.TryParse(localInvite, out var localInviteIp, out var localInviteCode) &&
+    localInviteIp == "192.168.4.1" && localInviteCode == inviteFixtureCode,
+    "LAN private invitation round trip");
+Assert(LanInvite.TryParse("HKM-LAN1|۱۹۲.۱۶۸.۴.۱|٠١٢٣٤٥٦٧٨٩ABCDEF۰۱۲۳۴۵۶۷۸۹ABCDEF",
+    out var localizedInviteIp, out var localizedInviteCode) &&
+    localizedInviteIp == "192.168.4.1" && localizedInviteCode == inviteFixtureCode,
+    "LAN invitation normalizes Persian and Arabic digits");
+foreach (string badInvite in new[] {
+    "https://example.invalid/", "HKM-LAN1|8.8.8.8|" + inviteFixtureCode,
+    "HKM-LAN1|127.0.0.1|" + inviteFixtureCode, "HKM-LAN1|192.168.4|" + inviteFixtureCode,
+    localInvite + "|extra", "HKM-LAN1|192.168.4.1|short", new string('X', 97) })
+    Assert(!LanInvite.TryParse(badInvite, out var rejectedIp, out var rejectedCode) &&
+        rejectedIp.Length == 0 && rejectedCode.Length == 0, "LAN invitation fails closed on malformed or nonlocal input");
 Assert(LanWire.IsPrivateRoundView(lanSeatView, 1) && !LanWire.IsPrivateRoundView(lanSeatView, 2),
     "LAN private E04 round accepts only the intended seat");
 lanSeatView.shuffleCommitment = new string('x', 64);

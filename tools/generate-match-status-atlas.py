@@ -57,6 +57,21 @@ DISCOVERY_LABELS = {
     "router-fallback": "در صورت مشکل هات‌اسپات، هر چهار گوشی به یک مودم وصل شوند.",
 }
 
+INVITATION_LABELS = {
+    "select-ip": "نشانی شبکه مشترک را برای کپی یا دعوت انتخاب کنید.",
+    "selected-ip": "نشانی انتخاب‌شده برای دعوت",
+    "private-only": "کد یا دعوت خصوصی هر صندلی را فقط به همان بازیکن بدهید.",
+    "choose-first": "برای کپی دعوت کامل ابتدا نشانی میزبان را انتخاب کنید.",
+    "paste-invite": "جای‌گذاری دعوت خصوصی",
+    "copied": "کپی شد؛ اطلاعات خصوصی را فقط به بازیکن مورد نظر بدهید.",
+    "loaded": "دعوت آماده است؛ نشانی را بررسی کنید و سپس بپیوندید.",
+    "invalid": "دعوت محلی نامعتبر است؛ می‌توانید دستی وارد کنید.",
+    "clipboard": "حافظه کپی در دسترس نیست؛ اطلاعات را دستی وارد کنید.",
+}
+for seat, digit in enumerate("۱۲۳", 1):
+    INVITATION_LABELS[f"copy-code-{seat}"] = f"کپی کد صندلی {digit}"
+    INVITATION_LABELS[f"copy-invite-{seat}"] = f"کپی دعوت صندلی {digit}"
+
 def build(font_path: Path, output: Path, labels=LABELS, basename="MatchStatusFa", font_size=40, dense=False) -> None:
     if not features.check("raqm"):
         raise SystemExit("Pillow libraqm is required for Persian shaping")
@@ -112,11 +127,13 @@ if __name__ == "__main__":
     parser.add_argument("--font", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path(
         "unity/Assets/Hokmnameh/Resources/Hokmnameh"))
-    parser.add_argument("--atlas", choices=("match", "lan", "discovery"), default="match")
+    parser.add_argument("--atlas", choices=("match", "lan", "discovery", "invitation"), default="match")
     args = parser.parse_args()
     if args.atlas == "lan":
         build(args.font, args.output, LAN_LABELS, "LanExitFa", font_size=32, dense=True)
     elif args.atlas == "discovery":
         build(args.font, args.output, DISCOVERY_LABELS, "LanDiscoveryFa", font_size=32, dense=True)
+    elif args.atlas == "invitation":
+        build(args.font, args.output, INVITATION_LABELS, "LanInvitationFa", font_size=32, dense=True)
     else:
         build(args.font, args.output)
