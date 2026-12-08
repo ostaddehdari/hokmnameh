@@ -193,3 +193,14 @@ on this device. The active choice has a text marker as well as a visual marker;
 the options use the same local value in Persian and English. Rendering still
 has no card identity, RNG, advertising, purchase or ranked input. No sponsored
 snapshot is activated and Unity visual acceptance remains pending.
+
+
+## Unity practice difficulty and bot control (S05-W02-T03)
+
+The match shows the actual practice level in English or shaped Persian: local
+selection offline, latest authoritative room difficulty online. LAN reports
+replacement bots with the table's seat numbers and the existing Intermediate
+level. For online seat handover, a stale snapshot shows a synchronizing state
+instead of presenting old bot ownership as current. Leave and reclaim use the
+same authoritative command gates and confirmation workflow. No difficulty,
+replacement rules, timeout, protocol, or backend change.

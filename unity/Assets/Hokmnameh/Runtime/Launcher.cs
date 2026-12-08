@@ -20,6 +20,8 @@ namespace Hokmnameh.Unity
         private PracticeExit _practiceExit;
         private int _practiceDifficulty = HokmBot.Intermediate;
         private static readonly string[] PracticeLevels = { "Beginner", "Intermediate", "Hard" };
+        private static readonly string[] PracticeLevelKeys = { "beginner", "intermediate", "hard" };
+        private readonly MatchStatusFa _botStatusFa = new MatchStatusFa("BotStatusFa", 5f);
         private LanHost _host;
         private LanClient _client;
         private LanExit _lanExit;
@@ -388,10 +390,11 @@ namespace Hokmnameh.Unity
                 else if (_mode == Mode.Practice)
                 {
                     _playerHeader.Draw(null, "avatar-01", null, null, persian);
-                    GUILayout.Label("Offline practice | " + PracticeLevels[_practiceDifficulty], _body);
+                    DrawPracticeLevel(false, _practiceDifficulty);
                 }
-                if (_mode == Mode.Online && _online?.State?.room?.mode == "practice")
-                    GUILayout.Label("Online practice | " + PracticeLevels[Mathf.Clamp(_online.State.room.practiceDifficulty, 0, 2)], _body);
+                if (_mode == Mode.Online && _online?.AwaitingRoomState == false &&
+                    _online.State?.room?.mode == "practice")
+                    DrawPracticeLevel(true, _online.State.room.practiceDifficulty);
                 bool localMode = _mode == Mode.Host || _mode == Mode.Client;
                 if (localMode ? LanButton("back-menu", "← Back to menu", 46) :
                     GUILayout.Button("← Back to menu", GUILayout.Height(46)))
@@ -425,7 +428,7 @@ namespace Hokmnameh.Unity
                     int replacements = _mode == Mode.Host ? _host?.ReplacementMask ?? 0 : _client?.ReplacementMask ?? 0;
                     for (int seat = 1; seat < 4; seat++)
                         if ((replacements & (1 << seat)) != 0)
-                            GUILayout.Label("Seat " + seat + ": replacement bot (Intermediate)", _body);
+                            DrawLanReplacement(seat);
                 }
                 var snapshot = _mode == Mode.Practice ? _practice?.Snapshot(0) :
                     _mode == Mode.Host ? (_host?.Game.Round > 0 ? _host.Game.Snapshot(0) : null) :
@@ -613,6 +616,30 @@ namespace Hokmnameh.Unity
             }
         }
 
+        private void DrawBotLine(string english, params string[] labels)
+        {
+            var area = GUILayoutUtility.GetRect(0f, 35f, GUILayout.ExpandWidth(true));
+            if (Event.current.type == EventType.Repaint &&
+                !(_lobby?.UsesPersian == true && _botStatusFa.TryDraw(area, _body.normal.textColor, labels)))
+                GUI.Label(area, english, _body);
+        }
+
+        private void DrawPracticeLevel(bool online, int difficulty)
+        {
+            // The online badge uses the accepted room value, not the pregame picker.
+            if (difficulty < HokmBot.Beginner || difficulty > HokmBot.Hard) return;
+            DrawBotLine((online ? "Online practice: " : "Offline practice: ") + PracticeLevels[difficulty],
+                online ? "online" : "offline", PracticeLevelKeys[difficulty]);
+        }
+
+        private void DrawLanReplacement(int seat)
+        {
+            // Use the table's one-based seat label rather than the private join slot.
+            int tableSeat = seat + 1;
+            DrawBotLine("Table seat " + tableSeat + ": replacement bot (Intermediate)",
+                "seat", MatchStatusFa.Number(tableSeat), "lan-replacement", "intermediate");
+        }
+
         private void DrawOnlineControls(bool showClock = true)
         {
             GUILayout.Label(_online?.Status ?? "Offline", _body);
@@ -630,20 +657,24 @@ namespace Hokmnameh.Unity
                 {
                     var priorEnabled = GUI.enabled;
                     GUI.enabled = priorEnabled && _online.CanChangeControl;
-                    if (_online.State?.yourControl == "replacement-bot")
+                    if (_online.AwaitingRoomState)
+                    {
+                        LanLine("pending", "Checking who controls your seat…", _body, atlas: _botStatusFa);
+                    }
+                    else if (_online.State?.yourControl == "replacement-bot")
                     {
                         _confirmLeave = false;
-                        GUILayout.Label("Replacement bot is playing your seat.", _body);
-                        if (GUILayout.Button("Return to my seat", GUILayout.Height(42))) _online.ReclaimSeat();
+                        LanLine("bot-active", "A replacement bot is playing your seat.", _body, atlas: _botStatusFa);
+                        if (LanButton("return", "Return to my seat", 42, _botStatusFa)) _online.ReclaimSeat();
                     }
                     else if (_confirmLeave)
                     {
-                        GUILayout.Label("Confirm: let a bot finish your game. Returning remains possible.", _body);
-                        if (GUILayout.Button("Confirm leave / bot control", GUILayout.Height(42)))
+                        LanLine("confirm-help", "A bot will play for you. You can return.", _body, atlas: _botStatusFa);
+                        if (LanButton("confirm-leave", "Confirm bot takeover", 42, _botStatusFa))
                         { _confirmLeave = false; _online.LeaveSeat(); }
-                        if (GUILayout.Button("Cancel", GUILayout.Height(36))) _confirmLeave = false;
+                        if (LanButton("cancel", "Cancel", 36, _botStatusFa)) _confirmLeave = false;
                     }
-                    else if (GUILayout.Button("Let a bot play my seat", GUILayout.Height(42))) _confirmLeave = true;
+                    else if (LanButton("offer", "Let a bot play my seat", 42, _botStatusFa)) _confirmLeave = true;
                     GUI.enabled = priorEnabled;
                 }
                 if (_online.IsCutPending)
