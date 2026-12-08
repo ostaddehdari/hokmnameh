@@ -275,3 +275,13 @@ Skipped snapshots leave explicit gaps; no guessed cards, hidden hands, or
 server replay request. The bounded in-memory review resets when leaving or
 starting a fresh room. It is not shown during online play or in free or ranked
 games. The server and XP history are unchanged. Editor/device acceptance is open.
+
+## Internal sponsored skin placements (S10-W02-T01)
+
+A match-scoped presentation snapshot accepts four distinct table seats and
+only caller-approved skin/campaign candidates. A seat using its own skin or
+occupied by a bot takes no sponsor slot. An eligible seat can contribute at
+most one placement, so there are at most four, ordered by seat number. A
+placement is not proof of rendering or a billable impression. This contract
+does not select campaigns, grant items, send telemetry, charge sponsors, or
+affect any rule, shuffle, MMR, account or live game view.
