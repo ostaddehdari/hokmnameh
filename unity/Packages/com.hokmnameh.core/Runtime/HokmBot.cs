@@ -31,13 +31,11 @@ namespace Hokmnameh.Core
             if (snap.phase != (int)GamePhase.Playing) throw new GameRuleException("No legal moves");
             int[] legal = ClassicRules.LegalCards(snap.hand, snap.ledSuit);
             if (legal.Length == 0) throw new GameRuleException("No legal moves");
-            Array.Sort(legal, (a, b) => HokmGame.RankOf(a).CompareTo(HokmGame.RankOf(b)));
-            if (difficulty >= Hard)
-            {
-                Array.Sort(legal, (a, b) => HokmGame.RankOf(a) == HokmGame.RankOf(b)
-                    ? a.CompareTo(b) : HokmGame.RankOf(a).CompareTo(HokmGame.RankOf(b)));
-                return ChooseHard(snap, legal, publicPlayed);
-            }
+            // Equal ranks have one canonical suit/card tie-break at every level;
+            // a private hand's presentation/deal order must not affect a decision.
+            Array.Sort(legal, (a, b) => HokmGame.RankOf(a) == HokmGame.RankOf(b)
+                ? a.CompareTo(b) : HokmGame.RankOf(a).CompareTo(HokmGame.RankOf(b)));
+            if (difficulty >= Hard) return ChooseHard(snap, legal, publicPlayed);
             if (difficulty <= Beginner || snap.trick.Length == 0) return legal[0];
             int seat = snap.yourSeat;
             // Preserve stronger cards if partner is currently winning the trick.
@@ -72,10 +70,12 @@ namespace Hokmnameh.Core
 
             if (view.trick.Length == 0)
             {
-                // Cash the lowest visible top non-trump; otherwise keep trump for later.
+                // Cash a controlled non-trump only when the last public trick does
+                // not show a remaining opponent already void in that suit.
                 foreach (int card in legal)
-                    if (HokmGame.SuitOf(card) != view.trump && !UnseenHigher(card, known)) return card;
-                return Discard(legal, view.trump);
+                    if (HokmGame.SuitOf(card) != view.trump && !UnseenHigher(card, known) &&
+                        !ObservedRuffRisk(view, HokmGame.SuitOf(card), known)) return card;
+                return Discard(legal, view.trump, known);
             }
 
             var best = view.trick[0];
@@ -94,24 +94,53 @@ namespace Hokmnameh.Core
                         if (HokmGame.SuitOf(card) == view.trump &&
                             Power(card, view.ledSuit, view.trump) > bestPower && !UnseenHigher(card, known))
                             return card;
-                return Discard(legal, view.trump);
+                return Discard(legal, view.trump, known);
             }
 
             if (view.trick.Length < 3)
                 foreach (int card in legal)
-                    if (Power(card, view.ledSuit, view.trump) > bestPower && !UnseenHigher(card, known))
+                    if (Power(card, view.ledSuit, view.trump) > bestPower && !UnseenHigher(card, known) &&
+                        !ObservedRuffRisk(view, HokmGame.SuitOf(card), known))
                         return card;
 
             foreach (int card in legal)
                 if (Power(card, view.ledSuit, view.trump) > bestPower) return card;
-            return Discard(legal, view.trump);
+            return Discard(legal, view.trump, known);
         }
 
-        private static int Discard(int[] legal, int trump)
+        private static int Discard(int[] legal, int trump, ulong known)
         {
+            // Keep both trumps and controlled non-trumps when a cheap
+            // unprotected non-trump can legally be discarded instead.
+            foreach (int card in legal)
+                if (HokmGame.SuitOf(card) != trump && UnseenHigher(card, known)) return card;
             foreach (int card in legal)
                 if (HokmGame.SuitOf(card) != trump) return card;
             return legal[0];
+        }
+
+        // Failure to follow suit in the last completed public trick is evidence
+        // of a void for this round. It is a risk signal, not a guess that a
+        // particular opponent holds any trump. Other completed tricks and
+        // opponents' private cards are never needed by this heuristic.
+        private static bool ObservedRuffRisk(GameSnapshot view, int suit, ulong known)
+        {
+            if (view.trump < 0 || view.trump > 3 || suit == view.trump || view.lastTrick.Length != 4 ||
+                HokmGame.SuitOf(view.lastTrick[0].card) != suit) return false;
+
+            const ulong suitMask = (1UL << 13) - 1;
+            ulong trumpMask = suitMask << (view.trump * 13);
+            if ((known & trumpMask) == trumpMask) return false;
+
+            int remaining = 3 - view.trick.Length;
+            for (int offset = 1; offset <= remaining; ++offset)
+            {
+                int seat = (view.yourSeat + offset) % 4;
+                if (HokmGame.TeamOf(seat) == HokmGame.TeamOf(view.yourSeat)) continue;
+                foreach (var play in view.lastTrick)
+                    if (play.seat == seat && HokmGame.SuitOf(play.card) != suit) return true;
+            }
+            return false;
         }
 
         private static int Power(int card, int ledSuit, int trump)

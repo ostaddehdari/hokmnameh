@@ -51,6 +51,38 @@ namespace Hokmnameh.Unity
             return true;
         }
 
+        // An authenticated guest may send exactly one command, not an
+        // authority envelope. Identity is bound by the pairing channel; any
+        // claimed seat, state, replacement flags or mixed command is invalid.
+        // These sentinel values match the existing HKM-LAN/2 client packets.
+        internal static bool IsGuestCommand(LanPacket packet)
+        {
+            if (packet == null || packet.seat != -1 || packet.cutSeat != -1 ||
+                packet.round != 0 || packet.replacementMask != 0 ||
+                !string.IsNullOrEmpty(packet.state) ||
+                !string.IsNullOrEmpty(packet.message) ||
+                !string.IsNullOrEmpty(packet.commitment))
+                return false;
+
+            switch (packet.type)
+            {
+                case "ping":
+                    return packet.version == -1 && packet.card == -1 &&
+                        packet.suit == -1 && packet.cutIndex == -1;
+                case "play":
+                    return packet.version >= 0 && packet.card >= 0 && packet.card < 52 &&
+                        packet.suit == -1 && packet.cutIndex == -1;
+                case "trump":
+                    return packet.version >= 0 && packet.suit >= 0 && packet.suit < 4 &&
+                        packet.card == -1 && packet.cutIndex == -1;
+                case "cut":
+                    return packet.version >= 0 && packet.cutIndex >= 1 && packet.cutIndex <= 51 &&
+                        packet.card == -1 && packet.suit == -1;
+                default:
+                    return false;
+            }
+        }
+
         internal static bool IsReplacementMask(int mask) => mask >= 0 && (mask & ~14) == 0;
 
         internal static bool IsLocalAddress(IPAddress address)

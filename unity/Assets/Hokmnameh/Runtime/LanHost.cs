@@ -189,7 +189,9 @@ namespace Hokmnameh.Unity
             LanPacket packet;
             try { packet = JsonUtility.FromJson<LanPacket>(json); }
             catch (ArgumentException) { peer.Close(); return; }
-            if (packet == null) { peer.Close(); return; }
+            // Authenticated frames are not necessarily valid guest commands.
+            // Reject an authority-shaped or mixed payload before any mutation.
+            if (!LanWire.IsGuestCommand(packet)) { peer.Close(); return; }
             if (packet.type == "ping") return;
             if (packet.type == "cut")
             {
@@ -203,7 +205,6 @@ namespace Hokmnameh.Unity
                 }
                 return;
             }
-            if (packet.type != "trump" && packet.type != "play") { peer.Close(); return; }
             if (_pendingCut != null || Game.Round == 0 || Game.Phase == GamePhase.Finished || _lostSeats.Contains(peer.Seat) ||
                 packet.version != _version || _clock.Elapsed >= _deadline)
             {
