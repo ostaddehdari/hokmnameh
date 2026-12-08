@@ -166,3 +166,11 @@ from automatic turns, which do not raise the review tier. An appeal requires
 a separate confirmation after choosing a reason. A successful response marks
 the appeal received, not adjudicated; failed requests can be retried. Server
 authority, eligible events, timing, tiers, and sanction policy are unchanged.
+
+## Offline practice review explanations (S06-W03-T03)
+
+After an offline practice match ends, the two-round history explains why the
+recorded winning card won a displayed trick: highest trump, or highest card in
+the led suit. The controller retains only the four observed public plays, the
+recorded winner, and the trump for that round. Unobserved tricks stay gaps.
+No in-progress hints, hidden-hand inference, account XP or rule changes.
