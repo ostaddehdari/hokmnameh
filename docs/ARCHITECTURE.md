@@ -433,3 +433,12 @@ does not infer a daily-cap explanation from today's configuration. The
 Persian and English history labels accept the new states and preserve
 the numeric display against older servers. No award, claim, caps, limits,
 ledger mutation, cross-account information or LAN results changed.
+
+## Starter credit confirmation in Academy (S03-W03-T02)
+
+The bilingual client separates eligibility, an in-flight request, a
+server-confirmed credit and an unconfirmed response. A timeout does not
+imply success or failure of the ledger write; refreshing reads the
+authoritative account status. Confirmed credit remains separate from the
+coin wallet. The existing claim endpoint, account/request generation,
+idempotency, prerequisites and reward amount do not change.

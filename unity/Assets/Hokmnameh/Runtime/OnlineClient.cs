@@ -75,6 +75,7 @@ namespace Hokmnameh.Unity
         public OnlineProgress Progress { get; private set; }
         public OnlineAcademy Academy { get; private set; }
         public bool AcademyClaimPending { get; private set; }
+        internal bool AcademyClaimUnconfirmed { get; private set; }
         internal OnlineAcademyHistory AcademyHistory { get; private set; }
         internal bool AcademyHistoryPending { get; private set; }
         internal bool AcademyHistoryUnavailable { get; private set; }
@@ -393,6 +394,7 @@ namespace Hokmnameh.Unity
             ++_academyGeneration;
             Academy = null;
             AcademyClaimPending = false;
+            AcademyClaimUnconfirmed = false;
         }
         private void ApplyAcademy(string data)
         {
@@ -408,7 +410,9 @@ namespace Hokmnameh.Unity
             int generation = ++_academyGeneration;
             _runner.StartCoroutine(Request("GET", "/api/v1/academy/progress", null, data =>
             {
-                if (generation == _academyGeneration) ApplyAcademy(data);
+                if (generation != _academyGeneration) return;
+                ApplyAcademy(data);
+                AcademyClaimUnconfirmed = false;
             }));
         }
         public void RefreshBehavior()
@@ -455,13 +459,20 @@ namespace Hokmnameh.Unity
             if (_stopped || AcademyClaimPending || Academy == null || Academy.starterClaimed ||
                 Academy.completedRounds == 0 || string.IsNullOrEmpty(_token)) return;
             AcademyClaimPending = true;
+            AcademyClaimUnconfirmed = false;
             int generation = ++_academyGeneration;
             _runner.StartCoroutine(Request("POST", "/api/v1/academy/starter-credit/claim", null, data =>
             {
                 if (generation != _academyGeneration) return;
-                AcademyClaimPending = false;
                 ApplyAcademy(data);
-            }, null, () => { if (generation == _academyGeneration) AcademyClaimPending = false; }));
+                AcademyClaimPending = false;
+                AcademyClaimUnconfirmed = !Academy.starterClaimed && Academy.completedRounds > 0;
+            }, null, () =>
+            {
+                if (generation != _academyGeneration) return;
+                AcademyClaimPending = false;
+                AcademyClaimUnconfirmed = true;
+            }, quiet: true));
         }
         public void CreateRoom(bool practice, bool requireCut = false, int practiceDifficulty = HokmBot.Intermediate)
         {

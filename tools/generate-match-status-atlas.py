@@ -76,6 +76,20 @@ LAN_JOIN_PROGRESS_LABELS = {
     "ask-invite": "از میزبان دربارهٔ صندلی خالی و دعوت خصوصی آن بپرسید.",
 }
 
+ACADEMY_STARTER_LABELS = {
+    "eligible-rounds": "دورهای واجد شرایط:",
+    "practice-xp": "تجربهٔ تمرین آنلاین:",
+    "credit-recorded": "اعتبار آغازین ثبت شد:",
+    "claim-pending": "در انتظار تأیید سرور…",
+    "claim-unconfirmed": "ثبت اعتبار تأیید نشد؛ وضعیت را تازه‌سازی کنید.",
+    "first-practice": "یک دور تمرین آنلاینِ واجد شرایط را تمام کنید.",
+    "claim-ready": "اعتبار آغازین یک‌باره را می‌توانید دریافت کنید.",
+    "not-wallet": "اعتبار آغازین از کیف پول سکه جداست.",
+    "claim": "دریافت اعتبار آغازین",
+    "refresh-progress": "تازه‌سازی پیشرفت آکادمی",
+}
+ACADEMY_STARTER_LABELS.update({f"d{i}": digit for i, digit in enumerate("۰۱۲۳۴۵۶۷۸۹")})
+
 DISCOVERY_LABELS = {
     "addresses": "نشانی‌های محلی میزبان در شبکه وای‌فای مشترک",
     "no-address": "نشانی محلی سازگار پیدا نشد.",
@@ -162,7 +176,7 @@ if __name__ == "__main__":
     parser.add_argument("--font", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path(
         "unity/Assets/Hokmnameh/Resources/Hokmnameh"))
-    parser.add_argument("--atlas", choices=("match", "lan", "discovery", "invitation", "practice-keyboard", "practice-turn-rule", "table-felt", "lan-join-progress"), default="match")
+    parser.add_argument("--atlas", choices=("match", "lan", "discovery", "invitation", "practice-keyboard", "practice-turn-rule", "table-felt", "lan-join-progress", "academy-starter"), default="match")
     args = parser.parse_args()
     if args.atlas == "lan":
         build(args.font, args.output, LAN_LABELS, "LanExitFa", font_size=32, dense=True)
@@ -178,5 +192,7 @@ if __name__ == "__main__":
         build(args.font, args.output, TABLE_FELT_LABELS, "TableFeltOptionsFa", font_size=32, dense=True)
     elif args.atlas == "lan-join-progress":
         build(args.font, args.output, LAN_JOIN_PROGRESS_LABELS, "LanJoinProgressFa", font_size=32, dense=True)
+    elif args.atlas == "academy-starter":
+        build(args.font, args.output, ACADEMY_STARTER_LABELS, "AcademyStarterFa", font_size=32, dense=True)
     else:
         build(args.font, args.output)

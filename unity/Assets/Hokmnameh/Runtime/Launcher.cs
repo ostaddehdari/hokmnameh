@@ -63,6 +63,7 @@ namespace Hokmnameh.Unity
         private bool _showAcademyHistory;
         private bool _showPracticeResultHistory, _practiceResultHistoryRequested;
         private readonly MatchStatusFa _academyHistoryFa = new MatchStatusFa("AcademyHistoryFa", 3f);
+        private readonly MatchStatusFa _academyStarterFa = new MatchStatusFa("AcademyStarterFa", 3f);
         private string _practiceResultRoomId;
         private string _onlinePracticeReviewRoomId;
         private string _error = "";
@@ -1118,18 +1119,50 @@ namespace Hokmnameh.Unity
         }
         private void DrawAcademyControls()
         {
-            if (_online?.Academy != null)
+            if (_online?.Academy is not { } academy) return;
+            bool pending = _online.AcademyClaimPending;
+            bool unconfirmed = _online.AcademyClaimUnconfirmed;
+            DrawAcademyMetric("eligible-rounds", "Eligible practice rounds: ", academy.completedRounds);
+            DrawAcademyMetric("practice-xp", "Online practice XP: ", academy.practiceXp);
+            if (academy.starterClaimed)
+                DrawAcademyMetric("credit-recorded", "Starter credit recorded: ", academy.starterCredit);
+            else if (pending)
+                LanLine("claim-pending", "Waiting for server confirmation…", _body, atlas: _academyStarterFa);
+            else if (unconfirmed)
+                LanLine("claim-unconfirmed", "Credit not confirmed. Refresh to check.", _body, atlas: _academyStarterFa);
+            else if (academy.completedRounds == 0)
+                LanLine("first-practice", "Finish one eligible online practice round.", _body, atlas: _academyStarterFa);
+            else
+                LanLine("claim-ready", "Your one-time starter credit is ready to claim.", _body, atlas: _academyStarterFa);
+            LanLine("not-wallet", "Starter credit is separate from the coin wallet.", _body, atlas: _academyStarterFa);
+
+            bool enabled = GUI.enabled;
+            if (!academy.starterClaimed)
             {
-                var academy = _online.Academy;
-                GUILayout.Label("Academy | completed rounds: " + academy.completedRounds +
-                    " | practice XP: " + academy.practiceXp, _body);
-                GUILayout.Label(academy.starterClaimed ? "Starter credit recorded: " + academy.starterCredit :
-                    "Complete your first online practice round for one starter credit.", _body);
-                GUI.enabled = !academy.starterClaimed && academy.completedRounds > 0 && !_online.AcademyClaimPending;
-                if (GUILayout.Button("Claim one-time starter credit", GUILayout.Height(44))) _online.ClaimAcademyStarter();
-                GUI.enabled = true;
-                if (GUILayout.Button("Refresh academy progress", GUILayout.Height(36))) _online.RefreshAcademy();
+                GUI.enabled = enabled && academy.completedRounds > 0 && !pending;
+                if (LanButton("claim", "Claim one-time starter credit", 44, _academyStarterFa))
+                    _online.ClaimAcademyStarter();
             }
+            GUI.enabled = enabled && !pending;
+            if (LanButton("refresh-progress", "Refresh Academy progress", 36, _academyStarterFa))
+                _online.RefreshAcademy();
+            GUI.enabled = enabled;
+        }
+
+        private void DrawAcademyMetric(string key, string english, long value)
+        {
+            var area = GUILayoutUtility.GetRect(0f, 27f, GUILayout.ExpandWidth(true));
+            if (Event.current.type != EventType.Repaint) return;
+            string number = value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (_lobby?.UsesPersian == true && number.Length <= 15)
+            {
+                var parts = new string[1 + number.Length];
+                parts[0] = key;
+                for (int digit = 0; digit < number.Length; digit++)
+                    parts[digit + 1] = "d" + number[number.Length - 1 - digit];
+                if (_academyStarterFa.TryDraw(area, _body.normal.textColor, parts)) return;
+            }
+            GUI.Label(area, english + number, _body);
         }
         private void DrawBehaviorReview()
         {
