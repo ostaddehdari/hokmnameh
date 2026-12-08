@@ -30,6 +30,9 @@
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanWire.cs" Link="Ui/LanWire.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanInvite.cs" Link="Ui/LanInvite.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/DevPhoneEndpointGuard.cs" Link="Ui/DevPhoneEndpointGuard.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedRatingReceipt.cs" Link="Api/RankedRatingReceipt.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedSeasonPolicy.cs" Link="Api/RankedSeasonPolicy.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/PracticeReviewRules.cs" Link="Ui/PracticeReviewRules.cs" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Npgsql" Version="10.0.3" />
   </ItemGroup>

@@ -21,9 +21,9 @@ namespace Hokmnameh.Unity
                 _trick == other._trick && _won0 == other._won0 && _won1 == other._won1;
         }
 
-        // Offline practice only: remember cards already put on the public table.
+        // Practice only: remember cards already put on the public table.
         // A missing observation stays a gap; review never reconstructs hands or changes authority.
-        private const int MaxTricks = 13;
+        private const int MaxTricks = PracticeReviewRules.MaxTricks;
         private readonly struct PlayedCard
         {
             public readonly int Seat, Card;
@@ -46,6 +46,7 @@ namespace Hokmnameh.Unity
         private readonly ObservedTrick[] _practiceTricks = new ObservedTrick[MaxTricks];
         private readonly ObservedTrick[] _previousPracticeTricks = new ObservedTrick[MaxTricks];
         private int _practiceRound, _practiceTrickHighWater, _previousPracticeRound, _previousPracticeTrickCount;
+        private bool _practiceRoundClosed, _previousPracticeRoundClosed;
         private bool _showPracticeTricks;
         private bool _showMotionSettings;
         // Zero follows the newest trick; an explicit number stays put while play advances.
@@ -55,6 +56,7 @@ namespace Hokmnameh.Unity
         private readonly ClassicCardFace _face = new ClassicCardFace();
         private readonly MatchStatusFa _statusFa = new MatchStatusFa();
         private readonly MatchStatusFa _practiceReviewFa = new MatchStatusFa("PracticeReviewFa", 3f);
+        private readonly MatchStatusFa _practiceCoverageFa = new MatchStatusFa("PracticeReviewCoverageFa", 3f);
         private int _selected = -1;
         private TurnStamp _selectionTurn;
         private GUIStyle _plain, _turn, _paper, _redPaper, _cardButton;
@@ -101,6 +103,7 @@ namespace Hokmnameh.Unity
             _practiceTrickHighWater = 0;
             _previousPracticeRound = 0;
             _previousPracticeTrickCount = 0;
+            _practiceRoundClosed = _previousPracticeRoundClosed = false;
             _showPracticeTricks = false;
             _reviewCurrentTrick = _reviewPreviousTrick = 0;
             Array.Clear(_previousPracticeTricks, 0, _previousPracticeTricks.Length);
@@ -259,14 +262,17 @@ namespace Hokmnameh.Unity
                 Array.Copy(_practiceTricks, _previousPracticeTricks, MaxTricks);
                 _previousPracticeRound = _practiceRound;
                 _previousPracticeTrickCount = _practiceTrickHighWater;
+                _previousPracticeRoundClosed = _practiceRoundClosed;
             }
             else
             {
                 Array.Clear(_previousPracticeTricks, 0, _previousPracticeTricks.Length);
                 _previousPracticeRound = 0;
                 _previousPracticeTrickCount = 0;
+                _previousPracticeRoundClosed = false;
             }
             _practiceRound = round;
+            _practiceRoundClosed = false;
             _reviewCurrentTrick = _reviewPreviousTrick = 0;
             _practiceTrickHighWater = 0;
             Array.Clear(_practiceTricks, 0, _practiceTricks.Length);
@@ -274,25 +280,25 @@ namespace Hokmnameh.Unity
 
         public void ObservePracticeTrick(GameSnapshot view)
         {
-            if (view.round <= 0 || view.round < _practiceRound || view.tricksWon?.Length != 2 ||
-                view.tricksWon[0] is < 0 or > MaxTricks || view.tricksWon[1] is < 0 or > MaxTricks) return;
+            if (view.round <= 0 || view.round < _practiceRound || view.ruleset != ClassicRules.ImmutableId ||
+                view.tricksWon?.Length != 2 ||
+                view.tricksWon[0] is < 0 or > ClassicRules.TricksToWinRound ||
+                view.tricksWon[1] is < 0 or > ClassicRules.TricksToWinRound) return;
             BeginPracticeRound(view.round);
             int count = view.tricksWon[0] + view.tricksWon[1];
             if (count < 1 || count > MaxTricks || count < _practiceTrickHighWater) return;
             _practiceTrickHighWater = count; // Jumped counts deliberately leave gaps.
-            if (_practiceTricks[count - 1] != null || view.lastTrick?.Length != 4 ||
-                view.lastTrickWinner is < 0 or > 3 || view.trump is < 0 or > 3) return;
+            _practiceRoundClosed |= view.tricksWon[0] == ClassicRules.TricksToWinRound ||
+                view.tricksWon[1] == ClassicRules.TricksToWinRound;
+            if (_practiceTricks[count - 1] != null ||
+                !PracticeReviewRules.IsConsistent(view.lastTrick, view.lastTrickWinner, view.trump) ||
+                view.tricksWon[HokmGame.TeamOf(view.lastTrickWinner)] == 0) return;
+
             // Keep presentation data only; never hold a snapshot or read private hands.
             var cards = new PlayedCard[4];
-            int seenSeats = 0;
-            ulong seenCards = 0;
             for (int i = 0; i < cards.Length; i++)
             {
                 var move = view.lastTrick[i];
-                if (move == null || move.seat is < 0 or > 3 || move.card is < 0 or > 51 ||
-                    (seenSeats & (1 << move.seat)) != 0 || (seenCards & (1UL << move.card)) != 0) return;
-                seenSeats |= 1 << move.seat;
-                seenCards |= 1UL << move.card;
                 cards[i] = new PlayedCard(move.seat, move.card);
             }
             _practiceTricks[count - 1] = new ObservedTrick(cards, view.lastTrickWinner, view.trump);
@@ -307,17 +313,30 @@ namespace Hokmnameh.Unity
             if (ActionButton(persian, title, title, 44)) _showPracticeTricks = !_showPracticeTricks;
             if (!_showPracticeTricks) return;
 
-            DrawPracticeRound(_practiceRound, _practiceTrickHighWater, _practiceTricks, persian, finished, ref _reviewCurrentTrick);
+            DrawPracticeRound(_practiceRound, _practiceTrickHighWater, _practiceTricks, persian, finished,
+                _practiceRoundClosed, ref _reviewCurrentTrick);
             if (_previousPracticeRound > 0)
                 DrawPracticeRound(_previousPracticeRound, _previousPracticeTrickCount, _previousPracticeTricks, persian,
-                    finished, ref _reviewPreviousTrick);
+                    finished, _previousPracticeRoundClosed, ref _reviewPreviousTrick);
         }
 
-        private void DrawPracticeRound(int round, int count, ObservedTrick[] tricks, bool persian, bool finished, ref int selected)
+        private void DrawPracticeRound(int round, int count, ObservedTrick[] tricks, bool persian, bool finished,
+            bool roundClosed, ref int selected)
         {
             if (round <= 0) return;
             StatusLine(persian, "Round " + round + " · Completed tricks", _turn, 30,
                 "round", Num(round), "completed-tricks");
+            int capturedMask = 0;
+            if (finished)
+            {
+                for (int i = 0; i < count; i++)
+                    if (tricks[i] != null) capturedMask |= 1 << i;
+                int captured = PracticeReviewRules.CapturedCount(capturedMask, count);
+                ReviewCoverageLine(persian, "Captured " + captured + " of " + count + " reported tricks", "captured",
+                    Num(captured), "of", Num(count), "reported");
+                if (!roundClosed)
+                    ReviewCoverageLine(persian, "Final trick count was not seen for this round.", "unknown-final");
+            }
             if (count == 0)
             {
                 StatusLine(persian, "No completed tricks in this round.", _plain, 30, "no-tricks");
@@ -366,8 +385,42 @@ namespace Hokmnameh.Unity
             }
             GUI.enabled = wasEnabled;
             GUILayout.EndHorizontal();
+            if (finished && PracticeReviewRules.CapturedCount(capturedMask, count) < count)
+            {
+                // Keep sequential navigation (including gaps), with a second pair
+                // of shortcuts that skips only to actually captured tricks.
+                GUILayout.BeginHorizontal();
+                for (int i = 0; i < 2; i++)
+                {
+                    bool earlier = persian ? i == 1 : i == 0;
+                    int next = PracticeReviewRules.FindCaptured(capturedMask, count, number, earlier ? -1 : 1);
+                    GUI.enabled = wasEnabled && next > 0;
+                    if (ReviewCoverageButton(persian, earlier ? "earlier" : "later",
+                        earlier ? "Previous captured" : "Next captured")) destination = next;
+                }
+                GUI.enabled = wasEnabled;
+                GUILayout.EndHorizontal();
+            }
             if (destination != number)
                 selected = destination == count ? 0 : destination;
+        }
+
+        private void ReviewCoverageLine(bool persian, string english, params string[] keys)
+        {
+            var area = GUILayoutUtility.GetRect(0f, 30f, GUILayout.ExpandWidth(true));
+            if (Event.current.type == EventType.Repaint &&
+                (!persian || !_practiceCoverageFa.TryDraw(area, _plain.normal.textColor, keys)))
+                GUI.Label(area, english, _plain);
+        }
+
+        private bool ReviewCoverageButton(bool persian, string key, string english)
+        {
+            bool localized = persian && _practiceCoverageFa.HasLabel(key);
+            bool pressed = GUILayout.Button(localized ? "" : english, GUILayout.Height(44), GUILayout.ExpandWidth(true));
+            if (localized && Event.current.type == EventType.Repaint)
+                _practiceCoverageFa.TryDraw(GUILayoutUtility.GetLastRect(),
+                    GUI.enabled ? _plain.normal.textColor : (Color)new Color32(143, 154, 153, 255), key);
+            return pressed;
         }
 
         // A post-match explanation of the recorded outcome, not a hint about

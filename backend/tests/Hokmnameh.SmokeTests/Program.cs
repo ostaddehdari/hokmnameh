@@ -327,6 +327,26 @@ lanSeatView.shuffleCommitment = new string('x', 64);
 Assert(!LanWire.IsPrivateRoundView(lanSeatView, 1), "LAN rejects invalid commitment");
 Assert(LanWire.IsReplacementMask(14) && !LanWire.IsReplacementMask(1) && !LanWire.IsReplacementMask(16),
     "LAN replacement flags are restricted to guest seats");
+Assert(LanWire.IsGuestCommand(new LanPacket { type = "ping" }) &&
+    LanWire.IsGuestCommand(new LanPacket { type = "play", version = 3, card = 51 }) &&
+    LanWire.IsGuestCommand(new LanPacket { type = "trump", version = 3, suit = 3 }) &&
+    LanWire.IsGuestCommand(new LanPacket { type = "cut", version = 3, cutIndex = 1 }),
+    "LAN accepts canonical authenticated guest command envelopes");
+foreach (var malformedLanCommand in new[] {
+    new LanPacket { type = "play", version = 3, card = 5, seat = 2 },
+    new LanPacket { type = "play", version = 3, card = 5, suit = 1 },
+    new LanPacket { type = "play", version = 3, card = 5, state = "{}" },
+    new LanPacket { type = "play", version = 3, card = 52 },
+    new LanPacket { type = "play", card = 5 },
+    new LanPacket { type = "trump", version = 3, suit = 4 },
+    new LanPacket { type = "cut", version = 3, cutIndex = 52 },
+    new LanPacket { type = "ping", replacementMask = 2 },
+    new LanPacket { type = "cut", version = 3, cutIndex = 5, cutSeat = 2 },
+    new LanPacket { type = "play", version = 3, card = 5, commitment = "spoof" },
+    new LanPacket { type = "state", version = 3 },
+    new LanPacket { type = "welcome", seat = 1 } })
+    Assert(!LanWire.IsGuestCommand(malformedLanCommand),
+        "LAN guest command rejects spoofed authority fields and malformed commands");
 lanGame.ChooseTrump(0, HokmBot.PickTrump(lanGame, 0));
 for (int step = 0; step < 13 && lanGame.Phase == GamePhase.Playing; step++)
 {
@@ -340,6 +360,98 @@ for (int step = 0; step < 13 && lanGame.Phase == GamePhase.Playing; step++)
     }
     lanGame.Play(lanGame.Turn, HokmBot.ChooseCard(lanGame, lanGame.Turn, HokmBot.Hard));
 }
+
+// S05-W02-T01: canonical tie-break and last public trick risk only.
+var botTieForward = new GameSnapshot
+{
+    phase = (int)GamePhase.Playing, yourSeat = 0, turn = 0, trump = 3, ledSuit = -1,
+    hand = new[] { 13, 0, 26 }
+};
+var botTieReverse = new GameSnapshot
+{
+    phase = (int)GamePhase.Playing, yourSeat = 0, turn = 0, trump = 3, ledSuit = -1,
+    hand = new[] { 26, 0, 13 }
+};
+foreach (int level in new[] { HokmBot.Beginner, HokmBot.Intermediate, HokmBot.Hard })
+    Assert(HokmBot.ChooseCard(botTieForward, level) == 0 &&
+        HokmBot.ChooseCard(botTieReverse, level) == 0,
+        "bot policy stable across equal-rank hand permutations " + level);
+Assert(botTieForward.hand.SequenceEqual(new[] { 13, 0, 26 }),
+    "bot policy never sorts the observation hand itself");
+
+// Seat 1 failed to follow spades in the previous public trick. Our seat
+// won that trick and now has two controlled non-trump leads; choose hearts
+// rather than the spade which an observed void opponent might ruff.
+var botRuffRisk = new GameSnapshot
+{
+    phase = (int)GamePhase.Playing, yourSeat = 0, turn = 0, trump = 3, ledSuit = -1,
+    hand = new[] { 12, 25, 26 },
+    lastTrick = new[] { new CardPlayed(2, 0), new CardPlayed(3, 1),
+        new CardPlayed(0, 2), new CardPlayed(1, 13) },
+    lastTrickWinner = 0
+};
+Assert(HokmBot.ChooseCard(botRuffRisk, HokmBot.Hard) == 25,
+    "hard bot prefers controlled lead without observed opponent void");
+
+// Our partner leads a winning spade. We are void and can preserve the
+// controlled heart K (our own A is known) by discarding unprotected diamond K.
+var botDiscardControl = new GameSnapshot
+{
+    phase = (int)GamePhase.Playing, yourSeat = 0, turn = 0, trump = 3, ledSuit = 0,
+    hand = new[] { 24, 25, 37, 39 },
+    trick = new[] { new CardPlayed(2, 12), new CardPlayed(3, 0) }
+};
+Assert(HokmBot.ChooseCard(botDiscardControl, HokmBot.Hard) == 37 &&
+    ClassicRules.LegalCards(botDiscardControl.hand, botDiscardControl.ledSuit)
+        .Contains(HokmBot.ChooseCard(botDiscardControl, HokmBot.Hard)),
+    "hard bot preserves a controlled non-trump when partner is ahead");
+
+// S07-W02-T02: complete result-history idempotence plus transaction-locked ladder guards.
+{
+    var season = RankedSeasonPolicy.WindowContaining(
+        new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero));
+    var changes = Enumerable.Range(1, 4)
+        .Select(i => new RankedRatingChange(new Guid(i, 0, 0, new byte[8]), i * 100, i * 100 + 10))
+        .ToArray();
+    var receipt = RankedRatingReceipt.FromAdjudicatedMatch(
+        Guid.Parse("10000000-0000-0000-0000-000000000001"),
+        Guid.Parse("20000000-0000-0000-0000-000000000001"), season, "fixture-v1", changes);
+    var locked = receipt.Rows.Reverse()
+        .Select(row => new RankedLadderState(row.AccountId, row.SeasonId, row.CupsBefore)).ToArray();
+    var emptyHistory = Array.Empty<RankedRatingHistoryRow>();
+    Assert(receipt.CompareLockedState(emptyHistory, locked) == RankedRatingWriteDecision.InsertWholeBatch,
+        "ranked write requires all four matching locked ladder rows");
+    var stale = locked.Select((row, i) => i == 0 ? row with { Cups = row.Cups + 1 } : row).ToArray();
+    Assert(receipt.CompareLockedState(emptyHistory, stale) == RankedRatingWriteDecision.Conflict,
+        "ranked write rejects a stale cup transition after another result");
+    var wrongSeason = locked.Select((row, i) => i == 0 ? row with { SeasonId = "2026-Q3" } : row).ToArray();
+    Assert(receipt.CompareLockedState(emptyHistory, wrongSeason) == RankedRatingWriteDecision.Conflict,
+        "ranked write rejects a ladder row from another season");
+    Assert(receipt.CompareLockedState(emptyHistory, locked.Take(3).ToArray()) == RankedRatingWriteDecision.Conflict,
+        "ranked write must not infer a missing ladder row");
+    Assert(receipt.CompareLockedState(emptyHistory, locked.Take(3).Append(locked[0]).ToArray()) ==
+        RankedRatingWriteDecision.Conflict, "ranked write rejects duplicate ladder rows");
+    Assert(receipt.CompareLockedState(receipt.Rows.Reverse().ToArray(), stale) ==
+        RankedRatingWriteDecision.AlreadyRecorded, "exact ranked retry remains a no-op after later ladder updates");
+    Assert(receipt.CompareLockedState(receipt.Rows.Take(3).ToArray(), locked) ==
+        RankedRatingWriteDecision.Conflict, "partial ranked history blocks the whole write");
+}
+
+// PracticeReviewRules works only with cards already public in a completed trick.
+var academyReviewPublicTrick = new[] { new CardPlayed(2, 0), new CardPlayed(3, 12), new CardPlayed(0, 13), new CardPlayed(1, 26) };
+Assert(PracticeReviewRules.IsConsistent(academyReviewPublicTrick, 3, 3), "Academy review validates public led-suit winner");
+Assert(!PracticeReviewRules.IsConsistent(academyReviewPublicTrick, 0, 3), "Academy review leaves inconsistent winner as a gap");
+Assert(PracticeReviewRules.IsConsistent(academyReviewPublicTrick, 0, 1), "Academy review validates public trump winner");
+Assert(!PracticeReviewRules.IsConsistent(new[] { new CardPlayed(2, 0), new CardPlayed(0, 12), new CardPlayed(3, 13), new CardPlayed(1, 26) }, 0, 1),
+    "Academy review rejects impossible seat order");
+Assert(!PracticeReviewRules.IsConsistent(new[] { new CardPlayed(2, 0), new CardPlayed(3, 0), new CardPlayed(0, 13), new CardPlayed(1, 26) }, 0, 1),
+    "Academy review rejects duplicate public cards");
+Assert(PracticeReviewRules.CapturedCount(0b100101, 6) == 3 &&
+    PracticeReviewRules.FindCaptured(0b100101, 6, 6, -1) == 3 &&
+    PracticeReviewRules.FindCaptured(0b100101, 6, 3, 1) == 6 &&
+    PracticeReviewRules.FindCaptured(0b100101, 6, 1, -1) == 0 &&
+    PracticeReviewRules.FindCaptured(0, 6, 3, 1) == 0,
+    "Academy review jumps only between captured tricks and retains gaps");
 
 var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
 var owner = Guid.NewGuid();

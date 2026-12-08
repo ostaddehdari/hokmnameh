@@ -241,6 +241,14 @@ seasons and commit all four history rows and ladder changes atomically
 under the same concurrency guard. This change adds no database tables,
 result writer, public ranked route, reward, or production activation.
 
+The future persistence adapter also checks all four transaction-locked ladder
+rows against the receipt's assigned season, account and before-cup count before
+any fresh insert. Missing, duplicate, stale or cross-season ladder rows fail
+closed rather than initializing or overwriting a balance. An exact historical
+retry still does nothing even if later matches changed current cups. These are
+pure write preconditions; database locks, atomic history/ladder writes and
+concurrency acceptance remain open.
+
 
 ## Unity online practice rematch (S06-W03-T03)
 
@@ -275,3 +283,29 @@ Skipped snapshots leave explicit gaps; no guessed cards, hidden hands, or
 server replay request. The bounded in-memory review resets when leaving or
 starting a fresh room. It is not shown during online play or in free or ranked
 games. The server and XP history are unchanged. Editor/device acceptance is open.
+
+Finished practice review reports captured tricks against the latest authoritative
+reported count and warns when the final count was not observed. Captured-only
+jumps skip gaps without recreating them; ordinary navigation still exposes each
+gap. Public trick seat order, card uniqueness and reported winner are checked
+against shared rules before retention. No hidden hand or live analysis is added.
+
+## LAN guest command envelope (S05-W01-T03)
+
+The paired guest channel accepts only a single well-formed ping, cut, trump or
+play command. Authority-only fields, claimed seats, conflicting card/suit/cut
+fields and out-of-range payloads fail closed before any rules mutation. The
+host still binds each peer to its authenticated seat, checks action version
+and the deadline, and sends only the seat-specific snapshot. The existing
+HKM-LAN/2 encrypted transport and guest command format are unchanged.
+
+## Deterministic bot choices (S05-W02-T01)
+
+All three levels resolve equal card ranks using one canonical CardId tie
+break independent of private hand presentation order. Hard training considers
+the last observed complete public trick as a void/ruff-risk signal and
+prefers a controlled non-trump without that observed risk. When the partner
+is winning it avoids discarding a controlled non-trump if an unprotected
+non-trump is legally available. The heuristic is bounded to the acting
+seat's hand, legal options and public cards; it does not infer opponent
+hands or guarantee a win. Rules, rewards and difficulty IDs are unchanged.
