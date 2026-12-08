@@ -473,6 +473,40 @@ namespace Hokmnameh.Unity
                 if (practice) _onboarding.EndPractice();
             }, null, () => { if (practice) _onboarding.EndPractice(); }));
         }
+        internal bool PracticeRematchPending { get; private set; }
+        internal bool PracticeRematchFailed { get; private set; }
+        internal bool CanRematchPractice => !_stopped && !string.IsNullOrEmpty(_token) &&
+            CanSendRoomCommand && !PracticeRematchPending && State.room is { } room &&
+            room.id == _roomId && room.mode == "practice" && room.started &&
+            room.phase == (int)GamePhase.Finished && State.game?.phase == (int)GamePhase.Finished &&
+            room.practiceDifficulty is >= HokmBot.Beginner and <= HokmBot.Hard;
+
+        internal void RematchPractice(Action onJoined)
+        {
+            if (!CanRematchPractice) return;
+            int generation = _roomGeneration;
+            int difficulty = State.room.practiceDifficulty;
+            PracticeRematchPending = true;
+            PracticeRematchFailed = false;
+            string body = "{\"mode\":\"practice\",\"practiceDifficulty\":" +
+                difficulty.ToString(CultureInfo.InvariantCulture) + "}";
+            _runner.StartCoroutine(Request("POST", "/api/v1/rooms", body, data =>
+            {
+                if (generation != _roomGeneration) return;
+                var joined = JsonUtility.FromJson<OnlineJoin>(data);
+                if (joined?.room == null || !Guid.TryParse(joined.room.id, out var id) ||
+                    id == Guid.Empty || joined.room.id == _roomId || joined.room.mode != "practice" ||
+                    joined.seat != 0 || !joined.room.started || joined.room.practiceDifficulty != difficulty)
+                    throw new FormatException("Invalid practice room");
+                SetRoom(joined);
+                onJoined?.Invoke();
+            }, onFailure: () =>
+            {
+                if (generation != _roomGeneration) return;
+                PracticeRematchPending = false;
+                PracticeRematchFailed = true;
+            }, quiet: true));
+        }
         public void Join(string code)
         {
             if (string.IsNullOrEmpty(_token)) { CreateGuest(() => Join(code)); return; }
@@ -525,6 +559,8 @@ namespace Hokmnameh.Unity
         private void SetRoom(OnlineJoin joined)
         {
             _roomGeneration++;
+            PracticeRematchPending = false;
+            PracticeRematchFailed = false;
             _refreshPending = false;
             _commandPending = false;
             _waitingForSnapshot = true;

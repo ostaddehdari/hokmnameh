@@ -92,6 +92,9 @@ MATCH_MOTION_LABELS = {
 
 
 ACADEMY_HISTORY_LABELS = {
+    "rematch": "تمرین آنلاین دوباره",
+    "rematch-pending": "در حال باز کردن میز تمرین تازه…",
+    "rematch-failed": "میز تازه باز نشد؛ نتیجه محفوظ است.",
     "open-xp": "نمایش امتیاز تجربهٔ ثبت‌شده",
     "hide-xp": "بستن امتیاز تجربه",
     "scope": "دورهای اخیر تمرین آنلاین این حساب",

@@ -240,3 +240,15 @@ cup or policy data. The future database adapter must read by match across
 seasons and commit all four history rows and ladder changes atomically
 under the same concurrency guard. This change adds no database tables,
 result writer, public ranked route, reward, or production activation.
+
+
+## Unity online practice rematch (S06-W03-T03)
+
+A fresh, finished online Academy result can open a new independent practice
+room using its last server-confirmed difficulty. One explicit action uses the
+existing room creation endpoint and current account session; no profile rewrite,
+guest recreation, automatic retry, score carry-over, or XP prediction. The
+finished room remains visible if the new room isn't confirmed. A confirmed room
+resets visual table state and resynchronizes using the regular room handoff.
+Offline, free, and ranked flows are unchanged. Unity Editor visual and network
+acceptance remain open.
