@@ -74,6 +74,7 @@ namespace Hokmnameh.Unity
         private GUIStyle _body;
         private readonly PlayerHeader _playerHeader = new PlayerHeader();
         private readonly CardSkinResolver _cardSkins = new CardSkinResolver();
+        private readonly TableFeltOptions _tableFelt = new TableFeltOptions();
         private readonly MatchTableView _matchTable = new MatchTableView();
         private Vector2 _matchScroll;
         private Vector2 _toolsScroll;
@@ -121,6 +122,7 @@ namespace Hokmnameh.Unity
         {
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
             _cardSkins.Load();
+            _tableFelt.Load();
             _lobby = PlayerLobbyView.Create(transform, StartOfflinePractice, StartOnlinePractice,
                 StartOnlineGuest, OpenLocalTools);
         }
@@ -526,6 +528,7 @@ namespace Hokmnameh.Unity
             _matchTable.DrawPreMatchMotion(_lobby?.UsesPersian == true);
             GUILayout.Space(10);
             _cardSkins.DrawOption(_body, _lobby?.UsesPersian == true);
+            _tableFelt.DrawOption(_body, _lobby?.UsesPersian == true);
             // The lobby exposes normal play. Keep optional developer/online
             // controls separate from the setup used by nearby phones.
             bool expanded = _showAdditionalOptions || _lobby == null;
@@ -1226,7 +1229,7 @@ namespace Hokmnameh.Unity
             }
             bool canAct = online ? _online?.CanTakeTurn == true : _mode != Mode.Client || _client?.CanAct == true;
             if (online) DrawOnlineClock();
-            _matchTable.Draw(s, canAct, _mode == Mode.Practice, _lobby?.UsesPersian == true, authorityFresh, _cardSkins.Back, _title, frame, DoTrump, DoPlay,
+            _matchTable.Draw(s, canAct, _mode == Mode.Practice, _lobby?.UsesPersian == true, authorityFresh, _cardSkins.Back, _tableFelt.Current, _title, frame, DoTrump, DoPlay,
                 () => QueuePracticeExit(PracticeExit.Rematch), () => QueuePracticeExit(PracticeExit.Academy));
         }
         private void DoTrump(int suit)

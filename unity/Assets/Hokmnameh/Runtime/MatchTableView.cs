@@ -64,6 +64,7 @@ namespace Hokmnameh.Unity
         private TurnStamp _selectionTurn;
         private GUIStyle _plain, _turn, _paper, _redPaper, _cardButton;
         private Texture2D _felt;
+        private TableFeltTheme _feltTheme;
         private Texture2D _faAtlas;
         private Dictionary<string, RectInt> _faLabels;
         private bool _faRead;
@@ -117,7 +118,8 @@ namespace Hokmnameh.Unity
             Array.Clear(_practiceTricks, 0, _practiceTricks.Length);
         }
 
-        public void Draw(GameSnapshot view, bool canAct, bool offlinePractice, bool persian, bool authorityFresh, CardBackPalette back, GUIStyle heading,
+        public void Draw(GameSnapshot view, bool canAct, bool offlinePractice, bool persian, bool authorityFresh, CardBackPalette back,
+            TableFeltTheme feltTheme, GUIStyle heading,
             SafeAreaFrame frame, Action<int> trump, Action<int> play, Action rematch, Action academy)
         {
             InitStyles();
@@ -160,7 +162,7 @@ namespace Hokmnameh.Unity
                 _deal.Observe(view.round, view.yourSeat, view.dealCursor, view.cutIndex, phase,
                     view.trick.Length != 0 || view.lastTrick.Length != 0, offlinePractice, visualNow);
             else _deal.SuppressMotion();
-            DrawSeats(GUILayoutUtility.GetRect(0f, 245f, GUILayout.ExpandWidth(true)), view, visualNow, persian, back);
+            DrawSeats(GUILayoutUtility.GetRect(0f, 245f, GUILayout.ExpandWidth(true)), view, visualNow, persian, back, feltTheme);
             DrawTrumpAndTricks(view, persian);
             if (view.trick.Length == 0 && view.lastTrick.Length > 0 && view.lastTrickWinner >= 0 && view.lastTrickWinner < 4)
             {
@@ -598,14 +600,20 @@ namespace Hokmnameh.Unity
             else GUI.Label(rect, label, _turn);
         }
 
-        private void DrawSeats(Rect table, GameSnapshot s, double visualNow, bool persian, CardBackPalette back)
+        private void DrawSeats(Rect table, GameSnapshot s, double visualNow, bool persian, CardBackPalette back,
+            TableFeltTheme feltTheme)
         {
             if (Event.current.type != EventType.Repaint || table.width < 10) return;
             // Cap the artwork at a readable width instead of stretching it in a landscape window.
             float width = Mathf.Min(table.width, 720f);
             table = new Rect(table.center.x - width * .5f, table.y, width, table.height);
             Fill(table, TableShadow);
-            if (_felt == null) _felt = BuildFelt();
+            if (_felt == null || _feltTheme != feltTheme)
+            {
+                if (_felt != null) UnityEngine.Object.Destroy(_felt);
+                _felt = BuildFelt(TableFeltOptions.Palette(feltTheme));
+                _feltTheme = feltTheme;
+            }
             float surfaceHeight = (table.height - 76f) * TableForeshortening;
             var surface = new Rect(table.x + 10, table.center.y - surfaceHeight * .5f,
                 table.width - 20, surfaceHeight);
@@ -658,21 +666,16 @@ namespace Hokmnameh.Unity
 
         // One small cached texture gives the restrained, perspective felt edge. There is
         // no scene camera, per-frame texture work, or connection to game state.
-        private static Texture2D BuildFelt()
+        private static Texture2D BuildFelt(TableFeltPalette palette)
         {
             const int width = 320, height = 128;
             var pixels = new Color32[width * height];
-            var rim = new Color32(102, 69, 49, 255);
-            var fineLine = new Color32(181, 139, 86, 255);
-            var border = new Color32(28, 62, 57, 255);
-            var farFelt = new Color32(21, 64, 59, 255);
-            var nearFelt = new Color32(31, 79, 67, 255);
             for (int y = 0; y < height; y++)
             {
                 float v = 1f - (float)y / (height - 1);
                 float bevel = Mathf.Clamp01(Mathf.Min(v, 1f - v) * 7f);
                 float halfWidth = .49f * TableWidthAt(v) - .04f * (1f - bevel);
-                var felt = Color32.Lerp(farFelt, nearFelt, v);
+                var felt = Color32.Lerp(palette.Far, palette.Near, v);
                 for (int x = 0; x < width; x++)
                 {
                     float u = (float)x / (width - 1) - .5f;
@@ -680,8 +683,8 @@ namespace Hokmnameh.Unity
                     if (edge < 0f) continue;
                     bool accent = edge >= 9f && edge < 13f &&
                         (Mathf.Abs(u) > .27f) && ((x + y * 2) % 12 < 3);
-                    pixels[y * width + x] = edge < 4f ? rim : edge < 6f || accent ? fineLine :
-                        edge < 14f ? border : felt;
+                    pixels[y * width + x] = edge < 4f ? palette.Rim : edge < 6f || accent ? palette.Accent :
+                        edge < 14f ? palette.Border : felt;
                 }
             }
             var texture = new Texture2D(width, height, TextureFormat.RGBA32, false)
