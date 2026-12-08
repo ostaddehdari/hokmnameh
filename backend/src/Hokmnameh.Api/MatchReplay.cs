@@ -48,17 +48,17 @@ internal static class MatchReplay
 
     // Seat selection is for an internal, trusted caller. No user-facing report
     // may use this until account-to-seat binding and report ACL are implemented.
-    internal static IReadOnlyList<ReviewedDecisionV1> ObserveFinishedMatch(ReplayBundleV1 bundle, int seat)
+    internal static IReadOnlyList<ReviewedDecisionV2> ObserveFinishedMatch(ReplayBundleV1 bundle, int seat)
     {
         if (seat is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(seat));
-        var collector = new FinishedDecisionCollectorV1(seat);
+        var collector = new FinishedDecisionCollectorV2(seat);
         var replay = Rebuild(bundle, collector);
         if (replay.Game.Phase != GamePhase.Finished)
             throw new GameRuleException("Decision review requires a finished match");
         return collector.Finish();
     }
 
-    private static ReplayResultV1 Rebuild(ReplayBundleV1 bundle, FinishedDecisionCollectorV1? collector)
+    private static ReplayResultV1 Rebuild(ReplayBundleV1 bundle, FinishedDecisionCollectorV2? collector)
     {
         if (bundle.FormatId != ReplayBundleV1.Format || bundle.MatchId == Guid.Empty ||
             bundle.Ruleset != ClassicRules.ImmutableId || bundle.AuditSequence != bundle.Events.Count)

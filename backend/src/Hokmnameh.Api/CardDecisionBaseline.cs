@@ -17,7 +17,7 @@ internal static class CardDecisionBaseline
     private const int SampleCount = 128;
     internal const string Version = "classic-round-uniform-low-rank-v1";
 
-    internal static CardDecisionBaselineResult? Evaluate(ReviewedDecisionV1 decision)
+    internal static CardDecisionBaselineResult? Evaluate(ReviewedDecisionV2 decision)
     {
         var view = decision.Observation;
         if (view.Kind != DecisionKindV1.PlayCard || view.Trump is not int trump || trump is < 0 or >= Seats ||
@@ -76,7 +76,8 @@ internal static class CardDecisionBaseline
             var hands = deals.Draw(random);
             hands[turn].AddRange(view.Hand);
             for (int i = 0; i < options.Length; i++)
-                if (Rollout(hands, trick, tricksWon, trump, turn, options[i])) wins[i]++;
+                if (BaselineRound.Play(hands, trick, tricksWon, trump, turn, options[i]).WinnerTeam == HokmGame.TeamOf(turn))
+                    wins[i]++;
         }
 
         int best = 0;
@@ -96,38 +97,10 @@ internal static class CardDecisionBaseline
             Math.Max(0, regret - width), Math.Min(1, regret + width));
     }
 
-    private static bool Rollout(List<int>[] sampled, List<CardPlayed> partial, int[] won, int trump, int seat, int card)
-    {
-        var hands = sampled.Select(hand => new List<int>(hand)).ToArray();
-        var trick = new List<CardPlayed>(partial);
-        var score = (int[])won.Clone();
-        int team = HokmGame.TeamOf(seat);
-        while (true)
-        {
-            hands[seat].Remove(card);
-            trick.Add(new CardPlayed(seat, card));
-            if (trick.Count == Seats)
-            {
-                seat = HokmGame.DetermineTrickWinner(trick, trump);
-                int winner = HokmGame.TeamOf(seat);
-                if (++score[winner] == ClassicRules.TricksToWinRound) return winner == team;
-                trick.Clear();
-            }
-            else seat = (seat + 1) % Seats;
-
-            // Every rollout actor sees only its sampled own hand and public play.
-            var legal = ClassicRules.LegalCards(hands[seat], trick.Count == 0 ? -1 : HokmGame.SuitOf(trick[0].card));
-            card = legal.MinBy(value => (HokmGame.RankOf(value), value));
-        }
-    }
-
     private static CardRoundEstimate Wilson(int card, int wins)
     {
-        const double z = 1.959963984540054;
-        double p = wins / (double)SampleCount, correction = z * z / SampleCount, scale = 1 + correction;
-        double middle = (p + correction / 2) / scale;
-        double half = z * Math.Sqrt((p * (1 - p) + correction / 4) / SampleCount) / scale;
-        return new(card, p, Math.Max(0, middle - half), Math.Min(1, middle + half));
+        var (p, lower, upper) = BaselineRound.WinInterval(wins, SampleCount);
+        return new(card, p, lower, upper);
     }
 
     private sealed class ConditionalDeals(int[] cards, int[] seats, int[] remaining, int[] voidSuits)
@@ -180,5 +153,45 @@ internal static class CardDecisionBaseline
             }
             return hands;
         }
+    }
+}
+
+// Shared research policy for card and trump estimates. No authoritative state.
+internal static class BaselineRound
+{
+    private const int Seats = 4;
+    internal static (int WinnerTeam, int LosingTricks) Play(List<int>[] sampled, List<CardPlayed> partial,
+        int[] won, int trump, int seat, int? forcedCard = null)
+    {
+        var hands = sampled.Select(hand => new List<int>(hand)).ToArray();
+        var trick = new List<CardPlayed>(partial);
+        var score = (int[])won.Clone();
+        while (true)
+        {
+            // The policy only has this seat's hypothetical hand and public lead.
+            int card = forcedCard ?? ClassicRules.LegalCards(hands[seat],
+                trick.Count == 0 ? -1 : HokmGame.SuitOf(trick[0].card))
+                .MinBy(value => (HokmGame.RankOf(value), value));
+            forcedCard = null;
+            hands[seat].Remove(card);
+            trick.Add(new CardPlayed(seat, card));
+            if (trick.Count == Seats)
+            {
+                seat = HokmGame.DetermineTrickWinner(trick, trump);
+                int winner = HokmGame.TeamOf(seat);
+                if (++score[winner] == ClassicRules.TricksToWinRound) return (winner, score[1 - winner]);
+                trick.Clear();
+            }
+            else seat = (seat + 1) % Seats;
+        }
+    }
+
+    internal static (double Estimate, double Lower, double Upper) WinInterval(int wins, int samples)
+    {
+        const double z = 1.959963984540054;
+        double p = wins / (double)samples, correction = z * z / samples, scale = 1 + correction;
+        double middle = (p + correction / 2) / scale;
+        double half = z * Math.Sqrt((p * (1 - p) + correction / 4) / samples) / scale;
+        return (p, Math.Max(0, middle - half), Math.Min(1, middle + half));
     }
 }
