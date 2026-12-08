@@ -63,6 +63,7 @@ namespace Hokmnameh.Unity
         private bool _showPracticeResultHistory, _practiceResultHistoryRequested;
         private readonly MatchStatusFa _academyHistoryFa = new MatchStatusFa("AcademyHistoryFa", 3f);
         private string _practiceResultRoomId;
+        private string _onlinePracticeReviewRoomId;
         private string _error = "";
         private string _nickname = "";
         private int _avatarChoice = 1;
@@ -104,6 +105,7 @@ namespace Hokmnameh.Unity
             SyncLobby();
             _host?.Pump();
             _client?.Pump();
+            ObserveOnlinePractice();
             if (_practice == null) return;
             for (int step = 0; step < 30; ++step)
             {
@@ -948,6 +950,19 @@ namespace Hokmnameh.Unity
             if (LanButton("join", "Join room by code", 44, _freeRoomFa)) _online.Join(_inviteCode.Trim());
             GUI.enabled = true;
         }
+        private void ObserveOnlinePractice()
+        {
+            if (_mode != Mode.Online || _online?.AwaitingRoomState != false ||
+                _online.State is not { room: { mode: "practice", started: true } room, game: { } game } ||
+                string.IsNullOrEmpty(room.id)) return;
+            if (_onlinePracticeReviewRoomId != room.id)
+            {
+                _matchTable.ClearPracticeHistory();
+                _onlinePracticeReviewRoomId = room.id;
+            }
+            _matchTable.ObservePracticeTrick(game);
+        }
+
         private void DrawFinishedOnlinePractice(string roomId)
         {
             var client = _online;
@@ -967,6 +982,11 @@ namespace Hokmnameh.Unity
             else if (client.PracticeRematchFailed)
                 AcademyHistoryLine("rematch-failed", "Couldn't open a new table. Your result is still available.");
 
+            if (_onlinePracticeReviewRoomId == roomId)
+            {
+                AcademyHistoryLine("observed-only", "Review includes only tricks seen on this device.");
+                _matchTable.DrawFinishedPracticeReview(_lobby?.UsesPersian == true);
+            }
             DrawFinishedPracticeHistory(roomId);
         }
 
@@ -1259,6 +1279,7 @@ namespace Hokmnameh.Unity
             _showAcademyHistory = false;
             _showPracticeResultHistory = _practiceResultHistoryRequested = false;
             _practiceResultRoomId = null;
+            _onlinePracticeReviewRoomId = null;
             _seenProfileVersion = 0;
             _seenNicknameVersion = 0;
             _avatarEdited = false;

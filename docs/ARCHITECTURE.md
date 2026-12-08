@@ -265,3 +265,13 @@ The chosen value is separate from the observation. No seed, hidden hands,
 undealt deck, future actions, or result enters the observation. The existing
 restart replay does not collect these records. There is no live analysis,
 storage, API, model, or report authorization in this slice.
+
+## Online Academy trick review (S06-W03-T03)
+
+Once an online practice game ends, the result can show the current and previous
+round's captured tricks and why the recorded winner won. The client samples
+only the fresh public last-trick fields it actually receives for that room.
+Skipped snapshots leave explicit gaps; no guessed cards, hidden hands, or
+server replay request. The bounded in-memory review resets when leaving or
+starting a fresh room. It is not shown during online play or in free or ranked
+games. The server and XP history are unchanged. Editor/device acceptance is open.

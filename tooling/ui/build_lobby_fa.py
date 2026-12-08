@@ -92,6 +92,7 @@ MATCH_MOTION_LABELS = {
 
 
 ACADEMY_HISTORY_LABELS = {
+    "observed-only": "فقط دست‌های دیده‌شده روی این دستگاه",
     "rematch": "تمرین آنلاین دوباره",
     "rematch-pending": "در حال باز کردن میز تمرین تازه…",
     "rematch-failed": "میز تازه باز نشد؛ نتیجه محفوظ است.",

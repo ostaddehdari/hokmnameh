@@ -91,12 +91,17 @@ namespace Hokmnameh.Unity
         {
             ClearSelection();
             _deal.Reset();
+            _showMotionSettings = false;
+            ClearPracticeHistory();
+        }
+
+        public void ClearPracticeHistory()
+        {
             _practiceRound = 0;
             _practiceTrickHighWater = 0;
             _previousPracticeRound = 0;
             _previousPracticeTrickCount = 0;
             _showPracticeTricks = false;
-            _showMotionSettings = false;
             _reviewCurrentTrick = _reviewPreviousTrick = 0;
             Array.Clear(_previousPracticeTricks, 0, _previousPracticeTricks.Length);
             Array.Clear(_practiceTricks, 0, _practiceTricks.Length);
@@ -269,23 +274,31 @@ namespace Hokmnameh.Unity
 
         public void ObservePracticeTrick(GameSnapshot view)
         {
-            if (view.round <= 0) return;
+            if (view.round <= 0 || view.round < _practiceRound || view.tricksWon?.Length != 2 ||
+                view.tricksWon[0] is < 0 or > MaxTricks || view.tricksWon[1] is < 0 or > MaxTricks) return;
             BeginPracticeRound(view.round);
             int count = view.tricksWon[0] + view.tricksWon[1];
-            if (count < 1 || count > MaxTricks || count <= _practiceTrickHighWater) return;
-            _practiceTrickHighWater = count;
-            if (view.lastTrick == null || view.lastTrick.Length != 4 ||
-                view.lastTrickWinner < 0 || view.lastTrickWinner > 3) return;
+            if (count < 1 || count > MaxTricks || count < _practiceTrickHighWater) return;
+            _practiceTrickHighWater = count; // Jumped counts deliberately leave gaps.
+            if (_practiceTricks[count - 1] != null || view.lastTrick?.Length != 4 ||
+                view.lastTrickWinner is < 0 or > 3 || view.trump is < 0 or > 3) return;
             // Keep presentation data only; never hold a snapshot or read private hands.
             var cards = new PlayedCard[4];
+            int seenSeats = 0;
+            ulong seenCards = 0;
             for (int i = 0; i < cards.Length; i++)
             {
                 var move = view.lastTrick[i];
-                if (move == null || move.seat < 0 || move.seat > 3 || move.card < 0 || move.card > 51) return;
+                if (move == null || move.seat is < 0 or > 3 || move.card is < 0 or > 51 ||
+                    (seenSeats & (1 << move.seat)) != 0 || (seenCards & (1UL << move.card)) != 0) return;
+                seenSeats |= 1 << move.seat;
+                seenCards |= 1UL << move.card;
                 cards[i] = new PlayedCard(move.seat, move.card);
             }
             _practiceTricks[count - 1] = new ObservedTrick(cards, view.lastTrickWinner, view.trump);
         }
+
+        public void DrawFinishedPracticeReview(bool persian) => DrawPracticeTricks(persian, finished: true);
 
         private void DrawPracticeTricks(bool persian, bool finished)
         {
