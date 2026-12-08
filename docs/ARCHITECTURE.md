@@ -252,3 +252,16 @@ finished room remains visible if the new room isn't confirmed. A confirmed room
 resets visual table state and resynchronizes using the regular room handoff.
 Offline, free, and ranked flows are unchanged. Unity Editor visual and network
 acceptance remain open.
+
+## Internal post-match decision observations (S11-W01-T01)
+
+A trusted caller can reconstruct the decision inputs for one seat from a
+complete validated replay, with no records returned unless the game finished.
+Version 1 copies only that seat's hand and legal choices immediately before
+each manual trump selection or card play, along with known trump and the
+public card plays that preceded it in that round. A timeout is not scored as
+that seat's choice; an auto-play card enters only subsequent public history.
+The chosen value is separate from the observation. No seed, hidden hands,
+undealt deck, future actions, or result enters the observation. The existing
+restart replay does not collect these records. There is no live analysis,
+storage, API, model, or report authorization in this slice.
