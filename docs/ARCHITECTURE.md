@@ -403,3 +403,13 @@ chosen palette; it rebuilds on the first draw or palette change. Card
 faces, text, selection outlines, placement, hit areas and rules retain
 their existing rendering and behavior. No match/room state, sponsorship,
 checkout, ownership, seed or random source is involved.
+
+## Consistent own-account behavior evidence (S04-W03-T02)
+
+The existing review endpoint reads the 30-day count, ordered incident page,
+and appeal flags within one PostgreSQL statement. The review tier still
+uses all distinct matches with an explicit leave, independently of the
+100 displayed rows. Automatic turns remain context, not intent; Academy
+practice remains excluded. Account filtering, appeal writes, tiers, and API
+shape are unchanged. No dispute resolution, sanctions, economy, or ranked
+policy is added.
