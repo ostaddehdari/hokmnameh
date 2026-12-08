@@ -569,3 +569,86 @@ nickname label now measures the available space and uses a text-element-safe
 ellipsis when needed, retaining the complete unmodified name in its tooltip metadata
 and profile editor. Nickname shaping and actual Editor and device acceptance
 remain pending. No identity, XP, reputation, or rank data changes.
+
+
+### Typed round-deal projection preparation (S02-W07-T02)
+
+The internal round-deal projection now has separate types: the public payload
+contains only the committed metadata and approved count-only cursors (20/36/52)
+and packet counts (5/4/4); it retains no reference to a hand or authority
+snapshot. Private projection requires the server-resolved match and seat, the
+exact current committed event, and an authority-signed snapshot for that seat
+at the packet boundary. It copies only the newly dealt cards in the seat's
+insertion-order hand, validates count, card uniqueness/range and pre-play
+phase, and rejects cross-match/seat, stale, malformed or tampered input.
+A domain-separated delivery ID derived from the public event/round/match and
+seat is stable on retry, but is not an authentication credential or a durable
+deduplication ledger. The future caller must hold the authority lock and resolve
+membership from authenticated server state; the private packet must never be
+routed to broadcast subscribers. This is preparation only: no live integration,
+route, transport mode, DB migration or change to the current snapshot protocol.
+Exact packet capture for a multi-transition atomic commit, persistent delivery
+uniqueness, and S04-W02-T03/T01 acceptance remain open.
+
+
+## Canonical round event hash chain (S02-W08-T02, preparatory)
+
+An internal V1 hash chain consumes only already committed public-event values
+with authority-supplied match/round context. It validates recognized event
+kind/actor/value shape, immutable ruleset, positive contiguous sequence matching
+state version, unique event IDs and nondecreasing sequential round context.
+Timestamp inputs are exact committed UTC values. The genesis digest is scoped
+to the match and ruleset. Each link contains `prev_hash` and `event_hash`; SHA-256
+binds the preceding digest and all canonical event metadata including actor,
+public value, match/round ID, stable event ID, sequence, schema/state version,
+UTC timestamp, ruleset and public kind/visibility. The V1 encoding uses distinct
+NUL-terminated ASCII genesis/event domains, raw digest bytes, RFC 4122 GUID bytes,
+big-endian integers, length-prefixed UTF-8 strings, UTC ticks, explicit stable
+enum IDs and a public-value presence byte. A future store must hash the timestamp
+at committed database precision; hashing a pre-write timestamp would be unsafe.
+
+The input has no seed, deck, hand, private packet, account ID or checkpoint
+roster. The deterministic checkpoint contains only match ID, state cursor and
+last event digest. Verification recomputes the complete ordered prefix through
+an independently trusted checkpoint at the exact cursor and compares every
+stored link. A retained old anchor verifies only its prefix; it does not prove
+freshness. An attacker controlling the database can coherently rewrite
+unanchored history, hashes and checkpoint together. Independent trusted anchor
+custody and persistence, atomic linkage to the existing checkpoint/event store,
+replay legality, independent authorization and audit-reveal policy remain
+separate work. No new DB column, migration, key, wire message, public endpoint
+or activation is introduced; S02-W08-T01 and S02-W07-T04 acceptance remain pending.
+
+
+## Guest session rotation on verified upgrade (S03-W01-T01)
+
+The public OTP verifier now locks the target account row after a valid one-time
+challenge and reads whether it is still a guest before changing its identity.
+Only the successful guest-to-permanent transition revokes active pre-upgrade
+bearers for that account; the revocation, issuance of a fresh bearer, account
+confirmation and challenge consumption share one PostgreSQL transaction.
+A subsequent login to a verified account preserves pre-existing verified
+sessions. Profile, XP, consent and unrelated accounts are unaffected; the
+Development-only demo path is unchanged and no migration is required.
+The guarantee applies to subsequent bearer validation/connection attempts;
+already authorized in-flight requests and existing sockets are not
+retroactively terminated by this transaction. Ongoing WS session validation
+and real handset receipt remain separate acceptance gates. CI fixtures use
+a synthetic IPPanel handler and isolated PostgreSQL data.
+
+
+## Localized, exact-value profile badges (S03-W02-T03)
+
+The reusable profile header now treats an unloaded or out-of-domain level
+and reputation as independently unavailable, rather than fabricating a level
+of one or a score of zero. An authoritative zero reputation remains visible.
+Invariant numeric formatting preserves magnitude; Persian mode uses Persian
+digit glyphs in both the text fallback and atlas composition. The atlas
+retains its existing behavior for other callers, while profile badges opt
+into a scale floor and split into a label and an exact-value row when the
+combined line is too small. Measured fallback text stays within its frame;
+an ellipsis and full-value tooltip avoid displaying a misleading partial
+number when even the smallest exact line cannot fit. No rank, XP, reputation
+or identity data is altered. The isolated CI fixtures cover formatting,
+token order and independent visibility; actual Editor rendering, Persian
+font coverage/shaping, tooltips and mobile acceptance remain separate.

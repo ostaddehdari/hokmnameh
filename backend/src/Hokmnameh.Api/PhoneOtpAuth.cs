@@ -172,6 +172,22 @@ public sealed class PhoneOtpAuth(AuthService accounts, AdminSettingsStore settin
             await tx.CommitAsync(ct);
             throw new DevPhoneException("invalid_code", 400);
         }
+        // Serialize the account's transition independently of the per-challenge
+        // lock. A concurrent verified login must observe the committed account
+        // state and must not revoke the already-upgraded account's sessions.
+        bool wasGuest;
+        await using (var prior = new NpgsqlCommand("""
+            SELECT is_guest FROM accounts
+            WHERE id=@account AND status='active' AND (phone_e164 IS NULL OR phone_e164=@phone)
+            FOR UPDATE
+            """, c, tx))
+        {
+            prior.Parameters.AddWithValue("account", accountId);
+            prior.Parameters.AddWithValue("phone", phone);
+            if (await prior.ExecuteScalarAsync(ct) is not bool guest)
+                throw new DevPhoneException("account_not_eligible", 409);
+            wasGuest = guest;
+        }
         await using (var update = new NpgsqlCommand("""
             UPDATE accounts SET phone_e164=@phone,phone_verified_at=now(),is_guest=false
             WHERE id=@account AND status='active' AND (phone_e164 IS NULL OR phone_e164=@phone)
@@ -192,6 +208,19 @@ public sealed class PhoneOtpAuth(AuthService accounts, AdminSettingsStore settin
             profile.Parameters.AddWithValue("account", accountId);
             nickname = await profile.ExecuteScalarAsync(ct) as string
                 ?? throw new DevPhoneException("profile_missing", 409);
+        }
+        // The old guest bearers authenticated a phone-unverified identity.
+        // Revoke these active sessions only on the guest-to-permanent boundary,
+        // before issuing the new 256-bit bearer in this same transaction.
+        // Do not invalidate another device's verified session on ordinary login.
+        if (wasGuest)
+        {
+            await using var revoke = new NpgsqlCommand("""
+                UPDATE auth_sessions SET revoked_at=now(),revoked_reason='phone-upgrade'
+                WHERE account_id=@account AND revoked_at IS NULL AND expires_at>now()
+                """, c, tx);
+            revoke.Parameters.AddWithValue("account", accountId);
+            await revoke.ExecuteNonQueryAsync(ct);
         }
         var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=')
             .Replace('+', '-').Replace('/', '_');
