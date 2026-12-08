@@ -52,17 +52,51 @@ namespace Hokmnameh.Unity
         {
             GUI.Box(frame, GUIContent.none);
             bool level = _label == "level";
-            int display = Math.Max(level ? 1 : 0, value);
-            if (rtl)
+            if (!(level ? ProfileHudText.IsLevelKnown(value) : ProfileHudText.IsReputationKnown(value))) return;
+
+            _style ??= new GUIStyle(GUI.skin.label)
             {
-                string digits = display.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                var parts = new string[digits.Length + 1];
-                parts[0] = _label;
-                for (int i = 0; i < digits.Length; i++) parts[i + 1] = "d" + digits[digits.Length - 1 - i];
-                if (labels.TryDraw(frame, GUI.skin.label.normal.textColor, parts)) return;
+                alignment = TextAnchor.MiddleCenter,
+                fontSize = 16,
+                padding = new RectOffset(1, 1, 0, 0),
+                clipping = TextClipping.Clip,
+                richText = false,
+                wordWrap = false
+            };
+            string full = level ? ProfileHudText.Level(value, rtl) : ProfileHudText.Reputation(value, rtl);
+            GUI.Label(frame, new GUIContent("", full), GUIStyle.none);
+
+            // Keep pre-shaped Persian tokens when they have room. If the
+            // complete label would be too tiny, separate the label and value.
+            Color tint = GUI.skin.label.normal.textColor;
+            if (rtl && labels.TryDrawAtLeast(frame, tint, .36f, ProfileHudText.AtlasStatParts(value, level))) return;
+            if (!rtl && DrawFitted(frame, full, full, 16, 12)) return;
+
+            float rowHeight = Math.Min(26f, (frame.height - 4f) / 2f);
+            var labelFrame = new Rect(frame.x + 2f, frame.center.y - rowHeight, frame.width - 4f, rowHeight);
+            var numberFrame = new Rect(labelFrame.x, frame.center.y, labelFrame.width, rowHeight);
+            string label = ProfileHudText.StatLabel(level, rtl);
+            string number = ProfileHudText.StatNumber(value, rtl);
+            if (!(rtl && labels.TryDraw(labelFrame, tint, _label)))
+                DrawFitted(labelFrame, label, full, 14, 9);
+            if (rtl && labels.TryDrawAtLeast(numberFrame, tint, .30f,
+                    ProfileHudText.AtlasStatParts(value, level, false))) return;
+            if (!DrawFitted(numberFrame, number, full, 16, 9))
+                DrawFitted(numberFrame, "…", full, 14, 9); // Never display a misleading partial number.
+        }
+
+        private bool DrawFitted(Rect frame, string text, string full, int largest, int smallest)
+        {
+            var content = new GUIContent(text, full);
+            for (int size = largest; size >= smallest; size--)
+            {
+                _style.fontSize = size;
+                var measured = _style.CalcSize(content);
+                if (measured.x > frame.width || measured.y > frame.height) continue;
+                GUI.Label(frame, content, _style);
+                return true;
             }
-            _style ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 16 };
-            GUI.Label(frame, level ? ProfileHudText.Level(display, false) : ProfileHudText.Reputation(display, false), _style);
+            return false;
         }
     }
 
@@ -79,13 +113,15 @@ namespace Hokmnameh.Unity
         {
             var area=GUILayoutUtility.GetRect(0,68,GUILayout.ExpandWidth(true));
             if (Event.current.type != EventType.Repaint || area.width < 280) return;
-            var layout=ProfileHudLayout.CreateResponsive(area.width,rtl,level.HasValue,reputation.HasValue);
+            bool showLevel = ProfileHudText.IsLevelKnown(level);
+            bool showReputation = ProfileHudText.IsReputationKnown(reputation);
+            var layout=ProfileHudLayout.CreateResponsive(area.width,rtl,showLevel,showReputation);
             Rect At(HudRect r) => new Rect(area.x+r.X,area.y+r.Y,r.Width,r.Height);
             var number=StarterAvatarId.ParseOrDefault(avatarId);
             _avatar.Draw(At(layout.Avatar),number);
             _name.Draw(At(layout.Name),nickname,rtl,_labels);
-            if (level is int knownLevel) _level.Draw(At(layout.Level),knownLevel,rtl,_labels);
-            if (reputation is int knownReputation) _reputation.Draw(At(layout.Reputation),knownReputation,rtl,_labels);
+            if (showLevel && level is int knownLevel) _level.Draw(At(layout.Level),knownLevel,rtl,_labels);
+            if (showReputation && reputation is int knownReputation) _reputation.Draw(At(layout.Reputation),knownReputation,rtl,_labels);
         }
     }
 }

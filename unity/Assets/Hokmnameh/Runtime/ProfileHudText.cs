@@ -27,10 +27,43 @@ namespace Hokmnameh.Unity
             return ellipsis;
         }
 
+        // Unloaded and invalid data are absent, not an invented level or score.
+        public static bool IsLevelKnown(int? value) => value.HasValue && value.Value >= 1;
+        public static bool IsReputationKnown(int? value) => value.HasValue && value.Value >= 0;
+
+        public static string StatLabel(bool level, bool rtl) =>
+            level ? (rtl ? "سطح" : "Lv") : (rtl ? "اعتبار" : "Rep");
+
+        public static string StatNumber(int value, bool rtl)
+        {
+            if (value < 0) throw new ArgumentOutOfRangeException(nameof(value));
+            var digits = value.ToString(CultureInfo.InvariantCulture);
+            if (!rtl) return digits;
+            var localized = digits.ToCharArray();
+            for (int i = 0; i < localized.Length; i++)
+                localized[i] = (char)('۰' + localized[i] - '0');
+            return new string(localized);
+        }
+
         public static string Level(int value, bool rtl) =>
-            (rtl ? "سطح " : "Lv ") + System.Math.Max(1, value);
+            StatLabel(true, rtl) + " " + (IsLevelKnown(value) ? StatNumber(value, rtl) : "—");
 
         public static string Reputation(int value, bool rtl) =>
-            (rtl ? "اعتبار " : "Rep ") + System.Math.Max(0, value);
+            StatLabel(false, rtl) + " " + (IsReputationKnown(value) ? StatNumber(value, rtl) : "—");
+
+        // Atlas renders logical parts from right to left. Reverse digits only
+        // here, not in the logical text value or the stored numeric data.
+        public static string[] AtlasStatParts(int value, bool level, bool includeLabel = true)
+        {
+            if (!(level ? IsLevelKnown(value) : IsReputationKnown(value)))
+                throw new ArgumentOutOfRangeException(nameof(value));
+            var digits = StatNumber(value, false);
+            int offset = includeLabel ? 1 : 0;
+            var parts = new string[digits.Length + offset];
+            if (includeLabel) parts[0] = level ? "level" : "reputation";
+            for (int i = 0; i < digits.Length; i++)
+                parts[i + offset] = "d" + digits[digits.Length - 1 - i];
+            return parts;
+        }
     }
 }

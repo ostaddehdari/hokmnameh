@@ -99,6 +99,17 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     using var delivered = JsonDocument.Parse(providerCapture.Body);
     var code = delivered.RootElement.GetProperty("params").GetProperty("verify_code").GetString()!;
     Assert(code.Length == 6 && code != "12345", "production OTP is six random digits");
+    var guestRequest = new DefaultHttpContext();
+    guestRequest.Request.Headers.Authorization = "Bearer " + prior.AccessToken;
+    var otherGuest = await accounts.CreateGuestAsync(CancellationToken.None);
+    var otherRequest = new DefaultHttpContext();
+    otherRequest.Request.Headers.Authorization = "Bearer " + otherGuest.AccessToken;
+    var incorrect = code == "100000" ? "100001" : "100000";
+    try { await otp.VerifyAsync(new DevPhoneVerify(challenge.ChallengeId,challenge.Phone,incorrect),CancellationToken.None);
+        throw new Exception("FAILED: wrong six-digit OTP accepted"); }
+    catch (DevPhoneException e) when (e.Code == "invalid_code") { }
+    Assert((await accounts.ValidateAsync(guestRequest.Request,CancellationToken.None))?.AccountId == prior.AccountId,
+        "failed OTP does not revoke guest bearer");
     var testDevice = Guid.Parse("00000000-0000-4000-8000-000000000123");
     var verified = await otp.VerifyAsync(new DevPhoneVerify(challenge.ChallengeId,challenge.Phone,code),testDevice,CancellationToken.None);
     Assert(verified.AccountId == prior.AccountId && verified.Nickname == otpNickname &&
@@ -122,14 +133,40 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     Assert(otpIdentity is not null && otpIdentity.AccountId == prior.AccountId && otpIdentity.Nickname == otpNickname,
         "new phone session resolves to the same account and stored nickname");
     var ownSessions = await accounts.ListSessionsAsync(prior.AccountId,identityRequest.Request,CancellationToken.None);
-    Assert(ownSessions.Any(x=>x.Current && x.DeviceId == testDevice && x.LastSeenAt != null),
-        "device-scoped session records throttled last access");
+    Assert(ownSessions.Count == 1 && ownSessions.Any(x=>x.Current && x.DeviceId == testDevice && x.LastSeenAt != null),
+        "device-scoped new session records throttled last access");
+    Assert(await accounts.ValidateAsync(guestRequest.Request,CancellationToken.None) is null &&
+        verified.AccessToken != prior.AccessToken,
+        "guest-to-permanent upgrade revokes the old bearer and rotates to a new one");
+    Assert((await accounts.ValidateAsync(otherRequest.Request,CancellationToken.None))?.AccountId == otherGuest.AccountId,
+        "guest session rotation is confined to the upgraded account");
     try { await otp.VerifyAsync(new DevPhoneVerify(challenge.ChallengeId,challenge.Phone,code),CancellationToken.None);
         throw new Exception("FAILED: replayed OTP accepted"); }
     catch (DevPhoneException e) when (e.Code == "invalid_challenge") { }
     try { await otp.RequestAsync(challenge.Phone,null,CancellationToken.None);
         throw new Exception("FAILED: cooldown bypass accepted"); }
     catch (DevPhoneException e) when (e.Code == "sms_rate_limited") { }
+    // Advance first-send cooldown only in the isolated fixture; never send live SMS
+    // or weaken the production rate limit to exercise a returning verified login.
+    await using (var age = new Npgsql.NpgsqlCommand("""
+        UPDATE phone_challenges_v1 SET created_at=now()-interval '61 seconds' WHERE id=@id
+        """, otpProfileDb))
+    {
+        age.Parameters.AddWithValue("id",challenge.ChallengeId);
+        Assert(await age.ExecuteNonQueryAsync(CancellationToken.None) == 1,
+            "OTP fixture expires the first-send cooldown");
+    }
+    var returningChallenge = await otp.RequestAsync(challenge.Phone,null,CancellationToken.None);
+    using var returningDelivery = JsonDocument.Parse(providerCapture.Body);
+    var returningCode = returningDelivery.RootElement.GetProperty("params").GetProperty("verify_code").GetString()!;
+    var returningIdentity = await otp.VerifyAsync(new DevPhoneVerify(returningChallenge.ChallengeId,
+        returningChallenge.Phone,returningCode),CancellationToken.None);
+    var returningRequest = new DefaultHttpContext();
+    returningRequest.Request.Headers.Authorization = "Bearer " + returningIdentity.AccessToken;
+    Assert(returningIdentity.AccountId == prior.AccountId && returningIdentity.AccessToken != verified.AccessToken &&
+        (await accounts.ValidateAsync(returningRequest.Request,CancellationToken.None))?.AccountId == prior.AccountId &&
+        (await accounts.ValidateAsync(identityRequest.Request,CancellationToken.None))?.AccountId == prior.AccountId,
+        "ordinary verified login issues a fresh bearer without revoking existing verified sessions");
     var newOtpChallenge = await otp.RequestAsync("+12025550125",null,CancellationToken.None);
     using var freshDelivery = JsonDocument.Parse(providerCapture.Body);
     var newOtpCode = freshDelivery.RootElement.GetProperty("params").GetProperty("verify_code").GetString()!;
@@ -162,11 +199,11 @@ Assert(StarterAvatarId.ParseOrDefault("avatar-08") == 8 &&
     "Unity profile avatar falls back safely for malformed or missing IDs");
 Assert(ProfileHudText.Nickname(null!,true) == "مهمان" &&
     ProfileHudText.Nickname("آزمایش حکم",true) == "آزمایش حکم" &&
-    ProfileHudText.Level(4,true) == "سطح 4" &&
-    ProfileHudText.Reputation(25,true) == "اعتبار 25" &&
-    ProfileHudText.Level(0,false) == "Lv 1" &&
-    ProfileHudText.Reputation(-1,false) == "Rep 0",
-    "independent HUD labels use correct RTL locale and bounded values");
+    ProfileHudText.Level(4,true) == "سطح ۴" &&
+    ProfileHudText.Reputation(25,true) == "اعتبار ۲۵" &&
+    ProfileHudText.Level(0,false) == "Lv —" &&
+    ProfileHudText.Reputation(-1,false) == "Rep —",
+    "independent HUD labels localize exact values and do not invent invalid values");
 await new DisabledPhoneVerificationSender().SendAsync("+989123456789", "12345", CancellationToken.None);
 Console.WriteLine("PASS: placeholder sender completes without outbound delivery");
 foreach (var width in new[] { 280f, 320f, 504f, 1280f })
@@ -1434,6 +1471,214 @@ using (var randomSecond = E04Shuffle.CreateRandom(fixtureMatch, 2, ClassicRules.
     Assert(ProfileHudText.FitNickname("نام بلند",true,s => s.Length <= 4) == "نام\u2026" &&
         ProfileHudText.FitNickname("Long",false,_ => false) == "",
         "HUD truncates logical name without reversal or out-of-bounds text");
+}
+
+// S02-W07-T02: typed count-only public and authenticated seat-private packet contracts.
+{
+    var packetMatchId = Guid.Parse("02070002-0000-0000-0000-000000000001");
+    var packetAt = DateTimeOffset.UnixEpoch.AddDays(1);
+    var packetGame = new HokmGame(packetMatchId);
+    using var packetAudit = new MatchAudit(packetMatchId);
+    using var packetShuffle = E04Shuffle.Create(packetMatchId, 1, ClassicRules.ImmutableId,
+        Enumerable.Range(0, 32).Select(n => (byte)n).ToArray(),
+        Enumerable.Range(0, 16).Select(n => (byte)(n + 16)).ToArray(), 7);
+    void PacketCommit(string kind, int? value, int seat = -1, E04Round? roundProof = null)
+    {
+        packetAudit.Append(new CommandV1(packetAudit.StateVersion + 1, Guid.NewGuid(), seat,
+            ClassicRules.ImmutableId, packetAt, packetAudit.StateVersion, kind), value, roundProof);
+    }
+    packetGame.StartRound(2, packetShuffle);
+    PacketCommit("round-started", 1, roundProof: packetShuffle);
+    PacketCommit("deal-initial", E04DealPlan.Cursor(0));
+    PublicRoundDealV1 PacketPublic()
+        => PublicRoundDealV1.FromCommittedMetadata(RoundEventEnvelopeV1.FromCommittedRoundEvent(
+            packetMatchId, packetGame.Round, packetAudit.Events[^1]));
+    var packetInitial = PacketPublic();
+    var packetOldProof = packetAudit.Sign(packetMatchId, 0, packetGame.Snapshot(0));
+    var privateDeckSeen = new HashSet<int>();
+    void CheckPackets(PublicRoundDealV1 publicDeal, int stage)
+    {
+        Assert(publicDeal.DealCursor == E04DealPlan.Cursor(stage) &&
+            publicDeal.PacketCardsPerSeat == E04DealPlan.PacketSize(stage) &&
+            publicDeal.TotalCardsPerSeat == E04DealPlan.Cursor(stage) / 4,
+            "public packet exposes approved count-only cursor");
+        using (var json = JsonDocument.Parse(JsonSerializer.Serialize(publicDeal)))
+        {
+            Assert(json.RootElement.EnumerateObject().Select(p => p.Name).ToHashSet().SetEquals(
+                new[] { "Metadata", "DealCursor", "PacketCardsPerSeat", "TotalCardsPerSeat" }) &&
+                json.RootElement.GetProperty("Metadata").GetProperty("RecipientSeat").ValueKind == JsonValueKind.Null,
+                "public packet has no snapshot or private card payload");
+        }
+        var packetIds = new HashSet<Guid>();
+        for (int packetSeat = 0; packetSeat < 4; packetSeat++)
+        {
+            var packetView = packetGame.Snapshot(packetSeat);
+            var packetProof = packetAudit.Sign(packetMatchId, packetSeat, packetView);
+            var packetPrivate = SeatPrivateRoundDealV1.FromAuthorizedSeatSnapshot(
+                publicDeal, packetMatchId, packetSeat, packetProof, packetAudit);
+            Assert(packetPrivate.Metadata.RecipientSeat == packetSeat &&
+                packetPrivate.Metadata.Visibility == RoundEventVisibilityV1.SeatPrivate &&
+                packetPrivate.Metadata.Kind == (stage == 0 ? RoundEventKindV1.InitialPrivate : RoundEventKindV1.RemainingPrivate) &&
+                packetPrivate.Metadata.StateVersion == publicDeal.Metadata.StateVersion &&
+                packetPrivate.PublicEventId == publicDeal.Metadata.EventId &&
+                packetPrivate.Cards.SequenceEqual(packetView.hand.TakeLast(E04DealPlan.PacketSize(stage))) &&
+                packetPrivate.Cards.All(privateDeckSeen.Add) && packetIds.Add(packetPrivate.Metadata.EventId),
+                "private packet is unique, recipient-bound, and contains only its newly dealt cards");
+            var retry = SeatPrivateRoundDealV1.FromAuthorizedSeatSnapshot(
+                publicDeal, packetMatchId, packetSeat, packetProof, packetAudit);
+            Assert(retry.Metadata.EventId == packetPrivate.Metadata.EventId &&
+                retry.Cards.SequenceEqual(packetPrivate.Cards), "private packet retry preserves delivery identity");
+            AssertRuleError(() => SeatPrivateRoundDealV1.FromAuthorizedSeatSnapshot(
+                publicDeal, packetMatchId, (packetSeat + 1) % 4, packetProof, packetAudit),
+                "private packet rejects another seat");
+            AssertRuleError(() => PublicRoundDealV1.FromCommittedMetadata(packetPrivate.Metadata),
+                "private metadata cannot become a public packet");
+            // Mutating the source must neither change the copied packet nor pass the proof.
+            var savedCard = packetPrivate.Cards[0];
+            packetView.hand[^E04DealPlan.PacketSize(stage)] = (savedCard + 1) % 52;
+            Assert(packetPrivate.Cards[0] == savedCard, "private packet is immutable after projection");
+            AssertRuleError(() => SeatPrivateRoundDealV1.FromAuthorizedSeatSnapshot(
+                publicDeal, packetMatchId, packetSeat, packetProof, packetAudit),
+                "private packet rejects tampered snapshot");
+        }
+    }
+    CheckPackets(packetInitial, 0);
+    AssertRuleError(() => SeatPrivateRoundDealV1.FromAuthorizedSeatSnapshot(
+        packetInitial, Guid.NewGuid(), 0, packetOldProof, packetAudit), "private packet rejects other match");
+    using (var wrongAudit = new MatchAudit(packetMatchId))
+    {
+        wrongAudit.Append(new CommandV1(1, packetAudit.Events[0].ActionId, -1, ClassicRules.ImmutableId,
+            packetAt, 0, "round-started"), 1);
+        wrongAudit.Append(new CommandV1(2, packetAudit.Events[1].ActionId, -1, ClassicRules.ImmutableId,
+            packetAt, 1, "deal-initial"), 20);
+        AssertRuleError(() => SeatPrivateRoundDealV1.FromAuthorizedSeatSnapshot(
+            packetInitial, packetMatchId, 0, packetOldProof, wrongAudit), "private packet rejects another authority proof");
+    }
+    var malformedPacketView = packetGame.Snapshot(0);
+    malformedPacketView.hand[1] = malformedPacketView.hand[0];
+    AssertRuleError(() => SeatPrivateRoundDealV1.FromAuthorizedSeatSnapshot(
+        packetInitial, packetMatchId, 0, packetAudit.Sign(packetMatchId, 0, malformedPacketView), packetAudit),
+        "private packet rejects malformed signed hand");
+    packetGame.SelectTrump(2, 0);
+    PacketCommit("trump-staged", 0, 2);
+    packetGame.AdvanceDeal();
+    PacketCommit("deal-second", E04DealPlan.Cursor(1));
+    CheckPackets(PacketPublic(), 1);
+    AssertRuleError(() => SeatPrivateRoundDealV1.FromAuthorizedSeatSnapshot(
+        packetInitial, packetMatchId, 0, packetOldProof, packetAudit),
+        "private packet rejects stale committed cursor");
+    packetGame.AdvanceDeal();
+    PacketCommit("deal-final", E04DealPlan.Cursor(2));
+    CheckPackets(PacketPublic(), 2);
+    Assert(privateDeckSeen.Count == 52, "all three private packets partition the synthetic round without overlap");
+}
+
+// S02-W08-T02: canonical public event chain, independent checkpoint and tamper rejection.
+{
+    var chainMatch = Guid.Parse("02080002-0000-0000-0000-000000000001");
+    var chainOtherMatch = Guid.Parse("02080002-0000-0000-0000-000000000009");
+    var chainTime = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    MatchEventV1 ChainEvent(long sequence, string kind, int value, Guid actionId) =>
+        new(sequence, actionId, -1, ClassicRules.ImmutableId, chainTime.AddTicks(sequence),
+            sequence, kind, value);
+    var chainItems = new[]
+    {
+        new RoundEventChainItemV1(chainMatch, 1, ChainEvent(1, "cut-fallback", 7,
+            Guid.Parse("02080002-0000-0000-0000-000000000002"))),
+        new RoundEventChainItemV1(chainMatch, 1, ChainEvent(2, "round-started", 1,
+            Guid.Parse("02080002-0000-0000-0000-000000000003"))),
+        new RoundEventChainItemV1(chainMatch, 1, ChainEvent(3, "deal-initial", E04DealPlan.Cursor(0),
+            Guid.Parse("02080002-0000-0000-0000-000000000004")))
+    };
+    var chain = RoundEventHashChain.Build(chainMatch, chainItems);
+    Assert(chain.Links.Count == 3 && chain.Checkpoint.StateVersion == 3 && chain.Checkpoint.MatchId == chainMatch &&
+        chain.Links[0].PrevHash == "41a2b01958e9d0eeacdd02fa48a8e32decdf188615659c658f104a3b7ef784fd" &&
+        chain.Links[0].EventHash == "e26cad50dbdf8b4e07473de4ce83deafbba839cdb73332a5a06b3baf9b0d1e32" &&
+        chain.Links[1].PrevHash == chain.Links[0].EventHash &&
+        chain.Links[1].EventHash == "6da7f50fdf3c9a90645c99c1a77264adf31716325ae37c039d39ad8d405a61fc" &&
+        chain.Links[2].PrevHash == chain.Links[1].EventHash &&
+        chain.Checkpoint.LastEventHash == chain.Links[2].EventHash &&
+        chain.Checkpoint.LastEventHash == "24f2549d57b5c0796018d2e78ac629891f78d2a2b82ab409b74f5c933b38f529",
+        "round hash chain reproduces canonical V1 golden digests and ordered checkpoint");
+    Assert(RoundEventHashChain.VerifyAgainstCheckpoint(chainMatch, chainItems, chain.Links, chain.Checkpoint),
+        "round hash chain verifies complete committed prefix against trusted checkpoint");
+
+    var chainPrefixItems = chainItems.Take(2).ToArray();
+    var chainPrefix = RoundEventHashChain.Build(chainMatch, chainPrefixItems);
+    Assert(chainPrefix.Checkpoint.StateVersion == 2 && chainPrefix.Checkpoint.LastEventHash == chain.Links[1].EventHash &&
+        RoundEventHashChain.VerifyAgainstCheckpoint(chainMatch, chainPrefixItems, chainPrefix.Links, chainPrefix.Checkpoint) &&
+        !RoundEventHashChain.VerifyAgainstCheckpoint(chainMatch, chainPrefixItems, chainPrefix.Links, chain.Checkpoint),
+        "round hash checkpoint binds exact prefix and rejects truncation at a later trusted anchor");
+    var chainEmpty = RoundEventHashChain.Build(chainMatch, Array.Empty<RoundEventChainItemV1>());
+    Assert(chainEmpty.Checkpoint.StateVersion == 0 && chainEmpty.Checkpoint.LastEventHash == chain.Links[0].PrevHash,
+        "round hash genesis supplies a match-bound zero cursor");
+
+    var chainTamper = (RoundEventChainItemV1[])chainItems.Clone();
+    chainTamper[0] = chainTamper[0] with { Event = chainTamper[0].Event with { PublicValue = 8 } };
+    Assert(!RoundEventHashChain.VerifyAgainstCheckpoint(chainMatch, chainTamper, chain.Links, chain.Checkpoint),
+        "round hash chain rejects changed committed public value");
+    var chainRewritten = RoundEventHashChain.Build(chainMatch, chainTamper);
+    Assert(!RoundEventHashChain.VerifyAgainstCheckpoint(chainMatch, chainTamper, chainRewritten.Links, chain.Checkpoint) &&
+        RoundEventHashChain.VerifyAgainstCheckpoint(chainMatch, chainTamper, chainRewritten.Links, chainRewritten.Checkpoint),
+        "round hash chain detects coherent rewrite only with independently trusted checkpoint");
+    var chainTimeTamper = (RoundEventChainItemV1[])chainItems.Clone();
+    chainTimeTamper[2] = chainTimeTamper[2] with { Event = chainTimeTamper[2].Event with { Timestamp = chainTime.AddTicks(4) } };
+    Assert(!RoundEventHashChain.VerifyAgainstCheckpoint(chainMatch, chainTimeTamper, chain.Links, chain.Checkpoint),
+        "round hash chain binds exact committed UTC timestamp");
+
+    var chainBadLinks = chain.Links.ToArray();
+    chainBadLinks[1] = chainBadLinks[1] with { PrevHash = new string('0', 64) };
+    Assert(!RoundEventHashChain.VerifyAgainstCheckpoint(chainMatch, chainItems, chainBadLinks, chain.Checkpoint) &&
+        !RoundEventHashChain.VerifyAgainstCheckpoint(chainMatch, chainItems.Reverse().ToArray(), chain.Links, chain.Checkpoint),
+        "round hash chain rejects changed predecessor and reordered records");
+    chainBadLinks = chain.Links.ToArray();
+    chainBadLinks[1] = chainBadLinks[1] with { EventHash = chainBadLinks[1].EventHash.ToUpperInvariant() };
+    Assert(!RoundEventHashChain.VerifyAgainstCheckpoint(chainMatch, chainItems, chainBadLinks, chain.Checkpoint),
+        "round hash chain refuses noncanonical stored hash");
+
+    var chainGap = (RoundEventChainItemV1[])chainItems.Clone();
+    chainGap[1] = chainGap[1] with { Event = chainGap[1].Event with { Sequence = 4, StateVersion = 4 } };
+    var chainDuplicate = (RoundEventChainItemV1[])chainItems.Clone();
+    chainDuplicate[1] = chainDuplicate[1] with { Event = chainDuplicate[1].Event with { ActionId = chainDuplicate[0].Event.ActionId } };
+    var chainLeap = (RoundEventChainItemV1[])chainItems.Clone();
+    chainLeap[1] = chainLeap[1] with { RoundId = 3, Event = chainLeap[1].Event with { PublicValue = 3 } };
+    Assert(!RoundEventHashChain.VerifyAgainstCheckpoint(chainMatch, chainGap, chain.Links, chain.Checkpoint) &&
+        !RoundEventHashChain.VerifyAgainstCheckpoint(chainMatch, chainDuplicate, chain.Links, chain.Checkpoint) &&
+        !RoundEventHashChain.VerifyAgainstCheckpoint(chainMatch, chainLeap, chain.Links, chain.Checkpoint),
+        "round hash chain rejects gaps, duplicate event IDs and skipped round context");
+
+    var chainPrivate = (RoundEventChainItemV1[])chainItems.Clone();
+    chainPrivate[2] = chainPrivate[2] with { Event = chainPrivate[2].Event with { Kind = "INIT_PRIVATE" } };
+    var chainForeign = (RoundEventChainItemV1[])chainItems.Clone();
+    chainForeign[2] = chainForeign[2] with { MatchId = chainOtherMatch };
+    Assert(!RoundEventHashChain.VerifyAgainstCheckpoint(chainMatch, chainPrivate, chain.Links, chain.Checkpoint) &&
+        !RoundEventHashChain.VerifyAgainstCheckpoint(chainMatch, chainForeign, chain.Links, chain.Checkpoint) &&
+        !RoundEventHashChain.VerifyAgainstCheckpoint(chainMatch, chainItems, chain.Links,
+            chain.Checkpoint with { MatchId = chainOtherMatch }),
+        "round hash chain excludes private event kinds and cross-match input or anchor");
+}
+
+
+// S03-W02-T03: precise profile stat formatting and independent availability.
+{
+    Assert(!ProfileHudText.IsLevelKnown(null) && !ProfileHudText.IsLevelKnown(0) &&
+        !ProfileHudText.IsLevelKnown(-2) && ProfileHudText.IsLevelKnown(1) &&
+        !ProfileHudText.IsReputationKnown(null) && !ProfileHudText.IsReputationKnown(-1) &&
+        ProfileHudText.IsReputationKnown(0), "unavailable stat fields are not replaced with invented defaults");
+    Assert(ProfileHudText.StatNumber(int.MaxValue, false) == "2147483647" &&
+        ProfileHudText.StatNumber(int.MaxValue, true) == "۲۱۴۷۴۸۳۶۴۷" &&
+        ProfileHudText.Reputation(0, true) == "اعتبار ۰" &&
+        ProfileHudText.Level(102, true) == "سطح ۱۰۲",
+        "profile stat formatting preserves full numeric magnitude and Persian digit order");
+    Assert(ProfileHudText.AtlasStatParts(102, true).SequenceEqual(new[] { "level", "d2", "d0", "d1" }) &&
+        ProfileHudText.AtlasStatParts(102, true, false).SequenceEqual(new[] { "d2", "d0", "d1" }) &&
+        ProfileHudText.AtlasStatParts(0, false).SequenceEqual(new[] { "reputation", "d0" }) &&
+        ProfileHudText.AtlasStatParts(int.MaxValue, false).Length == 11,
+        "profile atlas token order preserves exact digits; label and value can be drawn separately");
+    var statusLayout = ProfileHudLayout.CreateResponsive(280f, true,
+        ProfileHudText.IsLevelKnown(0), ProfileHudText.IsReputationKnown(0));
+    Assert(statusLayout.Level.Width == 0f && statusLayout.Reputation.Width > 0f &&
+        statusLayout.Name.Width > 116f, "valid zero reputation stays independently visible when level is invalid");
 }
 
 Console.WriteLine("All core smoke tests passed");

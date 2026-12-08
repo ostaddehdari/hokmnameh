@@ -31,7 +31,12 @@ namespace Hokmnameh.Unity
 
         public static string Number(int value) => "n" + value.ToString(CultureInfo.InvariantCulture);
 
-        public bool TryDraw(Rect area, Color tint, params string[] logicalParts)
+        public bool TryDraw(Rect area, Color tint, params string[] logicalParts) =>
+            TryDrawAtLeast(area, tint, 0f, logicalParts);
+
+        // An opt-in floor for badges that can switch to a more readable
+        // layout, without affecting the existing atlas callers.
+        public bool TryDrawAtLeast(Rect area, Color tint, float minimumScale, params string[] logicalParts)
         {
             if (Event.current.type != EventType.Repaint || area.width <= 8 || area.height <= 6 ||
                 logicalParts.Length == 0 || logicalParts.Length > _scratch.Length) return false;
@@ -46,7 +51,7 @@ namespace Hokmnameh.Unity
                 height = Mathf.Max(height, crop.height);
             }
             float scale = Mathf.Min(area.height >= 48f ? .9f : .58f, Mathf.Min((area.width - 6f) / width, (area.height - 4f) / height));
-            if (scale <= 0f) return false;
+            if (scale <= 0f || scale < minimumScale) return false;
             float right = area.center.x + width * scale / 2f;
             Color previous = GUI.color;
             GUI.color = tint;
