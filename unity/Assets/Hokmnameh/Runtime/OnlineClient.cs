@@ -63,6 +63,7 @@ namespace Hokmnameh.Unity
         private const float HttpSnapshotFreshnessSeconds = 6f;
         private DateTimeOffset? _phaseDeadlineUtc;
         private OnlineRealtime _realtime;
+        private long _observedConnectionEpoch;
         private readonly OnboardingFlow _onboarding = new OnboardingFlow();
         private readonly HudRefreshGate _hudRefresh = new HudRefreshGate();
         private bool _stopped;
@@ -89,16 +90,18 @@ namespace Hokmnameh.Unity
         internal bool BehaviorAppealFailed { get; private set; }
         public OnlineState State { get; private set; }
         public string InviteCode { get; private set; } = "";
-        private bool HasLiveSocket => _realtime != null && _realtime.IsConnected;
-        private bool HasRecentHttpSnapshot =>
+        private long CurrentConnectionEpoch => _realtime?.ConnectionEpoch ?? 0;
+        private bool TransportUnchanged => CurrentConnectionEpoch == _observedConnectionEpoch;
+        private bool HasLiveSocket => _observedConnectionEpoch > 0 && TransportUnchanged;
+        private bool HasRecentHttpSnapshot => TransportUnchanged &&
             Time.realtimeSinceStartup - _lastHttpSnapshotAt <= HttpSnapshotFreshnessSeconds;
         private bool CanSendRoomCommand => !_waitingForSnapshot && !_commandPending &&
-            State != null && (HasLiveSocket || HasRecentHttpSnapshot);
+            State != null && TransportUnchanged && (HasLiveSocket || HasRecentHttpSnapshot);
         public bool CanTakeTurn => CanSendRoomCommand && State.isYourTurn;
         public bool CanCut => CanSendRoomCommand && State.isYourCut && IsCutPending;
         public bool CanChangeControl => CanSendRoomCommand && State.room.started && State.room.phase != (int)GamePhase.Finished;
         public bool AwaitingRoomState => !string.IsNullOrEmpty(_roomId) &&
-            (_waitingForSnapshot || (!HasLiveSocket && !HasRecentHttpSnapshot));
+            (_waitingForSnapshot || !TransportUnchanged || (!HasLiveSocket && !HasRecentHttpSnapshot));
         public bool IsCutPending => State?.room?.cutPhase == "CUT_PENDING";
         internal enum LinkState { NoRoom, Synchronizing, Live, HttpFallback, Reconnecting }
 
@@ -113,7 +116,7 @@ namespace Hokmnameh.Unity
         }
 
         internal LinkState Connection => string.IsNullOrEmpty(_roomId) ? LinkState.NoRoom :
-            _waitingForSnapshot ? LinkState.Synchronizing :
+            _waitingForSnapshot || !TransportUnchanged ? LinkState.Synchronizing :
             HasLiveSocket ? LinkState.Live :
             HasRecentHttpSnapshot ? LinkState.HttpFallback : LinkState.Reconnecting;
         public OnlineClient(MonoBehaviour runner, string baseUrl)
@@ -591,60 +594,68 @@ namespace Hokmnameh.Unity
             _phaseDeadlineUtc = null;
             _realtime?.Dispose();
             _realtime = new OnlineRealtime(_baseUrl, _roomId, _token);
+            _observedConnectionEpoch = CurrentConnectionEpoch;
             Refresh();
             if (_poller != null) _runner.StopCoroutine(_poller);
             _poller = _runner.StartCoroutine(Poll());
         }
+        private bool ObserveTransport()
+        {
+            var epoch = CurrentConnectionEpoch;
+            if (epoch == _observedConnectionEpoch) return false;
+            _observedConnectionEpoch = epoch;
+            // Even a reconnect between two Unity polls invalidates old freshness
+            // and the presentation baseline, independent of the new snapshot.
+            InvalidateDealPresentation();
+            _lastHttpSnapshotAt = float.NegativeInfinity;
+            return true;
+        }
+
         private IEnumerator Poll()
         {
-            bool wasConnected = false;
             float lastFallback = -10f;
             while (!string.IsNullOrEmpty(_roomId))
             {
                 yield return new WaitForSecondsRealtime(0.1f);
+                bool transportChanged = ObserveTransport();
                 var realtime = _realtime;
-                bool connected = realtime != null && realtime.IsConnected;
-                if (wasConnected && !connected)
+                if (realtime != null && realtime.TryRead(out var json, out var epoch))
                 {
-                    InvalidateDealPresentation();
-                    _lastHttpSnapshotAt = float.NegativeInfinity;
-                }
-                if (realtime != null)
-                {
-                    while (realtime.TryRead(out var json))
+                    try
                     {
-                        try
-                        {
-                            var push = JsonUtility.FromJson<OnlinePush>(json);
-                            if (push?.type != "state" || push.roomId != _roomId || push.room?.id != _roomId) continue;
-                            if (connected && realtime.IsConnected && ApplyState(new OnlineState {
+                        var push = JsonUtility.FromJson<OnlinePush>(json);
+                        if (epoch == _observedConnectionEpoch && epoch == CurrentConnectionEpoch &&
+                            push?.type == "state" && push.roomId == _roomId && push.room?.id == _roomId &&
+                            ApplyState(new OnlineState {
                                 room = push.room, game = push.state, snapshotProof = push.snapshotProof,
                                 stateVersion = push.stateVersion, turnDeadline = push.turnDeadline,
                                 isYourCut = push.isYourCut, yourControl = push.yourControl, controlEpoch = push.controlEpoch,
                                 isYourTurn = push.isYourTurn }))
-                            {
-                                _waitingForSnapshot = false;
-                                realtime.Acknowledge(push.stateVersion);
-                            }
+                        {
+                            _waitingForSnapshot = false;
+                            realtime.Acknowledge(epoch, push.stateVersion);
                         }
-                        catch (Exception) { Refresh(); }
                     }
+                    catch (Exception) { Refresh(); }
                 }
-                if (connected && !wasConnected) Refresh(); // Recover replaceable updates after reconnect.
-                if ((!connected || _waitingForSnapshot) && Time.realtimeSinceStartup - lastFallback >= 3f)
+                if (transportChanged) Refresh(); // Includes a reconnect between two polls.
+                if ((!HasLiveSocket || _waitingForSnapshot) && Time.realtimeSinceStartup - lastFallback >= 3f)
                 { lastFallback = Time.realtimeSinceStartup; Refresh(); }
-                wasConnected = connected;
             }
         }
         public void Refresh()
         {
             if (_stopped || _refreshPending || string.IsNullOrEmpty(_roomId)) return;
+            ObserveTransport();
             int generation = _roomGeneration;
+            long epoch = _observedConnectionEpoch;
             _refreshPending = true;
             _runner.StartCoroutine(Request("GET", "/api/v1/rooms/" + _roomId, null, data =>
             {
                 if (generation != _roomGeneration) return;
                 _refreshPending = false;
+                // A pre-reconnect request cannot mark the new connection fresh.
+                if (ObserveTransport() || epoch != _observedConnectionEpoch) return;
                 if (ApplyState(JsonUtility.FromJson<OnlineState>(data)))
                 {
                     _lastHttpSnapshotAt = Time.realtimeSinceStartup;
@@ -657,7 +668,7 @@ namespace Hokmnameh.Unity
         }
         private bool ApplyState(OnlineState incoming)
         {
-            if (incoming?.room?.id != _roomId ||
+            if (incoming?.room?.id != _roomId || incoming.stateVersion < 0 ||
                 (incoming.snapshotProof != null && incoming.snapshotProof.stateVersion != incoming.stateVersion) ||
                 (State != null && incoming.stateVersion < State.stateVersion)) return false;
             var previousGame = State?.game;

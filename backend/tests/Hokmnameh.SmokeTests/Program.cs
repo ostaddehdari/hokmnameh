@@ -910,6 +910,309 @@ using (var randomSecond = E04Shuffle.CreateRandom(fixtureMatch, 2, ClassicRules.
         !randomFirst.Seed.SequenceEqual(randomSecond.Seed) &&
         !randomFirst.Nonce.SequenceEqual(randomSecond.Nonce),
         "fresh independent 256-bit seed and 128-bit nonce per round");
+// S08-W01-T01: pure immutable wallet receipt, no live currency operations.
+{
+    var account = Guid.Parse("10000000-0000-4000-8000-000000000001");
+    var other = Guid.Parse("10000000-0000-4000-8000-000000000002");
+    var evidence = Guid.Parse("10000000-0000-4000-8000-000000000003");
+    var correction = Guid.Parse("10000000-0000-4000-8000-000000000004");
+    var debitEvidence = Guid.Parse("10000000-0000-4000-8000-000000000005");
+    var debitCorrection = Guid.Parse("10000000-0000-4000-8000-000000000006");
+    var policy = "fixture-only-v1";
+    var empty = Array.Empty<WalletLedgerRow>();
+    var softWallet = new WalletLockedBalance(account, WalletCurrency.Soft, 10);
+    var hardWallet = new WalletLockedBalance(account, WalletCurrency.Hard, 10);
+    var grant = WalletLedgerReceipt.FromAuthorizedGrant(evidence, account, WalletCurrency.Soft, 200, policy);
+    var grantPlan = grant.CompareLockedState(empty, softWallet);
+    Assert(grantPlan.Decision == WalletLedgerWriteDecision.Append &&
+        grantPlan.Row is { Delta: 200, BalanceBefore: 10, BalanceAfter: 210 },
+        "wallet soft grant proposes a single audited immutable transition");
+    var grantRow = grantPlan.Row!.Value;
+    var later = softWallet with { Balance = 400 };
+    Assert(grant.CompareLockedState(new[] { grantRow }, later) is
+        { Decision: WalletLedgerWriteDecision.AlreadyRecorded, Row: null },
+        "wallet exact retry never reapplies a grant after intervening balance changes");
+    Assert(WalletLedgerReceipt.FromAuthorizedGrant(evidence, account, WalletCurrency.Soft, 201, policy)
+        .CompareLockedState(new[] { grantRow }, later).Decision == WalletLedgerWriteDecision.Conflict &&
+        WalletLedgerReceipt.FromAuthorizedDebit(evidence, account, WalletCurrency.Soft, 200, policy)
+        .CompareLockedState(new[] { grantRow }, later).Decision == WalletLedgerWriteDecision.Conflict &&
+        WalletLedgerReceipt.FromAuthorizedGrant(evidence, account, WalletCurrency.Soft, 200, "different-policy")
+        .CompareLockedState(new[] { grantRow }, later).Decision == WalletLedgerWriteDecision.Conflict,
+        "wallet conflicting amount, debit or policy under the same evidence fails closed");
+    Assert(WalletLedgerReceipt.FromAuthorizedGrant(evidence, account, WalletCurrency.Hard, 200, policy)
+        .CompareLockedState(new[] { grantRow }, hardWallet).Decision == WalletLedgerWriteDecision.Conflict &&
+        WalletLedgerReceipt.FromAuthorizedGrant(evidence, other, WalletCurrency.Soft, 200, policy)
+        .CompareLockedState(new[] { grantRow }, softWallet with { AccountId = other })
+        .Decision == WalletLedgerWriteDecision.Conflict,
+        "wallet evidence cannot be reused for another currency or account");
+    Assert(grant.CompareLockedState(new[] { grantRow, grantRow }, later).Decision == WalletLedgerWriteDecision.Conflict &&
+        grant.CompareLockedState(new[] { grantRow with { BalanceAfter = 211 } }, later)
+        .Decision == WalletLedgerWriteDecision.Conflict,
+        "wallet rejects duplicate or corrupt committed history");
+    Assert(grant.CompareLockedState(empty, null).Decision == WalletLedgerWriteDecision.Conflict &&
+        grant.CompareLockedState(empty, hardWallet).Decision == WalletLedgerWriteDecision.Conflict &&
+        grant.CompareLockedState(empty, softWallet with { Balance = -1 }).Decision == WalletLedgerWriteDecision.Conflict &&
+        grant.CompareLockedState(empty, softWallet with { Balance = long.MaxValue }).Decision == WalletLedgerWriteDecision.Conflict,
+        "wallet missing, mismatched, invalid or overflowed locked balances fail closed");
+    var debit = WalletLedgerReceipt.FromAuthorizedDebit(debitEvidence, account, WalletCurrency.Hard, 7, policy);
+    var debitPlan = debit.CompareLockedState(empty, hardWallet);
+    Assert(debitPlan.Decision == WalletLedgerWriteDecision.Append &&
+        debitPlan.Row is { Currency: WalletCurrency.Hard, Delta: -7, BalanceAfter: 3 } &&
+        debit.CompareLockedState(empty, hardWallet with { Balance = 6 }).Decision == WalletLedgerWriteDecision.Conflict,
+        "wallet hard-currency debit is isolated and insufficient funds do not append");
+
+    var reverse = WalletLedgerReceipt.FromAuthorizedCompensation(grantRow, correction, policy);
+    var reversalPlan = reverse.CompareLockedState(empty, later, new[] { grantRow });
+    Assert(reversalPlan.Decision == WalletLedgerWriteDecision.Append &&
+        reversalPlan.Row is { Delta: -200, BalanceBefore: 400, BalanceAfter: 200 } &&
+        reversalPlan.Row.Value.Key == new WalletLedgerKey(evidence, true) &&
+        reversalPlan.Row.Value.CorrectionEvidenceId == correction,
+        "wallet compensation is a full inverse linked to the original evidence");
+    var reversalRow = reversalPlan.Row!.Value;
+    Assert(reverse.CompareLockedState(new[] { reversalRow }, later with { Balance = 451 }, new[] { grantRow }) is
+        { Decision: WalletLedgerWriteDecision.AlreadyRecorded, Row: null } &&
+        WalletLedgerReceipt.FromAuthorizedCompensation(grantRow, debitCorrection, policy)
+        .CompareLockedState(new[] { reversalRow }, later, new[] { grantRow })
+        .Decision == WalletLedgerWriteDecision.Conflict,
+        "wallet reversal has one deterministic key even with a changed correction authorization");
+    Assert(reverse.CompareLockedState(empty, later).Decision == WalletLedgerWriteDecision.Conflict &&
+        reverse.CompareLockedState(empty, later, new[] { grantRow, grantRow }).Decision == WalletLedgerWriteDecision.Conflict &&
+        reverse.CompareLockedState(empty, later, new[] { grantRow with { BalanceBefore = 11, BalanceAfter = 211 } })
+        .Decision == WalletLedgerWriteDecision.Conflict &&
+        reverse.CompareLockedState(empty, softWallet with { Balance = 199 }, new[] { grantRow })
+        .Decision == WalletLedgerWriteDecision.Conflict,
+        "wallet compensation requires exact unique committed original and sufficient same-currency balance");
+    var debitRow = debitPlan.Row!.Value;
+    var reverseDebit = WalletLedgerReceipt.FromAuthorizedCompensation(debitRow, debitCorrection, policy);
+    Assert(reverseDebit.CompareLockedState(empty, hardWallet with { Balance = 3 }, new[] { debitRow }).Row is
+        { Currency: WalletCurrency.Hard, Delta: 7, BalanceAfter: 10 },
+        "wallet debit compensation restores only the original amount and currency");
+    try
+    {
+        WalletLedgerReceipt.FromAuthorizedCompensation(reversalRow, debitCorrection, policy);
+        throw new Exception("FAILED: wallet reversal of reversal");
+    }
+    catch (ArgumentException) { Console.WriteLine("PASS: wallet rejects a reversal of a reversal"); }
+    try
+    {
+        WalletLedgerReceipt.FromAuthorizedGrant(evidence, account, (WalletCurrency)999, 1, policy);
+        throw new Exception("FAILED: wallet unknown currency");
+    }
+    catch (ArgumentException) { Console.WriteLine("PASS: wallet rejects unknown currency"); }
+    try
+    {
+        WalletLedgerReceipt.FromAuthorizedDebit(debitEvidence, account, WalletCurrency.Hard, 0, policy);
+        throw new Exception("FAILED: wallet zero amount");
+    }
+    catch (ArgumentOutOfRangeException) { Console.WriteLine("PASS: wallet rejects a zero amount"); }
+}
+
+// S10-W02-T01: bounded accounting decisions for separately verified exposures.
+{
+    var sponsorMatch = Guid.Parse("10000000-0000-0000-0000-000000000001");
+    var sponsorCampaign = Guid.Parse("20000000-0000-0000-0000-000000000001");
+    var sponsorApproved = new ApprovedSponsoredSkin(sponsorCampaign, "approved-test-skin");
+    var sponsorSeats = new[]
+    {
+        new SponsoredSeatInput(3, true, false, sponsorApproved),
+        new SponsoredSeatInput(1, true, true, sponsorApproved),
+        new SponsoredSeatInput(2, false, false, sponsorApproved),
+        new SponsoredSeatInput(0, true, false, sponsorApproved)
+    };
+    var sponsorSnapshot = SponsoredSkinSnapshot.Capture(sponsorMatch, sponsorSeats);
+    Assert(sponsorSnapshot.Placements.Count == 2 && sponsorSnapshot.Placements[0].Seat == 0 &&
+        sponsorSnapshot.Placements[1].Seat == 3, "Sponsor snapshot excludes personal equipment and bots");
+    var sponsorEmpty = Array.Empty<SponsoredExposureReceipt>();
+    var sponsorExposure = new SponsoredVerifiedExposure(sponsorMatch, 0, sponsorCampaign, sponsorApproved.SkinId);
+    Assert(sponsorSnapshot.CompareVerifiedExposure(sponsorExposure, sponsorEmpty, out var sponsorFirst)
+        == SponsoredExposureDecision.Record && sponsorFirst == new SponsoredExposureReceipt(sponsorMatch,
+            0, sponsorCampaign, sponsorApproved.SkinId), "Verified approved exposure produces exact receipt");
+    Assert(sponsorSnapshot.CompareVerifiedExposure(sponsorExposure, new[] { sponsorFirst }, out var sponsorRetry)
+        == SponsoredExposureDecision.AlreadyRecorded && sponsorRetry == default,
+        "Verified exposure replay writes nothing");
+    var sponsorSecondExposure = sponsorExposure with { Seat = 3 };
+    Assert(sponsorSnapshot.CompareVerifiedExposure(sponsorSecondExposure, new[] { sponsorFirst }, out var sponsorSecond)
+        == SponsoredExposureDecision.Record && sponsorSecond.Seat == 3,
+        "Same campaign in another eligible seat has distinct receipt key");
+    var sponsorHistory = new[] { sponsorFirst, sponsorSecond };
+    Assert(sponsorSnapshot.CompareVerifiedExposure(sponsorSecondExposure, sponsorHistory, out _)
+        == SponsoredExposureDecision.AlreadyRecorded, "Eligible inventory stays bounded after retry");
+    foreach (var sponsorInvalid in new[]
+    {
+        sponsorExposure with { Seat = 1 }, sponsorExposure with { Seat = 2 },
+        sponsorExposure with { Seat = -1 }, sponsorExposure with { Seat = 4 },
+        sponsorExposure with { MatchId = Guid.Empty }, sponsorExposure with { MatchId = Guid.Parse("10000000-0000-0000-0000-000000000002") },
+        sponsorExposure with { CampaignId = Guid.Empty }, sponsorExposure with { CampaignId = Guid.Parse("20000000-0000-0000-0000-000000000002") },
+        sponsorExposure with { SkinId = "APPROVED-TEST-SKIN" },
+        sponsorExposure with { SkinId = " " }
+    })
+        Assert(sponsorSnapshot.CompareVerifiedExposure(sponsorInvalid, sponsorEmpty, out var sponsorRejected)
+            == SponsoredExposureDecision.Conflict && sponsorRejected == default,
+            "Mismatched or excluded exposure fails closed");
+    Assert(sponsorSnapshot.CompareVerifiedExposure(sponsorSecondExposure, new[] { sponsorFirst, sponsorFirst }, out _)
+        == SponsoredExposureDecision.Conflict, "Inconsistent duplicated receipts fail closed");
+    Assert(sponsorSnapshot.CompareVerifiedExposure(sponsorSecondExposure, new[] { sponsorFirst with { Seat = 1 } }, out _)
+        == SponsoredExposureDecision.Conflict, "Ineligible historical receipt fails closed");
+    Assert(sponsorSnapshot.CompareVerifiedExposure(sponsorSecondExposure,
+        new[] { sponsorFirst with { MatchId = Guid.Empty } }, out _)
+        == SponsoredExposureDecision.Conflict, "Historical receipt from another match fails closed");
+    Assert(sponsorSnapshot.CompareVerifiedExposure(sponsorSecondExposure,
+        new[] { sponsorFirst with { SkinId = "other" } }, out _)
+        == SponsoredExposureDecision.Conflict, "Wrong historical artwork fails closed");
+    Assert(sponsorSnapshot.CompareVerifiedExposure(sponsorSecondExposure,
+        new[] { sponsorFirst, sponsorSecond, sponsorFirst }, out _)
+        == SponsoredExposureDecision.Conflict, "Historical receipt count cannot exceed approved placements");
+    Assert(sponsorSnapshot.CompareVerifiedExposure(sponsorExposure, null!, out var sponsorNoHistory)
+        == SponsoredExposureDecision.Conflict && sponsorNoHistory == default,
+        "Missing committed exposure history fails closed");
+    var sponsorNoInventory = SponsoredSkinSnapshot.Capture(sponsorMatch, sponsorSeats
+        .Select(seat => seat with { HasPersonalSkin = true }).ToArray());
+    Assert(sponsorNoInventory.Placements.Count == 0 &&
+        sponsorNoInventory.CompareVerifiedExposure(sponsorExposure, sponsorEmpty, out _)
+        == SponsoredExposureDecision.Conflict, "Personal skins consume no sponsored exposure inventory");
+    var sponsorDuplicateRosterRejected = false;
+    try
+    {
+        SponsoredSkinSnapshot.Capture(sponsorMatch, new[]
+        {
+            sponsorSeats[0], sponsorSeats[0], sponsorSeats[1], sponsorSeats[2]
+        });
+    }
+    catch (ArgumentException) { sponsorDuplicateRosterRejected = true; }
+    Assert(sponsorDuplicateRosterRejected, "Duplicate sponsor roster seat cannot capture a snapshot");
+    var sponsorFullTable = SponsoredSkinSnapshot.Capture(sponsorMatch, Enumerable.Range(0, 4)
+        .Select(seat => new SponsoredSeatInput(seat, true, false, sponsorApproved)).ToArray());
+    var sponsorFullHistory = new List<SponsoredExposureReceipt>();
+    foreach (var sponsorPlacement in sponsorFullTable.Placements)
+    {
+        Assert(sponsorFullTable.CompareVerifiedExposure(sponsorExposure with { Seat = sponsorPlacement.Seat },
+            sponsorFullHistory, out var sponsorRecord) == SponsoredExposureDecision.Record,
+            "All four eligible seats can be accounted exactly once");
+        sponsorFullHistory.Add(sponsorRecord);
+    }
+    Assert(sponsorFullHistory.Count == 4 && sponsorFullTable.CompareVerifiedExposure(sponsorExposure,
+        sponsorFullHistory, out _) == SponsoredExposureDecision.AlreadyRecorded,
+        "Full table can account no more than four distinct placements");
+}
+
+// S04-W02-T01: bounded replaceable mailbox and transport lifetime isolation.
+{
+    var mailbox = new RealtimeMailbox();
+    Assert(mailbox.Epoch == 0 && !mailbox.TryRead(out _, out _) && mailbox.TakeAck(0) == -1,
+        "realtime mailbox starts empty and disconnected");
+    long epoch1 = mailbox.Begin();
+    for (var i = 1; i <= 400; ++i) mailbox.Publish(epoch1, "state-" + i);
+    Assert(mailbox.TryRead(out var latest, out var gotEpoch) && latest == "state-400" &&
+        gotEpoch == epoch1 && !mailbox.TryRead(out _, out _),
+        "realtime mailbox retains exactly one newest snapshot under burst");
+    for (var i = 0; i <= 400; ++i) mailbox.Acknowledge(epoch1, i);
+    mailbox.Acknowledge(epoch1, -1);
+    mailbox.Acknowledge(epoch1, 3);
+    Assert(await mailbox.WaitForAckAsync(TimeSpan.Zero, CancellationToken.None) &&
+        !await mailbox.WaitForAckAsync(TimeSpan.Zero, CancellationToken.None),
+        "realtime acknowledgement wake is bounded under burst");
+    Assert(mailbox.TakeAck(epoch1) == 400 && mailbox.TakeAck(epoch1) == -1,
+        "realtime acknowledgement coalesces monotonically");
+    mailbox.Acknowledge(epoch1, 400);
+    Assert(mailbox.TakeAck(epoch1) == -1,
+        "realtime duplicate acknowledgement cannot requeue an already sent version");
+    mailbox.Publish(epoch1, "old-pending");
+    mailbox.Acknowledge(epoch1, 401);
+    mailbox.End(epoch1);
+    Assert(mailbox.Epoch == -epoch1 && !mailbox.TryRead(out _, out _) && mailbox.TakeAck(epoch1) == -1,
+        "realtime disconnect drops pending old snapshots and acknowledgements");
+    long epoch2 = mailbox.Begin();
+    Assert(epoch2 > epoch1 && !mailbox.TryRead(out _, out _) && mailbox.TakeAck(epoch2) == -1,
+        "realtime reconnect exposes a distinct empty transport epoch");
+    mailbox.Publish(epoch2, "fresh");
+    mailbox.Publish(epoch1, "stale-after-reconnect");
+    mailbox.Acknowledge(epoch1, 1000);
+    mailbox.End(epoch1);
+    Assert(mailbox.TryRead(out var fresh, out var freshEpoch) && fresh == "fresh" &&
+        freshEpoch == epoch2 && mailbox.Epoch == epoch2 && mailbox.TakeAck(epoch2) == -1,
+        "realtime stale connection cannot replace snapshot, ACK or terminate new epoch");
+    mailbox.Acknowledge(epoch2, 5);
+    Assert(mailbox.TakeAck(epoch2) == 5,
+        "realtime acknowledgement high-water mark is reset only on new connection");
+}
+
+// S07-W03-T01: immutable, ranked-only behavioral facts and human corrections.
+{
+    var behaviorMatch = Guid.Parse("b0703001-0000-0000-0000-000000000001");
+    var behaviorSubject = Guid.Parse("b0703001-0000-0000-0000-000000000002");
+    var behaviorResult = Guid.Parse("b0703001-0000-0000-0000-000000000003");
+    var behaviorReviewer = Guid.Parse("b0703001-0000-0000-0000-000000000004");
+    var behaviorCaseId = Guid.Parse("b0703001-0000-0000-0000-000000000005");
+    var behaviorReportDecision = Guid.Parse("b0703001-0000-0000-0000-000000000006");
+    var behaviorCorrectionDecision = Guid.Parse("b0703001-0000-0000-0000-000000000007");
+    var behaviorEmptyOrigins = Array.Empty<RankedBehaviorOrigin>();
+    var behaviorEmptyCorrections = Array.Empty<RankedBehaviorCorrection>();
+    var behaviorLeave = RankedBehaviorLedgerReceipt.FromAdjudicatedMatch("ranked", behaviorMatch, behaviorSubject, 0, behaviorResult, 200, 20, false);
+    var behaviorCompletion = RankedBehaviorLedgerReceipt.FromAdjudicatedMatch("ranked", behaviorMatch, behaviorSubject, 0, behaviorResult, 200, null, true);
+    var behaviorInterrupted = RankedBehaviorLedgerReceipt.FromAdjudicatedMatch("ranked", behaviorMatch, behaviorSubject, 0, behaviorResult, 200, null, false);
+    Assert(behaviorLeave.Original.Fact == RankedBehaviorFact.ExplicitLeave &&
+        behaviorCompletion.Original.Fact == RankedBehaviorFact.HumanCompletion &&
+        behaviorInterrupted.Original.Fact == RankedBehaviorFact.Interrupted &&
+        RankedBehaviorLedgerReceipt.FromAdjudicatedMatch("ranked", behaviorMatch, behaviorSubject, 0, behaviorResult, 200, 20, true)
+            .Original.Fact == RankedBehaviorFact.ExplicitLeave,
+        "ranked behavior separates authoritative leave, completion and neutral interruption");
+    Assert(behaviorLeave.CompareCommittedHistory(behaviorEmptyOrigins, behaviorEmptyCorrections) == RankedBehaviorWriteDecision.AppendOrigin &&
+        behaviorLeave.CompareCommittedHistory(new[] { behaviorLeave.Original }, behaviorEmptyCorrections) == RankedBehaviorWriteDecision.AlreadyRecorded &&
+        behaviorCompletion.CompareCommittedHistory(new[] { behaviorLeave.Original }, behaviorEmptyCorrections) == RankedBehaviorWriteDecision.Conflict,
+        "ranked behavior retries once and rejects inconsistent outcome for same match account");
+    var behaviorRenamed = RankedBehaviorLedgerReceipt.FromAdjudicatedMatch("ranked", behaviorMatch, behaviorSubject, 0,
+        Guid.NewGuid(), 200, 20, false);
+    Assert(behaviorRenamed.Original.Key == behaviorLeave.Original.Key &&
+        behaviorRenamed.CompareCommittedHistory(new[] { behaviorLeave.Original }, behaviorEmptyCorrections) == RankedBehaviorWriteDecision.Conflict,
+        "ranked behavior keys ignore renamed result identifiers");
+    Assert(behaviorLeave.CompareCommittedHistory(new[] { behaviorLeave.Original, behaviorLeave.Original }, behaviorEmptyCorrections) ==
+        RankedBehaviorWriteDecision.Conflict, "ranked behavior duplicate origin fails closed");
+
+    var behaviorReport = RankedBehaviorLedgerReceipt.FromVerifiedReport("ranked", behaviorMatch, behaviorSubject, 0, behaviorCaseId,
+        behaviorReportDecision, behaviorReviewer);
+    var behaviorChangedSubject = RankedBehaviorLedgerReceipt.FromVerifiedReport("ranked", behaviorMatch, Guid.NewGuid(), 1, behaviorCaseId,
+        behaviorReportDecision, behaviorReviewer);
+    Assert(behaviorReport.Original.Fact == RankedBehaviorFact.VerifiedReport &&
+        behaviorReport.Original.Key == behaviorChangedSubject.Original.Key &&
+        behaviorReport.CompareCommittedHistory(behaviorEmptyOrigins, behaviorEmptyCorrections) == RankedBehaviorWriteDecision.AppendOrigin &&
+        behaviorChangedSubject.CompareCommittedHistory(new[] { behaviorReport.Original }, behaviorEmptyCorrections) ==
+            RankedBehaviorWriteDecision.Conflict,
+        "ranked behavior canonical report case cannot be reused against another account");
+    var behaviorCorrection = RankedBehaviorLedgerReceipt.FromHumanCorrection(behaviorLeave.Original, behaviorReviewer,
+        behaviorCorrectionDecision, RankedBehaviorCorrectionReason.InvalidEvidence);
+    Assert(behaviorCorrection.CompareCommittedHistory(behaviorEmptyOrigins, behaviorEmptyCorrections) == RankedBehaviorWriteDecision.Conflict &&
+        behaviorCorrection.CompareCommittedHistory(new[] { behaviorCompletion.Original }, behaviorEmptyCorrections) == RankedBehaviorWriteDecision.Conflict &&
+        behaviorCorrection.CompareCommittedHistory(new[] { behaviorLeave.Original }, behaviorEmptyCorrections) == RankedBehaviorWriteDecision.AppendCorrection,
+        "ranked behavior human correction needs the exact immutable original");
+    var behaviorCommittedCorrection = new[] { behaviorCorrection.Correction! };
+    Assert(behaviorCorrection.CompareCommittedHistory(new[] { behaviorLeave.Original }, behaviorCommittedCorrection) ==
+        RankedBehaviorWriteDecision.AlreadyRecorded &&
+        behaviorLeave.CompareCommittedHistory(new[] { behaviorLeave.Original }, behaviorCommittedCorrection) ==
+        RankedBehaviorWriteDecision.AlreadyRecorded &&
+        behaviorLeave.CompareCommittedHistory(behaviorEmptyOrigins, behaviorCommittedCorrection) == RankedBehaviorWriteDecision.Conflict,
+        "ranked behavior correction is idempotent, old evidence stays recorded, orphans fail closed");
+    var behaviorAnotherCorrection = RankedBehaviorLedgerReceipt.FromHumanCorrection(behaviorLeave.Original, behaviorReviewer,
+        Guid.NewGuid(), RankedBehaviorCorrectionReason.ReviewOverturned);
+    Assert(behaviorAnotherCorrection.CompareCommittedHistory(new[] { behaviorLeave.Original }, behaviorCommittedCorrection) ==
+        RankedBehaviorWriteDecision.Conflict &&
+        behaviorLeave.CompareCommittedHistory(new[] { behaviorLeave.Original }, new[] { behaviorCorrection.Correction!, behaviorCorrection.Correction! }) ==
+        RankedBehaviorWriteDecision.Conflict, "ranked behavior repeated or conflicting correction cannot append");
+    void ExpectBehaviorArgument(Action action, string name)
+    {
+        try { action(); throw new Exception("FAILED: " + name); }
+        catch (ArgumentException) { Console.WriteLine("PASS: " + name); }
+    }
+    ExpectBehaviorArgument(() => RankedBehaviorLedgerReceipt.FromAdjudicatedMatch("practice", behaviorMatch,
+        behaviorSubject, 0, behaviorResult, 200, 20, false), "ranked behavior excludes practice outcomes");
+    ExpectBehaviorArgument(() => RankedBehaviorLedgerReceipt.FromAdjudicatedMatch("ranked", behaviorMatch,
+        behaviorSubject, 0, behaviorResult, 200, 201, false), "ranked behavior rejects leave after terminal outcome");
+    ExpectBehaviorArgument(() => RankedBehaviorLedgerReceipt.FromVerifiedReport("ranked", behaviorMatch, behaviorSubject,
+        0, behaviorCaseId, behaviorReportDecision, Guid.Empty), "ranked behavior requires independently verified report");
+    ExpectBehaviorArgument(() => RankedBehaviorLedgerReceipt.FromHumanCorrection(behaviorLeave.Original, behaviorSubject,
+        behaviorCorrectionDecision, RankedBehaviorCorrectionReason.InvalidEvidence), "ranked behavior rejects self-correction");
+}
+
+
 Console.WriteLine("All core smoke tests passed");
 
 sealed class ManualTimeProvider(DateTimeOffset now) : TimeProvider

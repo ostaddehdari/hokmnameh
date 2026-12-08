@@ -447,3 +447,58 @@ imply success or failure of the ledger write; refreshing reads the
 authoritative account status. Confirmed credit remains separate from the
 coin wallet. The existing claim endpoint, account/request generation,
 idempotency, prerequisites and reward amount do not change.
+
+## Wallet immutable receipt contract (S08-W01-T01)
+
+The pure receipt planner accepts pre-authorized soft- or hard-currency events
+with stable globally unique evidence keys. It detects exact retries and
+conflicting reuse, checks arithmetic and nonnegative balances, and plans an
+auditable full inverse of a uniquely committed original posting at most once.
+A future transaction adapter must lock the evidence and wallet and enforce
+persistent uniqueness and atomic append/balance update. Trusted authorization
+must bind the exact posting or correction to its canonical evidence; this
+contract does not authenticate an event, authorize awards, initialize balances,
+issue currency, spend, purchase, or expose an API or database migration.
+
+The S10 sponsored-skin snapshot now exposes a pure accounting decision for separately
+verified render observations. A receipt is bound to the approved match, seat, campaign
+and exact skin; the stable write key is (match, seat, campaign). Eligibility is frozen
+by the snapshot, so personal equipment and bots cannot produce receipts. Exact replay
+is a no-op; invalid observations, invalid/duplicate committed history and over-cap
+history fail closed. At most four eligible receipts per match can exist, and the
+caller must read complete committed history and atomically apply new receipts under
+a per-match transaction with persistent unique-key enforcement. This is not a
+render-verification facility, campaign grant, billing integration, telemetry nor
+a public API; those are not activated by this contract.
+
+
+## Realtime client recovery and bounded backpressure (S04-W02-T01)
+
+The online Unity transport holds one replaceable pending full state and a
+coalesced cumulative ACK per WebSocket connection epoch. A single writer
+serializes heartbeat and ACK with a bounded send deadline; connection attempts
+have a deadline and unstable links back off. On disconnect, the epoch's queued
+state and ACKs are discarded and its writer finishes before the next connection.
+Unity rejects stale transport epochs and negative state versions, invalidates
+HTTP freshness and the deal-presentation baseline on observed epoch change
+(including a reconnect between two polls), and obtains a fresh private snapshot
+before accepting new commands. A pre-reconnect HTTP refresh cannot qualify as
+fresh state for the new epoch. The existing authenticated, seat-private server
+contract and authoritative HTTP mutations are unchanged. Editor/network/device
+acceptance remains pending.
+
+## Ranked behavior evidence ledger contract (S07-W03-T01)
+
+The internal receipt planner allows one immutable authoritative match-outcome
+fact per ranked match/account and one independently verified report fact per
+canonical adjudicated case. Recorded explicit leave, verified human completion,
+and neutral interruption are distinct facts, not scores; automatic turns or
+transport failures alone cannot prove explicit leave. A trusted independent
+reviewer can append an audited void correction tied to the exact original
+fact, without deleting it or fabricating completion. Exact retries are no-ops;
+duplicate, conflicting or orphaned history fails closed. A future transaction
+adapter must read the entire canonical key history, serialize writes and
+enforce uniqueness; callers must verify ranked eligibility, evidence attribution,
+and reviewer authority before constructing receipts. No DB migration, UI,
+sanction threshold, currency, MMR, queue or live behavior-policy change is
+introduced by this reference contract.
