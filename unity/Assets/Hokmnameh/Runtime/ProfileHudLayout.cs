@@ -16,6 +16,31 @@ namespace Hokmnameh.Unity
         private ProfileHudLayout(HudRect avatar,HudRect name,HudRect level,HudRect reputation)
         { Avatar=avatar; Name=name; Level=level; Reputation=reputation; }
 
+        // Keep the avatar and nickname in the reading direction and reserve a
+        // single column for the two independent stats on constrained headers.
+        // Both rows fit in the existing 68px HUD, so no extra table height is used.
+        public static ProfileHudLayout CreateResponsive(float width, bool rtl, bool showLevel, bool showReputation)
+        {
+            if (width < 280 || float.IsNaN(width) || float.IsInfinity(width))
+                throw new ArgumentOutOfRangeException(nameof(width));
+
+            if (!showLevel || !showReputation || width >= 520)
+                return Create(width, rtl, showLevel, showReputation);
+
+            const float height = 68, avatarWidth = 68, statWidth = 84, gap = 6;
+            const float rowHeight = (height-gap)/2;
+            float nameWidth = width-avatarWidth-statWidth-2*gap;
+            HudRect At(float x, float y, float w, float h) =>
+                new HudRect(rtl ? width-x-w : x, y, w, h);
+
+            float statX = width-statWidth;
+            return new ProfileHudLayout(
+                At(0, 0, avatarWidth, height),
+                At(avatarWidth+gap, 0, nameWidth, height),
+                At(statX, 0, statWidth, rowHeight),
+                At(statX, rowHeight+gap, statWidth, rowHeight));
+        }
+
         public static ProfileHudLayout Create(float width, bool rtl) => Create(width, rtl, true, true);
 
         public static ProfileHudLayout Create(float width, bool rtl, bool showLevel, bool showReputation)

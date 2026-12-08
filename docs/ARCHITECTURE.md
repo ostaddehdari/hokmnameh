@@ -510,3 +510,62 @@ enforce uniqueness; callers must verify ranked eligibility, evidence attribution
 and reviewer authority before constructing receipts. No DB migration, UI,
 sanction threshold, currency, MMR, queue or live behavior-policy change is
 introduced by this reference contract.
+
+
+## Round event metadata contract (S02-W07-T01)
+
+An internal first-version envelope describes a committed round event with match
+and match-scoped round number, stable committed event ID, sequence, schema/state
+version, immutable ruleset, UTC timestamp and explicit visibility. It recognizes
+only known public audit event names and fails closed on malformed metadata.
+The authority/replay caller must supply the event's actual round context; round
+boundaries cross-check the existing committed value. A future private packet
+may attach separate seat-specific metadata to the corresponding committed deal
+cursor, without advancing the authority state or reusing the public event ID.
+No event payload, card, hand, RNG material, proof object or account ID enters
+this metadata. It is not an authenticated projection, delivery route, serializer
+for the current WebSocket, or migration; private packet payload binding,
+transport activation, durable uniqueness and end-to-end authorization remain
+future work, pending S04-W02-T03 acceptance.
+
+
+## Round proof envelope validation (S02-W08-T01, preparatory)
+
+The existing server-internal encrypted E-04 proof and sealed pending-cut
+records now validate canonical lowercase 64-character commitment, positive
+round, nonempty match identity, supported algorithm/cut for round proofs,
+and exact 12/48/16-byte nonce/ciphertext/tag before decryption. Pending-cut
+AAD additionally validates its cut context and nonnegative state cursor.
+The previous V1 associated-data bytes and storage format are unchanged, and
+plaintext scratch buffers remain wiped even if copying fails. The existing
+replay verifier still compares the cut metadata with committed events; V1
+AAD itself does not authenticate the cut index. No new key format, migration,
+public reveal, authorization route, logging of private data, or claim of
+completed audit/reconnect acceptance is introduced by this validation slice.
+
+
+## Public OTP preserves profile data (S03-W01-T01)
+
+A successful production phone challenge attaches/verifies the phone and
+issues a bearer for the same account without editing the independent profile
+nickname, normalized uniqueness value or version. The response obtains the
+existing nickname transactionally; an account without a prior public profile
+edit retains its generated Guest-* label. This avoids newly copying login
+phone numbers into public display names. Existing stored nicknames are not
+rewritten by authentication. The isolated fixed-code Development prototype
+is unchanged. CI's synthetic IPPanel handler and PostgreSQL fixture assert
+existing custom and newly generated nickname preservation; handset delivery
+and full identity acceptance remain separate.
+
+
+## Adaptive profile header (S03-W02-T03)
+
+The existing reusable avatar, nickname, level and reputation badges retain a
+68-unit header height. At constrained widths of 280–519 units, when both
+authoritative stats are available, their badges stack vertically in one column
+instead of squeezing the nickname; RTL mirrors the columns. Wide headers,
+offline guests and partially loaded profiles retain the one-row layout. The
+nickname label now measures the available space and uses a text-element-safe
+ellipsis when needed, retaining the complete unmodified name in its tooltip metadata
+and profile editor. Nickname shaping and actual Editor and device acceptance
+remain pending. No identity, XP, reputation, or rank data changes.

@@ -182,15 +182,16 @@ public sealed class PhoneOtpAuth(AuthService accounts, AdminSettingsStore settin
             if (await update.ExecuteNonQueryAsync(ct) != 1)
                 throw new DevPhoneException("account_not_eligible", 409);
         }
-        await using (var profile = new NpgsqlCommand("""
-            UPDATE profiles SET nickname=@phone,nickname_normalized=@phone,
-              nickname_version=nickname_version+1 WHERE account_id=@account
-            """, c, tx))
+        // Identity verification is not a profile edit. Preserve the player's
+        // independent nickname, normalized value and version, including for
+        // a newly created Guest-* profile; do not copy the phone to the HUD.
+        string nickname;
+        await using (var profile = new NpgsqlCommand(
+            "SELECT nickname FROM profiles WHERE account_id=@account", c, tx))
         {
-            profile.Parameters.AddWithValue("phone", phone);
             profile.Parameters.AddWithValue("account", accountId);
-            if (await profile.ExecuteNonQueryAsync(ct) != 1)
-                throw new DevPhoneException("profile_missing", 409);
+            nickname = await profile.ExecuteScalarAsync(ct) as string
+                ?? throw new DevPhoneException("profile_missing", 409);
         }
         var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=')
             .Replace('+', '-').Replace('/', '_');
@@ -211,6 +212,6 @@ public sealed class PhoneOtpAuth(AuthService accounts, AdminSettingsStore settin
             await consume.ExecuteNonQueryAsync(ct);
         }
         await tx.CommitAsync(ct);
-        return new GuestIdentity(accountId, phone, token, expires);
+        return new GuestIdentity(accountId, nickname, token, expires);
     }
 }

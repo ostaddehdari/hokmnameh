@@ -24,7 +24,11 @@ namespace Hokmnameh.Unity
             _rtlStyle ??= CreateStyle(TextAnchor.MiddleRight);
             _ltrStyle ??= CreateStyle(TextAnchor.MiddleLeft);
             // Nicknames are user data, not translated or reversed in the HUD.
-            GUI.Label(frame, ProfileHudText.Nickname(value, rtl), rtl ? _rtlStyle : _ltrStyle);
+            var style = rtl ? _rtlStyle : _ltrStyle;
+            var full = ProfileHudText.Nickname(value, rtl);
+            var display = ProfileHudText.FitNickname(value, rtl,
+                text => style.CalcSize(new GUIContent(text)).x <= frame.width);
+            GUI.Label(frame, new GUIContent(display, full), style);
         }
 
         private static GUIStyle CreateStyle(TextAnchor anchor) => new GUIStyle(GUI.skin.label)
@@ -75,7 +79,7 @@ namespace Hokmnameh.Unity
         {
             var area=GUILayoutUtility.GetRect(0,68,GUILayout.ExpandWidth(true));
             if (Event.current.type != EventType.Repaint || area.width < 280) return;
-            var layout=ProfileHudLayout.Create(area.width,rtl,level.HasValue,reputation.HasValue);
+            var layout=ProfileHudLayout.CreateResponsive(area.width,rtl,level.HasValue,reputation.HasValue);
             Rect At(HudRect r) => new Rect(area.x+r.X,area.y+r.Y,r.Width,r.Height);
             var number=StarterAvatarId.ParseOrDefault(avatarId);
             _avatar.Draw(At(layout.Avatar),number);

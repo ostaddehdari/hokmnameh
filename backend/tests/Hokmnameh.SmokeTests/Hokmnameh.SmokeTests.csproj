@@ -36,6 +36,7 @@
     <Compile Include="../../src/Hokmnameh.Api/WalletLedgerReceipt.cs" Link="Api/WalletLedgerReceipt.cs" />
     <Compile Include="../../src/Hokmnameh.Api/SponsoredSkinSnapshot.cs" Link="Api/SponsoredSkinSnapshot.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedBehaviorLedgerReceipt.cs" Link="Api/RankedBehaviorLedgerReceipt.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoundEventEnvelope.cs" Link="Api/RoundEventEnvelope.cs" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Npgsql" Version="10.0.3" />
   </ItemGroup>

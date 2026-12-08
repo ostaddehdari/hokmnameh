@@ -26,9 +26,32 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
         _connectionString = connectionString; _key = key; _mode = mode;
     }
 
-    private static byte[] AssociatedData(Guid matchId, ulong round, string commitment) =>
-        Encoding.UTF8.GetBytes(FormattableString.Invariant(
+    // Validate the V1 envelope before opening an encrypted record. Keep the
+    // exact AAD bytes and field sizes of the existing PostgreSQL format; no
+    // re-encryption, migration or change to key material is needed.
+    internal static byte[] AssociatedData(Guid matchId, ulong round, string commitment)
+    {
+        if (matchId == Guid.Empty || round == 0 || round > (ulong)long.MaxValue || !IsCanonicalCommitment(commitment))
+            throw new GameRuleException("Invalid round proof context");
+        return Encoding.UTF8.GetBytes(FormattableString.Invariant(
             $"HOKM-E04-PROOF-v1\0{matchId:N}:{round}:{commitment}"));
+    }
+
+    private static bool IsCanonicalCommitment(string? commitment) =>
+        commitment is { Length: 64 } && commitment.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    internal static void ValidateProofMetadata(string algorithm, int cut)
+    {
+        if (algorithm != E04Shuffle.AlgorithmId || cut is < 1 or > 51)
+            throw new GameRuleException("Invalid round proof metadata");
+    }
+
+    internal static void ValidateEncryptedEnvelope(ReadOnlySpan<byte> nonce, ReadOnlySpan<byte> ciphertext,
+        ReadOnlySpan<byte> tag)
+    {
+        if (nonce.Length != 12 || ciphertext.Length != 48 || tag.Length != 16)
+            throw new GameRuleException("Invalid encrypted round envelope");
+    }
 
     public void RegisterParticipant(Guid roomId, Guid accountId, int seat, string rulesetVersion)
     {
@@ -61,9 +84,14 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
         tx.Commit();
     }
 
-    private static byte[] PendingAssociatedData(RoomCheckpointV1 checkpoint, string commitment) =>
-        Encoding.UTF8.GetBytes(FormattableString.Invariant(
+    internal static byte[] PendingAssociatedData(RoomCheckpointV1 checkpoint, string commitment)
+    {
+        if (checkpoint.MatchId == Guid.Empty || checkpoint.PendingRound is not > 0 ||
+            checkpoint.StateVersion < 0 || !checkpoint.RequiresCut || !IsCanonicalCommitment(commitment))
+            throw new GameRuleException("Invalid pending proof context");
+        return Encoding.UTF8.GetBytes(FormattableString.Invariant(
             $"HOKM-E04-PENDING-v1\0{checkpoint.MatchId:N}:{checkpoint.PendingRound}:{checkpoint.StateVersion}:{commitment}"));
+    }
 
     public void SaveCheckpoint(RoomCheckpointV1 checkpoint) => SaveCheckpoint(checkpoint, null);
 
@@ -195,12 +223,16 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
         using var reader = cmd.ExecuteReader();
         if (!reader.Read()) throw new GameRuleException("Pending cut checkpoint missing");
         string commitment = reader.GetString(0).Trim();
+        var aad = PendingAssociatedData(checkpoint, commitment);
+        var encryptedNonce = reader.GetFieldValue<byte[]>(1);
+        var ciphertext = reader.GetFieldValue<byte[]>(2);
+        var tag = reader.GetFieldValue<byte[]>(3);
+        ValidateEncryptedEnvelope(encryptedNonce, ciphertext, tag);
         var plaintext = new byte[48]; var seed = new byte[32]; var nonce = new byte[16];
         try
         {
             using (var aes = new AesGcm(_key, 16))
-                aes.Decrypt(reader.GetFieldValue<byte[]>(1), reader.GetFieldValue<byte[]>(2),
-                    reader.GetFieldValue<byte[]>(3), plaintext, PendingAssociatedData(checkpoint, commitment));
+                aes.Decrypt(encryptedNonce, ciphertext, tag, plaintext, aad);
             Buffer.BlockCopy(plaintext, 0, seed, 0, 32);
             Buffer.BlockCopy(plaintext, 32, nonce, 0, 16);
             var pending = E04Shuffle.Create(checkpoint.MatchId, checked((ulong)checkpoint.PendingRound.Value),
@@ -411,16 +443,18 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
 
     private void StoreProof(NpgsqlConnection c, NpgsqlTransaction tx, Guid matchId, E04Round round)
     {
-        var plaintext = new byte[48];
-        Buffer.BlockCopy(round.Seed, 0, plaintext, 0, 32);
-        Buffer.BlockCopy(round.Nonce, 0, plaintext, 32, 16);
+        if (round.MatchId != matchId) throw new GameRuleException("Invalid round proof context");
+        ValidateProofMetadata(E04Shuffle.AlgorithmId, round.CutIndex);
+        var aad = AssociatedData(matchId, round.RoundNumber, round.CommitmentHex);
         var nonce = RandomNumberGenerator.GetBytes(12);
         var ciphertext = new byte[48]; var tag = new byte[16];
+        var plaintext = new byte[48];
         try
         {
+            Buffer.BlockCopy(round.Seed, 0, plaintext, 0, 32);
+            Buffer.BlockCopy(round.Nonce, 0, plaintext, 32, 16);
             using (var aes = new AesGcm(_key, 16))
-                aes.Encrypt(nonce, plaintext, ciphertext, tag,
-                    AssociatedData(matchId, round.RoundNumber, round.CommitmentHex));
+                aes.Encrypt(nonce, plaintext, ciphertext, tag, aad);
             using var insert = new NpgsqlCommand("""
                 INSERT INTO round_proofs_v1(match_id,round_number,shuffle_algorithm_id,commitment_hex,
                     cut_index,encryption_nonce,ciphertext,auth_tag,expires_at)
@@ -484,15 +518,18 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
                     var algorithm = reader.GetString(1);
                     var commitment = reader.GetString(2).Trim();
                     var cut = reader.GetInt16(3);
+                    ValidateProofMetadata(algorithm, cut);
+                    if (number <= 0) throw new GameRuleException("Invalid round proof context");
+                    var aad = AssociatedData(matchId, (ulong)number, commitment);
                     var encryptedNonce = reader.GetFieldValue<byte[]>(4);
                     var ciphertext = reader.GetFieldValue<byte[]>(5);
                     var tag = reader.GetFieldValue<byte[]>(6);
+                    ValidateEncryptedEnvelope(encryptedNonce, ciphertext, tag);
                     var plaintext = new byte[48];
                     try
                     {
                         using (var aes = new AesGcm(_key, 16))
-                            aes.Decrypt(encryptedNonce, ciphertext, tag, plaintext,
-                                AssociatedData(matchId, checked((ulong)number), commitment));
+                            aes.Decrypt(encryptedNonce, ciphertext, tag, plaintext, aad);
                         var seed = new byte[32]; var nonce = new byte[16];
                         Buffer.BlockCopy(plaintext, 0, seed, 0, 32);
                         Buffer.BlockCopy(plaintext, 32, nonce, 0, 16);
@@ -513,7 +550,7 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
     {
         using var c = new NpgsqlConnection(_connectionString); c.Open();
         using var cmd = new NpgsqlCommand("""
-            SELECT p.encryption_nonce,p.ciphertext,p.auth_tag,p.commitment_hex,p.cut_index
+            SELECT p.encryption_nonce,p.ciphertext,p.auth_tag,p.commitment_hex,p.cut_index,p.shuffle_algorithm_id
             FROM round_proofs_v1 p
             WHERE p.match_id=@id AND p.round_number=@round AND p.expires_at>now()
               AND EXISTS (SELECT 1 FROM match_events_v1 e WHERE e.match_id=p.match_id
@@ -524,12 +561,16 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
         if (!reader.Read()) throw new GameRuleException("Round proof not closed or expired");
         var nonce = reader.GetFieldValue<byte[]>(0); var ciphertext = reader.GetFieldValue<byte[]>(1);
         var tag = reader.GetFieldValue<byte[]>(2); var commitment = reader.GetString(3).Trim();
-        var cut = reader.GetInt16(4); var plaintext = new byte[48];
+        var cut = reader.GetInt16(4);
+        ValidateProofMetadata(reader.GetString(5), cut);
+        ValidateEncryptedEnvelope(nonce, ciphertext, tag);
+        if (round <= 0) throw new GameRuleException("Invalid round proof context");
+        var aad = AssociatedData(matchId, (ulong)round, commitment);
+        var plaintext = new byte[48];
         try
         {
             using (var aes = new AesGcm(_key, 16))
-                aes.Decrypt(nonce, ciphertext, tag, plaintext,
-                    AssociatedData(matchId, checked((ulong)round), commitment));
+                aes.Decrypt(nonce, ciphertext, tag, plaintext, aad);
             var seed = new byte[32]; var sourceNonce = new byte[16];
             Buffer.BlockCopy(plaintext, 0, seed, 0, 32);
             Buffer.BlockCopy(plaintext, 32, sourceNonce, 0, 16);
