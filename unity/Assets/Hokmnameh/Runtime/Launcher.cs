@@ -492,7 +492,7 @@ namespace Hokmnameh.Unity
             GUILayout.Space(18);
             _matchTable.DrawPreMatchMotion(_lobby?.UsesPersian == true);
             GUILayout.Space(10);
-            _cardSkins.DrawOption(_body);
+            _cardSkins.DrawOption(_body, _lobby?.UsesPersian == true);
             // The lobby exposes normal play. Keep optional developer/online
             // controls separate from the setup used by nearby phones.
             bool expanded = _showAdditionalOptions || _lobby == null;

@@ -183,3 +183,13 @@ and includes only the invite code; the app does not send an invitation or
 copy a credential. The panel is hidden on stale state, after start, and in
 practice. The same join API accepts a pasted room code after trimming
 surrounding spaces. No rank, room authorization, route or server changes.
+
+
+## Unity card-back comparison (S06-W04-T04)
+
+Local play options show Classic and Lapis side by side through the same opaque
+painter that draws the in-game backs. Tap either preview to persist that choice
+on this device. The active choice has a text marker as well as a visual marker;
+the options use the same local value in Persian and English. Rendering still
+has no card identity, RNG, advertising, purchase or ranked input. No sponsored
+snapshot is activated and Unity visual acceptance remains pending.

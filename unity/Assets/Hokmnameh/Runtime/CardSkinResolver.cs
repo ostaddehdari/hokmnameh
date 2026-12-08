@@ -13,7 +13,7 @@ namespace Hokmnameh.Unity
     internal sealed class CardSkinResolver
     {
         private const string Preference = "Hokmnameh.CardBack";
-        private static readonly string[] Names = { "Classic", "Lapis" };
+        private readonly MatchStatusFa _labels = new MatchStatusFa("CardBackOptionsFa");
         private static readonly CardBackPalette Classic = new CardBackPalette(
             new Color32(239, 191, 107, 255), new Color32(32, 77, 76, 255), new Color32(146, 174, 151, 255));
         private static readonly CardBackPalette Lapis = new CardBackPalette(
@@ -24,18 +24,49 @@ namespace Hokmnameh.Unity
 
         public void Load() => _choice = PlayerPrefs.GetInt(Preference, 0) == 1 ? 1 : 0;
 
-        public void DrawOption(GUIStyle text)
+        public void DrawOption(GUIStyle text, bool rtl)
         {
-            GUILayout.Label("Card backs · On this device only", text, GUILayout.Height(29));
-            int next = GUILayout.Toolbar(_choice, Names, GUILayout.Height(42));
-            if (next != _choice && next >= 0 && next < Names.Length)
+            var heading = GUILayoutUtility.GetRect(0f, 35f, GUILayout.ExpandWidth(true));
+            var choices = GUILayoutUtility.GetRect(0f, 104f, GUILayout.ExpandWidth(true));
+            if (Event.current.type == EventType.Repaint &&
+                !(rtl && _labels.TryDraw(heading, text.normal.textColor, "heading")))
+                GUI.Label(heading, "Card backs · On this device only", text);
+
+            const float gap = 8f;
+            float width = (choices.width - gap) * .5f;
+            if (width <= 0f) return;
+            DrawChoice(new Rect(rtl ? choices.center.x + gap * .5f : choices.x, choices.y,
+                width, choices.height), 0, Classic, "classic", "Classic", text, rtl);
+            DrawChoice(new Rect(rtl ? choices.x : choices.center.x + gap * .5f, choices.y,
+                width, choices.height), 1, Lapis, "lapis", "Lapis", text, rtl);
+        }
+
+        private void DrawChoice(Rect area, int choice, CardBackPalette palette, string key, string name,
+            GUIStyle text, bool rtl)
+        {
+            if (GUI.Button(area, GUIContent.none) && _choice != choice)
             {
-                _choice = next;
-                PlayerPrefs.SetInt(Preference, _choice);
+                _choice = choice;
+                PlayerPrefs.SetInt(Preference, choice);
                 PlayerPrefs.Save();
             }
-            var preview = GUILayoutUtility.GetRect(0f, 62f, GUILayout.ExpandWidth(true));
-            CardBackPainter.Draw(new Rect(preview.center.x - 19, preview.center.y - 27, 38, 54), Back);
+            if (Event.current.type != EventType.Repaint) return;
+
+            CardBackPainter.Draw(new Rect(area.center.x - 16f, area.y + 7f, 32f, 44f), palette);
+            var nameArea = new Rect(area.x, area.y + 52f, area.width, 23f);
+            if (!(rtl && _labels.TryDraw(nameArea, text.normal.textColor, key)))
+                GUI.Label(nameArea, name, text);
+            if (_choice != choice) return;
+
+            // Selection is signaled by a word as well as color.
+            var selected = new Rect(area.x, area.y + 76f, area.width, 21f);
+            if (!(rtl && _labels.TryDraw(selected, palette.Edge, "selected")))
+                GUI.Label(selected, "Selected", text);
+            var previous = GUI.color;
+            GUI.color = palette.Edge;
+            GUI.DrawTexture(new Rect(area.x + 7f, area.yMax - 5f, Mathf.Max(0f, area.width - 14f), 2f),
+                Texture2D.whiteTexture);
+            GUI.color = previous;
         }
     }
 

@@ -186,6 +186,14 @@ FREE_ROOM_LABELS = {
 }
 
 
+CARD_BACK_LABELS = {
+    "heading": "پشت کارت‌ها؛ فقط روی این دستگاه",
+    "classic": "کلاسیک",
+    "lapis": "لاجوردی",
+    "selected": "انتخاب شده",
+}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("font", type=Path)
@@ -200,6 +208,7 @@ def main():
     modes.add_argument("--local-menu", action="store_true", help="Generate the local play menu atlas")
     modes.add_argument("--practice-review", action="store_true", help="Generate the practice review atlas")
     modes.add_argument("--free-room", action="store_true", help="Generate the free room invitation atlas")
+    modes.add_argument("--card-backs", action="store_true", help="Generate the card back picker atlas")
     args = parser.parse_args()
     digest = hashlib.sha256(args.font.read_bytes()).hexdigest()
     if digest != "f635fdbea28f265de395ba83b4b1570dcf2f58d13c65469e61903b1c2d2ae723":
@@ -223,7 +232,9 @@ def main():
         labels, stem = PRACTICE_REVIEW_LABELS, "PracticeReviewFa"
     if args.free_room:
         labels, stem = FREE_ROOM_LABELS, "FreeRoomFa"
-    width, height = 1024, (128 if args.profile_hud or args.practice_review else 256 if args.cut or args.online_connection or args.local_menu else 512 if args.match or args.academy_history or args.behavior_review or args.free_room else 1024)
+    if args.card_backs:
+        labels, stem = CARD_BACK_LABELS, "CardBackOptionsFa"
+    width, height = 1024, (128 if args.profile_hud or args.practice_review else 256 if args.card_backs or args.cut or args.online_connection or args.local_menu else 512 if args.match or args.academy_history or args.behavior_review or args.free_room else 1024)
     atlas = Image.new("RGBA", (width, height), (255, 255, 255, 0))
     draw = ImageDraw.Draw(atlas)
     rows = []
