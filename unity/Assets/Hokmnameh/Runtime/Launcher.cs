@@ -12,6 +12,7 @@ namespace Hokmnameh.Unity
         private enum LanExit { None, Home, LocalTools }
         private enum LanStart { None, Host, Join }
         private enum LanMenuError { None, InvalidAddress, InvalidCode, HostStartFailed, JoinStartFailed }
+        private enum LanInviteNotice { None, Copied, Loaded, Invalid, ClipboardUnavailable }
         private Mode _mode;
         private PlayerLobbyView _lobby;
         private bool _showLobbyTools, _showAdditionalOptions;
@@ -30,7 +31,10 @@ namespace Hokmnameh.Unity
         private readonly MatchStatusFa _onlineConnectionFa = new MatchStatusFa("OnlineConnectionFa", 4f);
         private readonly MatchStatusFa _lanExitFa = new MatchStatusFa("LanExitFa", 3f);
         private readonly MatchStatusFa _lanDiscoveryFa = new MatchStatusFa("LanDiscoveryFa", 3f);
+        private readonly MatchStatusFa _lanInviteFa = new MatchStatusFa("LanInvitationFa", 3f);
         private string[] _lanHostAddresses = Array.Empty<string>();
+        private string _lanInvitationAddress = "";
+        private LanInviteNotice _lanInviteNotice;
         private bool _refreshLanAddresses;
         private bool _confirmCloseLanTable;
         private bool? _nextLanClosePrompt;
@@ -90,7 +94,12 @@ namespace Hokmnameh.Unity
             {
                 _refreshLanAddresses = false;
                 if (_mode == Mode.Host && _host != null)
+                {
                     _lanHostAddresses = LanHostAddresses.Read();
+                    if (Array.IndexOf(_lanHostAddresses, _lanInvitationAddress) < 0)
+                        _lanInvitationAddress = "";
+                    _lanInviteNotice = LanInviteNotice.None;
+                }
             }
             SyncLobby();
             _host?.Pump();
@@ -181,6 +190,7 @@ namespace Hokmnameh.Unity
             if (next == LanStart.None || _mode != Mode.Menu ||
                 (_lobby != null && !_showLobbyTools)) return;
             _lanMenuError = LanMenuError.None;
+            _lanInviteNotice = LanInviteNotice.None;
             _error = "";
             if (next == LanStart.Host)
             {
@@ -190,6 +200,7 @@ namespace Hokmnameh.Unity
                     candidate = new LanHost();
                     candidate.Start();
                     _lanHostAddresses = LanHostAddresses.Read();
+                    _lanInvitationAddress = "";
                     _host = candidate;
                     _mode = Mode.Host;
                 }
@@ -205,7 +216,7 @@ namespace Hokmnameh.Unity
                 try
                 {
                     _showLanSeatCode = false;
-                    var task = candidate.ConnectAsync(AsciiLanDigits(_hostIp), AsciiLanDigits(_lanJoinCode));
+                    var task = candidate.ConnectAsync(LanInvite.AsciiDigits(_hostIp), LanInvite.AsciiDigits(_lanJoinCode));
                     // Observe a fault without publishing transport exception payloads.
                     // ConnectAndRead reports termination through the normal inbox.
                     task.ContinueWith(t => { if (t.IsFaulted) { _ = t.Exception; } });
@@ -294,11 +305,17 @@ namespace Hokmnameh.Unity
                 LanLine("no-address", "No compatible local address was detected.", _body, atlas: _lanDiscoveryFa);
             else
             {
-                LanLine("copy-address", "Tap an address to copy it; share your seat code separately.", _body,
-                    atlas: _lanDiscoveryFa);
+                LanLine("select-ip", "Choose the address on the shared Wi-Fi to copy or use in an invitation.", _body,
+                    atlas: _lanInviteFa);
                 foreach (string address in _lanHostAddresses)
                     if (GUILayout.Button(address, GUILayout.Height(42)))
-                        GUIUtility.systemCopyBuffer = address;
+                    {
+                        _lanInvitationAddress = address;
+                        CopyLanText(address);
+                    }
+                LanLine("selected-ip", "Selected invitation address", _body, atlas: _lanInviteFa);
+                GUILayout.Label(string.IsNullOrEmpty(_lanInvitationAddress) ? "—" : _lanInvitationAddress,
+                    _body, GUILayout.Height(30));
             }
             if (LanButton("refresh", "Refresh local addresses", 44, _lanDiscoveryFa))
                 _refreshLanAddresses = true;
@@ -419,13 +436,7 @@ namespace Hokmnameh.Unity
                     if (_host != null && _host.Game.Round == 0 && _host.CutSeat < 0)
                     {
                         DrawLanHostAddresses();
-                        GUILayout.Label("Share each private seat code only with its intended player.", _body);
-                        for (int seat = 1; seat < 4; seat++)
-                        {
-                            string code = _host.GetJoinCode(seat);
-                            if (GUILayout.Button("Copy joining code for seat " + seat + ": " + code, GUILayout.Height(44)))
-                                GUIUtility.systemCopyBuffer = code;
-                        }
+                        DrawLanPrivateInvitations();
                     }
                 }
                 if (_mode == Mode.Host || _mode == Mode.Client)
@@ -495,7 +506,8 @@ namespace Hokmnameh.Unity
             if (_lobby != null && LanButton("back-tables", "Back to tables", 48))
             {
                 _lanStart = LanStart.None; _lanMenuError = LanMenuError.None;
-                _lanJoinCode = ""; _showLanSeatCode = false; _showLobbyTools = false; SyncLobby(); return;
+                _lanJoinCode = ""; _showLanSeatCode = false; _lanInviteNotice = LanInviteNotice.None;
+                _showLobbyTools = false; SyncLobby(); return;
             }
             DrawLocalMenu();
             GUILayout.Space(18);
@@ -547,6 +559,9 @@ namespace Hokmnameh.Unity
                 LanLine("host-start-failed", "Could not open the local table. Check network settings.", _body);
             GUILayout.Space(12);
             LanLine("join-title", "Join a nearby host", _body, atlas: _localMenuFa);
+            if (LanButton("paste-invite", "Paste private invitation", 48, _lanInviteFa))
+                PasteLanInvitation();
+            DrawLanInvitationNotice();
             LanLine("host-address", "Enter host phone's local IPv4 address", _body);
             _hostIp = GUILayout.TextField(_hostIp, GUILayout.Height(48));
             LanLine("private-seat-code", "Private seat joining code from the host", _body);
@@ -566,22 +581,78 @@ namespace Hokmnameh.Unity
                 LanLine("join-start-failed", "Could not start connecting. Try again.", _body);
             LanLine("hotspot-hint", "For hotspot: join host Wi-Fi, then enter host gateway IP.", _body);
         }
-        // A Persian or Arabic keyboard may enter decimal digits in either
-        // text field. Translate only those digits before the unchanged parser.
-        private static string AsciiLanDigits(string input)
+        private void CopyLanText(string text)
         {
-            if (string.IsNullOrEmpty(input)) return input;
-            char[] chars = null;
-            for (int i = 0; i < input.Length; i++)
+            try
             {
-                char c = input[i];
-                int digit = c >= '۰' && c <= '۹' ? c - '۰' :
-                    c >= '٠' && c <= '٩' ? c - '٠' : -1;
-                if (digit < 0) continue;
-                chars ??= input.ToCharArray();
-                chars[i] = (char)('0' + digit);
+                GUIUtility.systemCopyBuffer = text;
+                _lanInviteNotice = LanInviteNotice.Copied;
             }
-            return chars == null ? input : new string(chars);
+            catch (Exception) { _lanInviteNotice = LanInviteNotice.ClipboardUnavailable; }
+        }
+
+        private void DrawLanPrivateInvitations()
+        {
+            LanLine("private-only", "Copy only the intended player's private seat code or invitation.", _body,
+                atlas: _lanInviteFa);
+            bool hasAddress = Array.IndexOf(_lanHostAddresses, _lanInvitationAddress) >= 0;
+            LanLine("choose-first", "Select a host address above to copy a complete invitation.", _body, atlas: _lanInviteFa);
+            for (int seat = 1; seat <= 3; seat++)
+            {
+                if (LanButton("copy-code-" + seat, "Copy seat " + seat + " code", 44, _lanInviteFa))
+                    CopyLanText(_host.GetJoinCode(seat));
+                bool enabled = GUI.enabled;
+                GUI.enabled = enabled && hasAddress;
+                if (LanButton("copy-invite-" + seat, "Copy seat " + seat + " invitation", 44, _lanInviteFa))
+                {
+                    if (LanInvite.TryBuild(_lanInvitationAddress, _host.GetJoinCode(seat), out var invitation))
+                        CopyLanText(invitation);
+                    else _lanInviteNotice = LanInviteNotice.Invalid;
+                }
+                GUI.enabled = enabled;
+            }
+            DrawLanInvitationNotice();
+        }
+
+        private void PasteLanInvitation()
+        {
+            try
+            {
+                // Clipboard reads are explicitly user initiated. Loading the
+                // fields does not start a socket or send anything.
+                if (!LanInvite.TryParse(GUIUtility.systemCopyBuffer, out var ip, out var code))
+                { _lanInviteNotice = LanInviteNotice.Invalid; return; }
+                GUI.FocusControl(null);
+                _hostIp = ip;
+                _lanJoinCode = code;
+                _showLanSeatCode = false;
+                _lanMenuError = LanMenuError.None;
+                _lanInviteNotice = LanInviteNotice.Loaded;
+            }
+            catch (Exception) { _lanInviteNotice = LanInviteNotice.ClipboardUnavailable; }
+        }
+
+        private void DrawLanInvitationNotice()
+        {
+            switch (_lanInviteNotice)
+            {
+                case LanInviteNotice.Copied:
+                    LanLine("copied", "Copied. Share private data only with its intended player.", _body, atlas: _lanInviteFa);
+                    break;
+                case LanInviteNotice.Loaded:
+                    LanLine("loaded", "Invitation loaded. Review the address and press Join when ready.", _body, atlas: _lanInviteFa);
+                    break;
+                case LanInviteNotice.Invalid:
+                    LanLine("invalid", "Invalid local invitation. You can still enter the fields manually.", _body, atlas: _lanInviteFa);
+                    break;
+                case LanInviteNotice.ClipboardUnavailable:
+                    LanLine("clipboard", "Clipboard unavailable. Enter the fields manually.", _body, atlas: _lanInviteFa);
+                    break;
+                default:
+                    // Keep the layout stable during the button event that fills this notice.
+                    GUILayoutUtility.GetRect(0f, 34f, GUILayout.ExpandWidth(true));
+                    break;
+            }
         }
 
         private void DrawOnlineLinkStatus()
@@ -1141,6 +1212,7 @@ namespace Hokmnameh.Unity
             _lanJoinCode = ""; _confirmLeave = false; _cutView.Reset();
             _lanExit = LanExit.None; _lanStart = LanStart.None; _lanMenuError = LanMenuError.None;
             _lanHostAddresses = Array.Empty<string>(); _refreshLanAddresses = false;
+            _lanInvitationAddress = ""; _lanInviteNotice = LanInviteNotice.None;
             _confirmCloseLanTable = false; _nextLanClosePrompt = null;
             _showBehavior = false;
             _appealDraft = null;

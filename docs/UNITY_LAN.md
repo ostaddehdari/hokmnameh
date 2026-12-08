@@ -12,6 +12,19 @@
 
 **Address discovery:** the app takes a local interface inventory on host startup or when Refresh is tapped, not on each render frame. It filters loopback, public IPv4, IPv6, down and known tunnel interfaces, deduplicates addresses, and shows at most eight candidates. This is not a reachability check: if the correct address is absent or unreachable, check the hotspot/Wi-Fi settings and use a shared router. Persian/English copy and fallback hints use `LanDiscoveryFa` (regenerate with `--atlas discovery`). No QR, external lookup, automatic pairing or code broadcast is added.
 
+**Private invitation:** the host may select a displayed local address, then tap
+Copy seat 1/2/3 invitation for the intended guest (or copy the seat code alone
+for manual entry). Codes are not printed on the host's buttons. The guest taps
+Paste private invitation; a valid bounded `HKM-LAN1|IPv4|32-hex-code` text
+prefills the local fields, with the code masked. An invalid invite leaves
+existing fields unchanged. Press Join separately to start the same authenticated
+LAN pairing. Only explicit copy/paste actions access the device clipboard; the
+app never broadcasts invitations, logs codes, opens a link or uploads them.
+Clipboard contents may be accessible to the operating system or another app:
+share only with the intended seat and clear the clipboard when finished. Manual
+IPv4/code entry remains available if clipboard access fails. Persian labels use
+`LanInvitationFa` (`--atlas invitation`). No QR scanner or QR reachability claim.
+
 **Hotspot note:** Not all Android devices permit peer-to-peer access between hotspot clients. Some isolate peers or assign gateways differently. Test target handset brands and Android releases before committing to this method. Use a normal Wi-Fi router as a deterministic fallback.
 
 ## Threat model and missing parts

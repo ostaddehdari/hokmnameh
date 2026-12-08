@@ -1,0 +1,15 @@
+private-only|6|471|788|35
+copy-code-3|800|470|216|36
+copied|6|428|774|36
+copy-code-2|786|428|213|36
+clipboard|6|386|742|36
+copy-invite-3|754|386|264|36
+loaded|6|340|729|40
+copy-invite-2|741|344|261|36
+choose-first|6|298|702|36
+copy-invite-1|714|298|254|36
+select-ip|6|256|689|36
+copy-code-1|701|256|206|36
+invalid|6|215|672|35
+selected-ip|6|174|382|35
+paste-invite|394|170|342|39
