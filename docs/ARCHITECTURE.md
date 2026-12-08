@@ -370,3 +370,17 @@ describe that policy, not calibrated match odds or player ability. The
 finished replay is the only collector, and actual future deals, choices,
 outcome and seeds are not used in the model. No live or public report, storage,
 endpoint or UI is enabled by this change.
+
+## Bounded post-match decision worker (S11-W03-T01)
+
+An internal in-memory queue accepts only pinned, bounded match/seat work
+tokens. One worker verifies the replay is finished before running either
+model; admission does not read the replay or perform simulations. Outstanding
+jobs are deduplicated by match and seat, and a full queue refuses more work.
+The worker releases its reservation on completion, failure or cancellation.
+A decision budget produces several chronological samples and reports totals
+rather than implying full coverage. Results include model estimates, not
+card IDs, replay secrets or private hands. This primitive is not registered at
+startup, called by live match processing, persisted or authorized for client
+use. A later producer must prove account-to-seat binding and a finished
+sequence, and supply a bounded replay reader; reports need a separate ACL.
