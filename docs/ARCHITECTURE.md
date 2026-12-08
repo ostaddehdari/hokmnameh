@@ -142,6 +142,10 @@ is reproducible using `tools/generate-match-status-atlas.py` with Pillow/libraqm
 Noto Sans Arabic Regular (SIL OFL 1.1); only rasterized labels are distributed.
 The private hand keeps exactly the same legal-card checks and confirmation action,
 with high-contrast suit colors, muted unavailable cards and a gold selection border.
+Each Persian hand row now reads right-to-left, with the short final row anchored
+to the right. Offline Academy arrows follow the mirrored screen direction and
+skip illegal cards as before; confirmation still takes a separate Enter press.
+Only visual slots and keyboard navigation change, not the underlying hand order.
 No backend, card IDs, RNG, rewards, or snapshot contract change. Editor/device
 visual and touch acceptance is still pending.
 
