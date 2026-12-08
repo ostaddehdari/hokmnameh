@@ -32,6 +32,17 @@ namespace Hokmnameh.Unity
     [Serializable] public sealed class DevPhoneRequest { public string phone; }
     [Serializable] public sealed class DevPhoneVerify { public string challengeId; public string phone; public string code; }
 
+    [Serializable] internal sealed class ReactionCatalogEntry
+    {
+        public string id;
+        public string kind;
+    }
+    [Serializable] internal sealed class ReactionCatalogResponse
+    {
+        public string revision;
+        public ReactionCatalogEntry[] items;
+    }
+
     // Authenticated WS state push with bounded reconnect; HTTP stays the resync fallback.
     public sealed class OnlineClient
     {
@@ -59,6 +70,8 @@ namespace Hokmnameh.Unity
         public OnlineProfile Profile { get; private set; }
         private bool _starterCatalogRequested;
         internal IReadOnlyList<int> StarterAvatars { get; private set; } = StarterAvatarCatalog.Bundled;
+        internal bool ReactionPreviewPending { get; private set; }
+        internal bool ReactionPreviewAvailable { get; private set; }
         public OnlineProgress Progress { get; private set; }
         public OnlineAcademy Academy { get; private set; }
         public bool AcademyClaimPending { get; private set; }
@@ -271,6 +284,55 @@ namespace Hokmnameh.Unity
                 var choices = StarterAvatarCatalog.Parse(request.downloadHandler.text);
                 if (choices != null) StarterAvatars = choices;
             }
+        }
+
+        // User-initiated read of public metadata only; no auth token or room
+        // details are attached. A server delivery flag cannot enable a send.
+        internal void LoadReactionPreview()
+        {
+            if (_stopped || ReactionPreviewPending || ReactionPreviewAvailable) return;
+            ReactionPreviewPending = true;
+            _runner.StartCoroutine(GetReactionPreview());
+        }
+
+        private IEnumerator GetReactionPreview()
+        {
+            using (var request = UnityWebRequest.Get(_baseUrl + "/api/v1/catalog/table-reactions"))
+            {
+                request.timeout = 6;
+                request.redirectLimit = 0;
+                yield return request.SendWebRequest();
+                ReactionPreviewPending = false;
+                if (_stopped || request.result != UnityWebRequest.Result.Success ||
+                    request.downloadedBytes > 8192) yield break;
+                ReactionPreviewAvailable = MatchesReactionPreview(request.downloadHandler.text);
+            }
+        }
+
+        private static bool MatchesReactionPreview(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return false;
+            ReactionCatalogResponse catalog;
+            try { catalog = JsonUtility.FromJson<ReactionCatalogResponse>(json); }
+            catch (ArgumentException) { return false; }
+            if (catalog?.revision != "table-reactions-v1" || catalog.items?.Length != 5) return false;
+            // Exact supported set, no duplicate, and no dynamic text or glyph renderer.
+            int seen = 0;
+            foreach (var item in catalog.items)
+            {
+                int bit = (item?.id, item?.kind) switch
+                {
+                    ("gg", "phrase") => 1,
+                    ("thanks", "phrase") => 2,
+                    ("congrats", "phrase") => 4,
+                    ("applause", "sticker") => 8,
+                    ("handshake", "sticker") => 16,
+                    _ => 0
+                };
+                if (bit == 0 || (seen & bit) != 0) return false;
+                seen |= bit;
+            }
+            return seen == 31;
         }
 
         public void SaveProfile(string nickname, string avatarId, Action onSaved = null,

@@ -43,6 +43,8 @@ namespace Hokmnameh.Unity
         private string _inviteCode = "";
         private string _lastCopiedRoomId;
         private float _copiedRoomUntil;
+        private string _openedReactionPreviewRoom;
+        private readonly MatchStatusFa _reactionPreviewFa = new MatchStatusFa("ReactionPreviewFa");
         private readonly MatchStatusFa _freeRoomFa = new MatchStatusFa("FreeRoomFa", 3f);
         private string _hostIp = "";
         private string _lanJoinCode = "";
@@ -614,6 +616,37 @@ namespace Hokmnameh.Unity
                 _lastCopiedRoomId = room.id;
                 _copiedRoomUntil = Time.unscaledTime + 2.5f;
             }
+            DrawReactionPreview(room.id);
+        }
+
+        private void DrawReactionPreview(string roomId)
+        {
+            bool open = _openedReactionPreviewRoom == roomId;
+            if (LanButton(open ? "close" : "open",
+                open ? "Close reaction preview" : "Preview table reactions", 44, _reactionPreviewFa))
+            {
+                _openedReactionPreviewRoom = open ? null : roomId;
+                if (!open) _online.LoadReactionPreview();
+            }
+            if (!open) return;
+            LanLine("read-only", "Preview only. Reactions cannot be sent.", _body, atlas: _reactionPreviewFa);
+            if (_online.ReactionPreviewPending)
+                LanLine("loading", "Loading presets…", _body, atlas: _reactionPreviewFa);
+            else if (!_online.ReactionPreviewAvailable)
+            {
+                LanLine("unavailable", "Reaction presets are unavailable.", _body, atlas: _reactionPreviewFa);
+                if (LanButton("retry", "Retry", 40, _reactionPreviewFa)) _online.LoadReactionPreview();
+            }
+            else
+            {
+                LanLine("phrases", "Ready-made messages", _body, atlas: _reactionPreviewFa);
+                LanLine("gg", "Good game", _body, atlas: _reactionPreviewFa);
+                LanLine("thanks", "Thanks", _body, atlas: _reactionPreviewFa);
+                LanLine("congrats", "Congratulations", _body, atlas: _reactionPreviewFa);
+                LanLine("stickers", "Stickers", _body, atlas: _reactionPreviewFa);
+                LanLine("applause", "Applause", _body, atlas: _reactionPreviewFa);
+                LanLine("handshake", "Handshake", _body, atlas: _reactionPreviewFa);
+            }
         }
 
         private void DrawBotLine(string english, params string[] labels)
@@ -1070,6 +1103,7 @@ namespace Hokmnameh.Unity
         }
         private void ResetAll()
         {
+            _openedReactionPreviewRoom = null;
             _host?.Dispose(); _host = null;
             _client?.Dispose(); _client = null;
             _online?.Stop(); _online = null;

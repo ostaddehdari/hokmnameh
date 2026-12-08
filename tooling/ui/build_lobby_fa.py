@@ -215,6 +215,23 @@ BOT_STATUS_LABELS = {
 }
 
 
+REACTION_PREVIEW_LABELS = {
+    "open": "پیش‌نمایش واکنش‌های میز",
+    "close": "بستن پیش‌نمایش واکنش‌ها",
+    "read-only": "فقط پیش‌نمایش؛ ارسال غیرفعال است.",
+    "loading": "در حال دریافت واکنش‌های آماده…",
+    "unavailable": "واکنش‌ها در دسترس نیستند.",
+    "retry": "تلاش دوباره",
+    "phrases": "پیام‌های آماده",
+    "gg": "بازی خوبی بود",
+    "thanks": "ممنون",
+    "congrats": "تبریک",
+    "stickers": "استیکرها",
+    "applause": "دست زدن",
+    "handshake": "دست دادن",
+}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("font", type=Path)
@@ -231,6 +248,7 @@ def main():
     modes.add_argument("--free-room", action="store_true", help="Generate the free room invitation atlas")
     modes.add_argument("--card-backs", action="store_true", help="Generate the card back picker atlas")
     modes.add_argument("--bot-status", action="store_true", help="Generate the bot status atlas")
+    modes.add_argument("--reaction-preview", action="store_true", help="Generate the read-only reaction atlas")
     args = parser.parse_args()
     digest = hashlib.sha256(args.font.read_bytes()).hexdigest()
     if digest != "f635fdbea28f265de395ba83b4b1570dcf2f58d13c65469e61903b1c2d2ae723":
@@ -258,7 +276,9 @@ def main():
         labels, stem = CARD_BACK_LABELS, "CardBackOptionsFa"
     if args.bot_status:
         labels, stem = BOT_STATUS_LABELS, "BotStatusFa"
-    width, height = 1024, (128 if args.profile_hud or args.practice_review else 256 if args.card_backs or args.cut or args.online_connection or args.local_menu else 512 if args.match or args.academy_history or args.behavior_review or args.free_room or args.bot_status else 1024)
+    if args.reaction_preview:
+        labels, stem = REACTION_PREVIEW_LABELS, "ReactionPreviewFa"
+    width, height = 1024, (128 if args.profile_hud or args.practice_review else 256 if args.card_backs or args.cut or args.online_connection or args.local_menu else 512 if args.match or args.academy_history or args.behavior_review or args.free_room or args.bot_status or args.reaction_preview else 1024)
     atlas = Image.new("RGBA", (width, height), (255, 255, 255, 0))
     draw = ImageDraw.Draw(atlas)
     rows = []
