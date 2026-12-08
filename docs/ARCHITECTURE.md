@@ -204,3 +204,15 @@ level. For online seat handover, a stale snapshot shows a synchronizing state
 instead of presenting old bot ownership as current. Leave and reclaim use the
 same authoritative command gates and confirmation workflow. No difficulty,
 replacement rules, timeout, protocol, or backend change.
+
+
+## Unity read-only table reaction preview (S09-W03-T01)
+
+A player may open a bilingual preset preview while waiting in a fresh free
+room. Only that action fetches the public catalog, without a bearer token,
+room code, or player data. The client matches revision v1 and its exact
+five preset IDs and kinds before showing the bundled translations and
+sticker names. Unsupported or unavailable catalogs show an explicit retry
+state, not guesses. These are noninteractive labels; the preview hides
+when play starts. No send command, chat event, text entry, bot trigger,
+or change to the server's disabled delivery policy.
