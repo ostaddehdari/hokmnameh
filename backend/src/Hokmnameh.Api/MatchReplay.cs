@@ -44,7 +44,21 @@ internal sealed record ReplayResultV1(HokmGame Game, long StateVersion, int Clos
 internal static class MatchReplay
 {
     // Dispatch is intentionally closed: old V1 records keep V1 semantics when newer rulesets exist.
-    internal static ReplayResultV1 Rebuild(ReplayBundleV1 bundle)
+    internal static ReplayResultV1 Rebuild(ReplayBundleV1 bundle) => Rebuild(bundle, null);
+
+    // Seat selection is for an internal, trusted caller. No user-facing report
+    // may use this until account-to-seat binding and report ACL are implemented.
+    internal static IReadOnlyList<ReviewedDecisionV1> ObserveFinishedMatch(ReplayBundleV1 bundle, int seat)
+    {
+        if (seat is < 0 or > 3) throw new ArgumentOutOfRangeException(nameof(seat));
+        var collector = new FinishedDecisionCollectorV1(seat);
+        var replay = Rebuild(bundle, collector);
+        if (replay.Game.Phase != GamePhase.Finished)
+            throw new GameRuleException("Decision review requires a finished match");
+        return collector.Finish();
+    }
+
+    private static ReplayResultV1 Rebuild(ReplayBundleV1 bundle, FinishedDecisionCollectorV1? collector)
     {
         if (bundle.FormatId != ReplayBundleV1.Format || bundle.MatchId == Guid.Empty ||
             bundle.Ruleset != ClassicRules.ImmutableId || bundle.AuditSequence != bundle.Events.Count)
@@ -108,6 +122,7 @@ internal static class MatchReplay
                         game.StartRound(game.Round == 0 ? 0 : game.Hakem, prepared);
                     }
                     pendingCut = null;
+                    collector?.BeginRound();
                     break;
                 case "trump-selected":
                 case "trump-fallback":
@@ -115,6 +130,8 @@ internal static class MatchReplay
                     if (e.ActorSeat != game.Hakem || e.PublicValue is not (>= 0 and <= 3) ||
                         (e.Kind == "trump-selected" && abandoned[e.ActorSeat]))
                         throw new GameRuleException("Invalid replay trump");
+                    if (e.Kind == "trump-selected")
+                        collector?.BeforeChoice(game, e, DecisionKindV1.SelectTrump);
                     game.ChooseTrump(e.ActorSeat, e.PublicValue.Value);
                     break;
                 case "deal-initial":
@@ -128,6 +145,8 @@ internal static class MatchReplay
                     if (stagedProgress != 2 || e.ActorSeat != game.Hakem || e.PublicValue is not (>= 0 and <= 3) ||
                         (e.Kind == "trump-staged" && abandoned[e.ActorSeat]))
                         throw new GameRuleException("Invalid staged trump");
+                    if (e.Kind == "trump-staged")
+                        collector?.BeforeChoice(game, e, DecisionKindV1.SelectTrump);
                     game.SelectTrump(e.ActorSeat, e.PublicValue.Value);
                     stagedProgress = 3;
                     break;
@@ -145,7 +164,10 @@ internal static class MatchReplay
                     if (e.ActorSeat != game.Turn || e.PublicValue is not (>= 0 and < 52) ||
                         (e.Kind == "card-played" && abandoned[e.ActorSeat]))
                         throw new GameRuleException("Invalid replay move");
+                    if (e.Kind == "card-played")
+                        collector?.BeforeChoice(game, e, DecisionKindV1.PlayCard);
                     game.Play(e.ActorSeat, e.PublicValue.Value);
+                    collector?.CardRevealed(e.ActorSeat, e.PublicValue.Value);
                     break;
                 case "round-closed":
                     if (e.ActorSeat != -1 || e.PublicValue != game.Round ||
