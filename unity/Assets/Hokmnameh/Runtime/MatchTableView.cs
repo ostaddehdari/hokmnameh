@@ -57,6 +57,8 @@ namespace Hokmnameh.Unity
         private readonly MatchStatusFa _statusFa = new MatchStatusFa();
         private readonly MatchStatusFa _practiceReviewFa = new MatchStatusFa("PracticeReviewFa", 3f);
         private readonly MatchStatusFa _practiceCoverageFa = new MatchStatusFa("PracticeReviewCoverageFa", 3f);
+        private readonly MatchStatusFa _keyboardFa = new MatchStatusFa("PracticeKeyboardFa");
+        private bool _keyboardSelection, _keyboardConfirmHeld;
         private int _selected = -1;
         private TurnStamp _selectionTurn;
         private GUIStyle _plain, _turn, _paper, _redPaper, _cardButton;
@@ -78,7 +80,11 @@ namespace Hokmnameh.Unity
         private static readonly float TableDepth = .65f * Mathf.Cos(TableElevationDegrees * Mathf.Deg2Rad);
         private static readonly float TableForeshortening = Mathf.Sin(TableElevationDegrees * Mathf.Deg2Rad);
 
-        public void ClearSelection() => _selected = -1;
+        public void ClearSelection()
+        {
+            _selected = -1;
+            _keyboardSelection = _keyboardConfirmHeld = false;
+        }
         public void NotePendingCut() => _deal.NotePendingCut();
         public void SuppressMotion() => _deal.SuppressMotion();
 
@@ -185,6 +191,19 @@ namespace Hokmnameh.Unity
             if (TryFa(persian, hint, out var hintCrop))
                 PaintFa(GUILayoutUtility.GetRect(0f, 28f, GUILayout.ExpandWidth(true)), hintCrop, hintStyle.normal.textColor);
             else GUILayout.Label(hint, hintStyle, GUILayout.Height(28));
+            bool keyboardActive = offlinePractice && authorityFresh && playing && wasEnabled &&
+                !_showMotionSettings && !_showPracticeTricks && legal.Length > 0;
+            if (!keyboardActive && _keyboardSelection) ClearSelection();
+            bool keyboardConfirm = false;
+            if (keyboardActive)
+            {
+                keyboardConfirm = UsePracticeCardKeys(legal, stamp);
+                if (persian && _keyboardFa.HasLabel("choose-and-confirm"))
+                    _keyboardFa.TryDraw(GUILayoutUtility.GetRect(0f, 27f, GUILayout.ExpandWidth(true)),
+                        _plain.normal.textColor, "choose-and-confirm");
+                else
+                    GUILayout.Label("Left / Right: select  ·  Enter: confirm", _plain, GUILayout.Height(27));
+            }
             // Reserve room for the scroll bar and gaps. Prefer fewer columns on narrow
             // safe areas, using the same physical hit area for enabled and disabled cards.
             int columns = HandColumns(frame, view.hand.Length);
@@ -204,6 +223,7 @@ namespace Hokmnameh.Unity
                     GUI.enabled = wasEnabled && isLegal;
                     if (GUILayout.Button("", _cardButton, GUILayout.Height(cardHeight), GUILayout.ExpandWidth(true)))
                     {
+                        _keyboardSelection = _keyboardConfirmHeld = false;
                         _selected = card;
                         _selectionTurn = stamp;
                     }
@@ -227,7 +247,7 @@ namespace Hokmnameh.Unity
                 GUI.enabled = wasEnabled && playing && _selected >= 0;
                 string cardLabel = _selected >= 0 ? CardText(_selected) : null;
                 if (ActionButton(persian, "Play selected card", cardLabel == null ? "Play selected card" : "Play " + cardLabel,
-                        49, cardLabel))
+                        49, cardLabel) || keyboardConfirm)
                 {
                     int card = _selected;
                     ClearSelection();
@@ -236,6 +256,46 @@ namespace Hokmnameh.Unity
                 GUI.enabled = wasEnabled;
             }
             if (offlinePractice) DrawPracticeTricks(persian, finished: false);
+        }
+
+        // Practice shortcuts are deliberately separate from LAN and online input.
+        // Arrow keys only select from displayed legal cards. A distinct Enter
+        // down/up pair confirms the highlighted card through the same callback.
+        private bool UsePracticeCardKeys(int[] legal, TurnStamp stamp)
+        {
+            var e = Event.current;
+            if ((e.type != EventType.KeyDown && e.type != EventType.KeyUp) ||
+                e.alt || e.control || e.command || e.shift || GUIUtility.hotControl != 0)
+                return false;
+
+            var key = e.keyCode;
+            if (e.type == EventType.KeyDown && (key == KeyCode.LeftArrow || key == KeyCode.RightArrow))
+            {
+                int index = Array.IndexOf(legal, _selected);
+                int step = key == KeyCode.RightArrow ? 1 : -1;
+                index = index < 0 ? (step > 0 ? 0 : legal.Length - 1) :
+                    (index + step + legal.Length) % legal.Length;
+                _selected = legal[index];
+                _selectionTurn = stamp;
+                _keyboardSelection = true;
+                _keyboardConfirmHeld = false;
+                GUIUtility.keyboardControl = 0;
+                e.Use();
+                return false;
+            }
+            if (!_keyboardSelection) return false;
+            if (key == KeyCode.Escape && e.type == EventType.KeyDown)
+            {
+                ClearSelection();
+                e.Use();
+                return false;
+            }
+            if (key != KeyCode.Return && key != KeyCode.KeypadEnter) return false;
+
+            bool confirm = e.type == EventType.KeyUp && _keyboardConfirmHeld;
+            _keyboardConfirmHeld = e.type == EventType.KeyDown;
+            e.Use();
+            return confirm;
         }
 
         private static int HandColumns(SafeAreaFrame frame, int cardCount)

@@ -48,6 +48,10 @@ LAN_LABELS = {
     "join-start-failed": "شروع اتصال ناموفق بود؛ دوباره تلاش کنید.",
 }
 
+PRACTICE_KEYBOARD_LABELS = {
+    "choose-and-confirm": "کلیدهای چپ و راست: انتخاب کارت، اینتر: تأیید",
+}
+
 DISCOVERY_LABELS = {
     "addresses": "نشانی‌های محلی میزبان در شبکه وای‌فای مشترک",
     "no-address": "نشانی محلی سازگار پیدا نشد.",
@@ -134,7 +138,7 @@ if __name__ == "__main__":
     parser.add_argument("--font", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path(
         "unity/Assets/Hokmnameh/Resources/Hokmnameh"))
-    parser.add_argument("--atlas", choices=("match", "lan", "discovery", "invitation"), default="match")
+    parser.add_argument("--atlas", choices=("match", "lan", "discovery", "invitation", "practice-keyboard"), default="match")
     args = parser.parse_args()
     if args.atlas == "lan":
         build(args.font, args.output, LAN_LABELS, "LanExitFa", font_size=32, dense=True)
@@ -142,5 +146,7 @@ if __name__ == "__main__":
         build(args.font, args.output, DISCOVERY_LABELS, "LanDiscoveryFa", font_size=32, dense=True)
     elif args.atlas == "invitation":
         build(args.font, args.output, INVITATION_LABELS, "LanInvitationFa", font_size=32, dense=True)
+    elif args.atlas == "practice-keyboard":
+        build(args.font, args.output, PRACTICE_KEYBOARD_LABELS, "PracticeKeyboardFa", font_size=32)
     else:
         build(args.font, args.output)
