@@ -478,7 +478,7 @@ namespace Hokmnameh.Unity
                     var room = _online.State.room;
                     if (snapshot.phase == (int)GamePhase.Finished && room?.mode == "practice" &&
                         room.phase == (int)GamePhase.Finished && !string.IsNullOrEmpty(room.id))
-                        DrawFinishedPracticeHistory(room.id);
+                        DrawFinishedOnlinePractice(room.id);
                     DrawOnlineControls(showClock: false);
                 }
                 GUILayout.EndScrollView();
@@ -948,6 +948,28 @@ namespace Hokmnameh.Unity
             if (LanButton("join", "Join room by code", 44, _freeRoomFa)) _online.Join(_inviteCode.Trim());
             GUI.enabled = true;
         }
+        private void DrawFinishedOnlinePractice(string roomId)
+        {
+            var client = _online;
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && client.CanRematchPractice;
+            if (AcademyHistoryButton("rematch", "Play another online practice match", 44))
+                client.RematchPractice(() =>
+                {
+                    _matchTable.Reset();
+                    _cutView.Reset();
+                    _matchScroll = Vector2.zero;
+                });
+            GUI.enabled = enabled;
+
+            if (client.PracticeRematchPending)
+                AcademyHistoryLine("rematch-pending", "Opening a new practice table…");
+            else if (client.PracticeRematchFailed)
+                AcademyHistoryLine("rematch-failed", "Couldn't open a new table. Your result is still available.");
+
+            DrawFinishedPracticeHistory(roomId);
+        }
+
         // A final result can link directly to the player's recorded Academy rounds.
         // The API is account-wide: don't infer per-match XP from the newest row.
         private void DrawFinishedPracticeHistory(string roomId)
