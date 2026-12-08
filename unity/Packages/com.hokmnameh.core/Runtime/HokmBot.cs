@@ -87,11 +87,18 @@ namespace Hokmnameh.Core
             bool partnerAhead = HokmGame.TeamOf(best.seat) == HokmGame.TeamOf(view.yourSeat);
             if (partnerAhead)
             {
-                // Don't waste a winner over partner except to cover a vulnerable trump
-                // with a visible top trump when an opponent still plays after us.
-                if (view.trick.Length == 2 && HokmGame.SuitOf(best.card) == view.trump && UnseenHigher(best.card, known))
+                // Third hand can protect partner's vulnerable winner against the last
+                // opponent. Keep the existing trump cover; cover a side suit only
+                // when this trick wins the round and there is no observed ruff risk.
+                int winningSuit = HokmGame.SuitOf(best.card);
+                int team = HokmGame.TeamOf(view.yourSeat);
+                bool closingTrick = view.tricksWon is { Length: 2 } &&
+                    view.tricksWon[team] == ClassicRules.TricksToWinRound - 1;
+                if (view.trick.Length == 2 && UnseenHigher(best.card, known) &&
+                    (winningSuit == view.trump ||
+                     (closingTrick && !ObservedRuffRisk(view, winningSuit, known))))
                     foreach (int card in legal)
-                        if (HokmGame.SuitOf(card) == view.trump &&
+                        if (HokmGame.SuitOf(card) == winningSuit &&
                             Power(card, view.ledSuit, view.trump) > bestPower && !UnseenHigher(card, known))
                             return card;
                 return Discard(legal, view.trump, known);
