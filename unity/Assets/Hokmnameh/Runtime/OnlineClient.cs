@@ -269,7 +269,7 @@ namespace Hokmnameh.Unity
                     if (profile == null || profile.accountId != _accountId ||
                         string.IsNullOrWhiteSpace(profile.avatarId))
                         throw new FormatException("Profile response is incomplete");
-                    Profile = profile;
+                    ApplyProfileSnapshot(profile);
                     if (!_starterCatalogRequested)
                     {
                         _starterCatalogRequested = true;
@@ -342,6 +342,16 @@ namespace Hokmnameh.Unity
             return seen == 31;
         }
 
+        private void ApplyProfileSnapshot(OnlineProfile incoming)
+        {
+            // Profile reads and saves can complete out of order. Keep the latest
+            // complete snapshot, including the pair used for the next If-Match.
+            var current = Profile;
+            if (current != null && current.accountId == incoming.accountId &&
+                (incoming.version < current.version || incoming.nicknameVersion < current.nicknameVersion)) return;
+            Profile = incoming;
+        }
+
         public void SaveProfile(string nickname, string avatarId, Action onSaved = null,
             Action onFailure = null)
         {
@@ -355,7 +365,7 @@ namespace Hokmnameh.Unity
                     if (profile == null || profile.accountId != _accountId ||
                         string.IsNullOrWhiteSpace(profile.avatarId))
                         throw new FormatException("Profile save response is incomplete");
-                    Profile = profile;
+                    ApplyProfileSnapshot(profile);
                     Status = "Profile saved";
                     onSaved?.Invoke();
                 },
