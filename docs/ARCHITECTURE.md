@@ -315,7 +315,11 @@ break independent of private hand presentation order. Hard training considers
 the last observed complete public trick as a void/ruff-risk signal and
 prefers a controlled non-trump without that observed risk. When the partner
 is winning it avoids discarding a controlled non-trump if an unprotected
-non-trump is legally available. The heuristic is bounded to the acting
+non-trump is legally available. At six won tricks, Hard may cover a partner's
+vulnerable non-trump with the smallest controlled card of that suit when
+only one opponent remains and there is no observed ruff risk. This only uses
+the public trick count and card history; it does not predict a private hand.
+The heuristic is bounded to the acting
 seat's hand, legal options and public cards; it does not infer opponent
 hands or guarantee a win. Rules, rewards and difficulty IDs are unchanged.
 
