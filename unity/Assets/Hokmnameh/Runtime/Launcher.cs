@@ -1062,7 +1062,15 @@ namespace Hokmnameh.Unity
                             System.Globalization.DateTimeStyles.AssumeUniversal, out var completed)) continue;
                     string date = completed.ToLocalTime().ToString("yyyy-MM-dd HH:mm",
                         System.Globalization.CultureInfo.InvariantCulture);
-                    string english = (round.won ? "Won" : "Lost") + "   XP: " + round.xp;
+                    string xpReason = round.xp == 0 ? round.xpState switch
+                    {
+                        "ineligible" => "xp-ineligible",
+                        "not-recorded" => "xp-not-recorded",
+                        _ => null
+                    } : null;
+                    string english = (round.won ? "Won" : "Lost") + "   " +
+                        (xpReason == "xp-ineligible" ? "Not eligible for XP" :
+                         xpReason == "xp-not-recorded" ? "No XP recorded" : "XP: " + round.xp);
                     Rect row = GUILayoutUtility.GetRect(0f, 35f, GUILayout.ExpandWidth(true));
                     if (Event.current.type != EventType.Repaint) continue;
                     if (_lobby?.UsesPersian == true)
@@ -1070,11 +1078,17 @@ namespace Hokmnameh.Unity
                         // The renderer lays tokens out right to left. Reverse the digit
                         // tokens only so values like 120 keep their normal reading order.
                         string xp = round.xp.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                        var parts = new string[2 + xp.Length];
-                        parts[0] = round.won ? "won" : "lost";
-                        parts[1] = "xp";
-                        for (int digit = 0; digit < xp.Length; digit++)
-                            parts[2 + digit] = "d" + xp[xp.Length - 1 - digit];
+                        string[] parts;
+                        if (xpReason != null)
+                            parts = new[] { round.won ? "won" : "lost", xpReason };
+                        else
+                        {
+                            parts = new string[2 + xp.Length];
+                            parts[0] = round.won ? "won" : "lost";
+                            parts[1] = "xp";
+                            for (int digit = 0; digit < xp.Length; digit++)
+                                parts[2 + digit] = "d" + xp[xp.Length - 1 - digit];
+                        }
                         var result = new Rect(row.center.x, row.y, row.width * .5f, row.height);
                         if (_academyHistoryFa.TryDraw(result, _body.normal.textColor, parts))
                         {

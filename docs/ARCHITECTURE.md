@@ -423,3 +423,13 @@ the attempt, cancel returns to the local setup with no retained seat code.
 The diagnostic uses a local transport flag only; it is not transmitted,
 never grants authorization, and does not change handshake, seat validation,
 timeouts, commands or the terminal handling of an already paired guest.
+
+## Academy history XP explanation (S03-W03-T03 / S06-W03-T03)
+
+The existing private round history has an additive XP state. A positive
+ledger entry is recorded; for a zero, the account's authoritative seat
+eligibility distinguishes ineligible from no XP recorded. The result
+does not infer a daily-cap explanation from today's configuration. The
+Persian and English history labels accept the new states and preserve
+the numeric display against older servers. No award, claim, caps, limits,
+ledger mutation, cross-account information or LAN results changed.

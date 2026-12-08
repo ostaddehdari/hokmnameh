@@ -4,7 +4,7 @@ using Npgsql;
 namespace Hokmnameh.Api;
 
 public sealed record AcademyView(long CompletedRounds, long PracticeXp, bool StarterClaimed, int StarterCredit);
-public sealed record AcademyRoundView(DateTimeOffset CompletedAt, bool Won, int Xp);
+public sealed record AcademyRoundView(DateTimeOffset CompletedAt, bool Won, int Xp, string XpState);
 public sealed record AcademyHistoryView(IReadOnlyList<AcademyRoundView> Rounds);
 
 // Eligibility is derived solely from server-recorded round outcomes and participant seat masks.
@@ -41,7 +41,8 @@ public sealed class AcademyProgress(string connectionString)
                 WHERE p.account_id=@account
                 GROUP BY p.match_id HAVING count(*)=1
             )
-            SELECT e.happened_at, p.seat, r.winning_team, coalesce(a.amount,0)
+            SELECT e.happened_at, p.seat, r.winning_team, coalesce(a.amount,0),
+                   (r.eligible_seats::integer & (1 << p.seat::integer)) <> 0 AS was_xp_eligible
             FROM own_practice p
             JOIN round_results_v1 r ON r.match_id=p.match_id
             JOIN match_events_v1 e ON e.match_id=r.match_id AND e.sequence=r.event_sequence
@@ -56,8 +57,13 @@ public sealed class AcademyProgress(string connectionString)
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         var rounds = new List<AcademyRoundView>(20);
         while (await reader.ReadAsync(ct))
+        {
+            int amount = reader.GetInt32(3);
+            // Do not infer a past daily-cap decision from the current policy.
+            string xpState = amount > 0 ? "recorded" : reader.GetBoolean(4) ? "not-recorded" : "ineligible";
             rounds.Add(new AcademyRoundView(reader.GetFieldValue<DateTimeOffset>(0),
-                HokmGame.TeamOf(reader.GetInt16(1)) == reader.GetInt16(2), reader.GetInt32(3)));
+                HokmGame.TeamOf(reader.GetInt16(1)) == reader.GetInt16(2), amount, xpState));
+        }
         return new AcademyHistoryView(rounds.AsReadOnly());
     }
 

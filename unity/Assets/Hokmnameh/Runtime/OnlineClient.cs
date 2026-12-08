@@ -22,7 +22,7 @@ namespace Hokmnameh.Unity
     [Serializable] public sealed class OnlineProfile { public string accountId; public string nickname; public string avatarId; public long version; public long nicknameVersion; }
     [Serializable] public sealed class ProfileUpdate { public string nickname; public string avatarId; }
     [Serializable] public sealed class OnlineAcademy { public long completedRounds; public long practiceXp; public bool starterClaimed; public int starterCredit; }
-    [Serializable] public sealed class OnlineAcademyRound { public string completedAt; public bool won; public int xp; }
+    [Serializable] public sealed class OnlineAcademyRound { public string completedAt; public bool won; public int xp; public string xpState; }
     [Serializable] public sealed class OnlineAcademyHistory { public OnlineAcademyRound[] rounds; }
     [Serializable] public sealed class OnlineProgress { public string accountId; public long xp; public int level; }
     [Serializable] public sealed class OnlineReputation { public int score; public long version; }
