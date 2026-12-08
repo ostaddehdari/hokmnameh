@@ -48,6 +48,7 @@ namespace Hokmnameh.Unity
         private readonly MatchStatusFa _freeRoomFa = new MatchStatusFa("FreeRoomFa", 3f);
         private string _hostIp = "";
         private string _lanJoinCode = "";
+        private bool _showLanSeatCode;
         private readonly CutInteractionController _cutView = new CutInteractionController();
         private bool _confirmLeave;
         private bool _showBehavior;
@@ -203,7 +204,8 @@ namespace Hokmnameh.Unity
                 var candidate = new LanClient();
                 try
                 {
-                    var task = candidate.ConnectAsync(_hostIp, _lanJoinCode);
+                    _showLanSeatCode = false;
+                    var task = candidate.ConnectAsync(AsciiLanDigits(_hostIp), AsciiLanDigits(_lanJoinCode));
                     // Observe a fault without publishing transport exception payloads.
                     // ConnectAndRead reports termination through the normal inbox.
                     task.ContinueWith(t => { if (t.IsFaulted) { _ = t.Exception; } });
@@ -256,6 +258,8 @@ namespace Hokmnameh.Unity
             {
                 LanLine("join-failed", "Could not join the local table", _title, 58);
                 LanLine("check-wifi", "Check the local Wi-Fi and the host's address.", _body);
+                LanLine("router-fallback", "If the hotspot blocks local play, put all phones on one Wi-Fi router.",
+                    _body, atlas: _lanDiscoveryFa);
                 LanLine("ask-code", "Ask the host for your private seat code.", _body);
             }
             if (LanButton("local-options", "Open local play options", 48))
@@ -491,7 +495,7 @@ namespace Hokmnameh.Unity
             if (_lobby != null && LanButton("back-tables", "Back to tables", 48))
             {
                 _lanStart = LanStart.None; _lanMenuError = LanMenuError.None;
-                _lanJoinCode = ""; _showLobbyTools = false; SyncLobby(); return;
+                _lanJoinCode = ""; _showLanSeatCode = false; _showLobbyTools = false; SyncLobby(); return;
             }
             DrawLocalMenu();
             GUILayout.Space(18);
@@ -546,7 +550,12 @@ namespace Hokmnameh.Unity
             LanLine("host-address", "Enter host phone's local IPv4 address", _body);
             _hostIp = GUILayout.TextField(_hostIp, GUILayout.Height(48));
             LanLine("private-seat-code", "Private seat joining code from the host", _body);
-            _lanJoinCode = GUILayout.TextField(_lanJoinCode, GUILayout.Height(48));
+            _lanJoinCode = _showLanSeatCode
+                ? GUILayout.TextField(_lanJoinCode, GUILayout.Height(48))
+                : GUILayout.PasswordField(_lanJoinCode, '•', GUILayout.Height(48));
+            var revealKey = _showLanSeatCode ? "hide-seat-code" : "show-seat-code";
+            if (LanButton(revealKey, _showLanSeatCode ? "Hide private code" : "Show private code", 38, _localMenuFa))
+                _showLanSeatCode = !_showLanSeatCode;
             if (LanButton("join-game", "Join local game", 70))
                 _lanStart = LanStart.Join;
             if (_lanMenuError == LanMenuError.InvalidAddress)
@@ -557,6 +566,24 @@ namespace Hokmnameh.Unity
                 LanLine("join-start-failed", "Could not start connecting. Try again.", _body);
             LanLine("hotspot-hint", "For hotspot: join host Wi-Fi, then enter host gateway IP.", _body);
         }
+        // A Persian or Arabic keyboard may enter decimal digits in either
+        // text field. Translate only those digits before the unchanged parser.
+        private static string AsciiLanDigits(string input)
+        {
+            if (string.IsNullOrEmpty(input)) return input;
+            char[] chars = null;
+            for (int i = 0; i < input.Length; i++)
+            {
+                char c = input[i];
+                int digit = c >= '۰' && c <= '۹' ? c - '۰' :
+                    c >= '٠' && c <= '٩' ? c - '٠' : -1;
+                if (digit < 0) continue;
+                chars ??= input.ToCharArray();
+                chars[i] = (char)('0' + digit);
+            }
+            return chars == null ? input : new string(chars);
+        }
+
         private void DrawOnlineLinkStatus()
         {
             var (key, fallback) = (_online?.Connection ?? OnlineClient.LinkState.NoRoom) switch
@@ -1103,6 +1130,7 @@ namespace Hokmnameh.Unity
         }
         private void ResetAll()
         {
+            _showLanSeatCode = false;
             _openedReactionPreviewRoom = null;
             _host?.Dispose(); _host = null;
             _client?.Dispose(); _client = null;

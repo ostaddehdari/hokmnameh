@@ -216,3 +216,14 @@ sticker names. Unsupported or unavailable catalogs show an explicit retry
 state, not guesses. These are noninteractive labels; the preview hides
 when play starts. No send command, chat event, text entry, bot trigger,
 or change to the server's disabled delivery policy.
+
+
+## Unity local pairing input (S05-W01-T01)
+
+Local join accepts the decimal digits produced by Persian and Arabic keyboards
+in the host IPv4 field and private seat code. The launcher converts only those
+digits before calling the existing local-address and exact-code validators.
+The code is masked by default, reveal is optional and reset on submit or
+leaving the form, and early connection failure points to the shared-router
+fallback if the hotspot isolates devices. This does not change peer pairing,
+permissions, scan for hosts, or send a code outside the existing connection.
