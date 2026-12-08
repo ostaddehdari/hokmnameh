@@ -66,6 +66,24 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     }).Build();
     var accounts = new AuthService(otpConfig);
     var prior = await accounts.CreateGuestAsync(CancellationToken.None);
+    // Model a previously edited guest profile using the isolated CI database.
+    var otpNickname = "Fixture-" + prior.AccountId.ToString("N")[..8];
+    var otpNormalizedNickname = otpNickname.ToLowerInvariant();
+    const long otpNicknameVersion = 17;
+    await using var otpProfileDb = new Npgsql.NpgsqlConnection(otpDb);
+    await otpProfileDb.OpenAsync(CancellationToken.None);
+    await using (var edit = new Npgsql.NpgsqlCommand("""
+        UPDATE profiles SET nickname=@nickname,nickname_normalized=@normalized,
+            nickname_version=@version WHERE account_id=@account
+        """, otpProfileDb))
+    {
+        edit.Parameters.AddWithValue("nickname",otpNickname);
+        edit.Parameters.AddWithValue("normalized",otpNormalizedNickname);
+        edit.Parameters.AddWithValue("version",otpNicknameVersion);
+        edit.Parameters.AddWithValue("account",prior.AccountId);
+        Assert(await edit.ExecuteNonQueryAsync(CancellationToken.None) == 1,
+            "OTP fixture prepares independent edited nickname");
+    }
     var providerCapture = new PatternCaptureHandler();
     using var providerHttp = new HttpClient(providerCapture);
     var sender = new IpPanelPatternSender(providerHttp,otpConfig);
@@ -83,12 +101,26 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     Assert(code.Length == 6 && code != "12345", "production OTP is six random digits");
     var testDevice = Guid.Parse("00000000-0000-4000-8000-000000000123");
     var verified = await otp.VerifyAsync(new DevPhoneVerify(challenge.ChallengeId,challenge.Phone,code),testDevice,CancellationToken.None);
-    Assert(verified.AccountId == prior.AccountId && verified.Nickname == challenge.Phone,
-        "verified phone upgrades the guest account without changing its ID");
+    Assert(verified.AccountId == prior.AccountId && verified.Nickname == otpNickname &&
+        verified.Nickname != challenge.Phone,
+        "verified phone upgrades the same guest without replacing its nickname");
+    await using (var profile = new Npgsql.NpgsqlCommand("""
+        SELECT nickname,nickname_normalized,nickname_version FROM profiles
+        WHERE account_id=@account
+        """, otpProfileDb))
+    {
+        profile.Parameters.AddWithValue("account",prior.AccountId);
+        await using var reader = await profile.ExecuteReaderAsync(CancellationToken.None);
+        Assert(await reader.ReadAsync(CancellationToken.None) &&
+            reader.GetString(0) == otpNickname && reader.GetString(1) == otpNormalizedNickname &&
+            reader.GetInt64(2) == otpNicknameVersion,
+            "OTP verification preserves nickname value, normalized value and ETag version");
+    }
     var identityRequest = new DefaultHttpContext();
     identityRequest.Request.Headers.Authorization = "Bearer " + verified.AccessToken;
-    Assert((await accounts.ValidateAsync(identityRequest.Request,CancellationToken.None))?.AccountId == prior.AccountId,
-        "new phone session resolves to the same account");
+    var otpIdentity = await accounts.ValidateAsync(identityRequest.Request,CancellationToken.None);
+    Assert(otpIdentity is not null && otpIdentity.AccountId == prior.AccountId && otpIdentity.Nickname == otpNickname,
+        "new phone session resolves to the same account and stored nickname");
     var ownSessions = await accounts.ListSessionsAsync(prior.AccountId,identityRequest.Request,CancellationToken.None);
     Assert(ownSessions.Any(x=>x.Current && x.DeviceId == testDevice && x.LastSeenAt != null),
         "device-scoped session records throttled last access");
@@ -98,6 +130,14 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     try { await otp.RequestAsync(challenge.Phone,null,CancellationToken.None);
         throw new Exception("FAILED: cooldown bypass accepted"); }
     catch (DevPhoneException e) when (e.Code == "sms_rate_limited") { }
+    var newOtpChallenge = await otp.RequestAsync("+12025550125",null,CancellationToken.None);
+    using var freshDelivery = JsonDocument.Parse(providerCapture.Body);
+    var newOtpCode = freshDelivery.RootElement.GetProperty("params").GetProperty("verify_code").GetString()!;
+    var newOtpIdentity = await otp.VerifyAsync(
+        new DevPhoneVerify(newOtpChallenge.ChallengeId,newOtpChallenge.Phone,newOtpCode),CancellationToken.None);
+    Assert(newOtpIdentity.AccountId != prior.AccountId && newOtpIdentity.Nickname ==
+        "Guest-" + newOtpIdentity.AccountId.ToString("N")[..8] && newOtpIdentity.Nickname != newOtpChallenge.Phone,
+        "OTP on a fresh account preserves generated nickname instead of exposing phone");
     Console.WriteLine("PASS: mock IPPanel OTP, guest upgrade, fixed-code rejection, replay and cooldown");
 }
 try { DevPhoneAuth.Normalize("12345"); throw new Exception("FAILED: invalid phone accepted"); }
@@ -1212,6 +1252,189 @@ using (var randomSecond = E04Shuffle.CreateRandom(fixtureMatch, 2, ClassicRules.
         behaviorCorrectionDecision, RankedBehaviorCorrectionReason.InvalidEvidence), "ranked behavior rejects self-correction");
 }
 
+
+// S02-W07-T01: preparatory metadata contract for committed round events.
+{
+    var eventMatch = Guid.Parse("02070001-0000-0000-0000-000000000001");
+    var eventId = Guid.Parse("02070001-0000-0000-0000-000000000002");
+    var privateId = Guid.Parse("02070001-0000-0000-0000-000000000003");
+    var eventUtc = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    var eventStart = new MatchEventV1(2, eventId, -1, ClassicRules.ImmutableId, eventUtc,
+        2, "round-started", 1);
+    var eventEnvelope = RoundEventEnvelopeV1.FromCommittedRoundEvent(eventMatch, 1, eventStart);
+    Assert(eventEnvelope.SchemaVersion == 1 && eventEnvelope.MatchId == eventMatch &&
+        eventEnvelope.RoundId == 1 && eventEnvelope.EventId == eventId &&
+        eventEnvelope.Sequence == 2 && eventEnvelope.StateVersion == 2 &&
+        eventEnvelope.Timestamp == eventUtc && eventEnvelope.Timestamp.Offset == TimeSpan.Zero &&
+        eventEnvelope.RulesetVersion == ClassicRules.ImmutableId &&
+        eventEnvelope.Kind == RoundEventKindV1.RoundStarted &&
+        eventEnvelope.Visibility == RoundEventVisibilityV1.Public && eventEnvelope.RecipientSeat is null,
+        "round envelope fixes match, round, stable committed ID, sequence, schema, state and UTC");
+
+    var eventDeal = eventStart with { Kind = "deal-initial",
+        ActionId = Guid.Parse("02070001-0000-0000-0000-000000000004"),
+        Sequence = 3, StateVersion = 3, PublicValue = E04DealPlan.Cursor(0) };
+    var eventPublicDeal = RoundEventEnvelopeV1.FromCommittedRoundEvent(eventMatch, 1, eventDeal);
+    var eventPrivateDeal = eventPublicDeal.CreatePrivateDealMetadata(privateId, 2);
+    Assert(eventPublicDeal.Kind == RoundEventKindV1.DealInitial &&
+        eventPublicDeal.Visibility == RoundEventVisibilityV1.Public && eventPublicDeal.RecipientSeat is null &&
+        eventPrivateDeal.Kind == RoundEventKindV1.InitialPrivate &&
+        eventPrivateDeal.Visibility == RoundEventVisibilityV1.SeatPrivate && eventPrivateDeal.RecipientSeat == 2 &&
+        eventPrivateDeal.EventId == privateId && eventPrivateDeal.Sequence == eventPublicDeal.Sequence &&
+        eventPrivateDeal.StateVersion == eventPublicDeal.StateVersion && eventPrivateDeal.MatchId == eventMatch &&
+        eventPrivateDeal.RoundId == eventPublicDeal.RoundId,
+        "round private metadata binds one seat and a separate delivery ID to committed cursor");
+    var eventRemaining = RoundEventEnvelopeV1.FromCommittedRoundEvent(eventMatch, 1,
+        eventDeal with { Kind = "deal-second", ActionId = Guid.Parse("02070001-0000-0000-0000-000000000005"),
+            Sequence = 5, StateVersion = 5, PublicValue = E04DealPlan.Cursor(1) })
+        .CreatePrivateDealMetadata(Guid.Parse("02070001-0000-0000-0000-000000000006"), 0);
+    Assert(eventRemaining.Visibility == RoundEventVisibilityV1.SeatPrivate &&
+        eventRemaining.Kind == RoundEventKindV1.RemainingPrivate && eventRemaining.RecipientSeat == 0,
+        "round remaining packet metadata cannot become broadcast metadata");
+    var eventJson = JsonSerializer.Serialize(eventPrivateDeal);
+    using (var eventJsonDoc = JsonDocument.Parse(eventJson))
+        Assert(eventJsonDoc.RootElement.EnumerateObject().Select(p => p.Name).ToHashSet().SetEquals(new[] {
+            "SchemaVersion", "MatchId", "RoundId", "EventId", "Sequence", "StateVersion",
+            "RulesetVersion", "Timestamp", "Kind", "Visibility", "RecipientSeat" }),
+            "round envelope exposes only fixed metadata and no raw payload or private evidence");
+    void ExpectEnvelopeArgument(Action action, string name)
+    {
+        try { action(); throw new Exception("FAILED: " + name); }
+        catch (ArgumentException) { Console.WriteLine("PASS: " + name); }
+    }
+    ExpectEnvelopeArgument(() => RoundEventEnvelopeV1.FromCommittedRoundEvent(Guid.Empty, 1, eventStart),
+        "round envelope rejects missing match");
+    ExpectEnvelopeArgument(() => RoundEventEnvelopeV1.FromCommittedRoundEvent(eventMatch, 0, eventStart),
+        "round envelope rejects missing round");
+    ExpectEnvelopeArgument(() => RoundEventEnvelopeV1.FromCommittedRoundEvent(eventMatch, 2, eventStart),
+        "round envelope rejects mismatched authoritative boundary");
+    ExpectEnvelopeArgument(() => RoundEventEnvelopeV1.FromCommittedRoundEvent(eventMatch, 1,
+        eventStart with { ActionId = Guid.Empty }), "round envelope rejects missing ID");
+    ExpectEnvelopeArgument(() => RoundEventEnvelopeV1.FromCommittedRoundEvent(eventMatch, 1,
+        eventStart with { Sequence = 0, StateVersion = 0 }), "round envelope rejects nonpositive sequence");
+    ExpectEnvelopeArgument(() => RoundEventEnvelopeV1.FromCommittedRoundEvent(eventMatch, 1,
+        eventStart with { StateVersion = 1 }), "round envelope rejects stale state version");
+    ExpectEnvelopeArgument(() => RoundEventEnvelopeV1.FromCommittedRoundEvent(eventMatch, 1,
+        eventStart with { Timestamp = eventUtc.ToOffset(TimeSpan.FromHours(1)) }), "round envelope rejects non-UTC timestamp");
+    ExpectEnvelopeArgument(() => RoundEventEnvelopeV1.FromCommittedRoundEvent(eventMatch, 1,
+        eventStart with { RulesetVersion = "unapproved" }), "round envelope rejects unknown ruleset");
+    ExpectEnvelopeArgument(() => RoundEventEnvelopeV1.FromCommittedRoundEvent(eventMatch, 1,
+        eventStart with { Kind = "INIT_PRIVATE" }), "round envelope rejects unknown/private input as public");
+    ExpectEnvelopeArgument(() => RoundEventEnvelopeV1.FromCommittedRoundEvent(eventMatch, 1,
+        eventDeal with { PublicValue = 52 }), "round envelope rejects wrong committed packet cursor");
+    ExpectEnvelopeArgument(() => eventPublicDeal.CreatePrivateDealMetadata(privateId, 4),
+        "round envelope rejects invalid private recipient");
+    ExpectEnvelopeArgument(() => eventPublicDeal.CreatePrivateDealMetadata(eventPublicDeal.EventId, 1),
+        "round envelope rejects ID shared with public event");
+    ExpectEnvelopeArgument(() => eventPrivateDeal.CreatePrivateDealMetadata(Guid.Parse("02070001-0000-0000-0000-000000000007"), 1),
+        "round envelope cannot repurpose private metadata for another seat");
+    try
+    {
+        eventEnvelope.CreatePrivateDealMetadata(privateId, 1);
+        throw new Exception("FAILED: round private metadata requires a packet");
+    }
+    catch (InvalidOperationException) { Console.WriteLine("PASS: round private metadata requires a packet"); }
+}
+
+// S02-W08-T01: existing V1 encrypted proof envelope compatibility and fail-closed metadata.
+{
+    var auditEnvelopeMatch = Guid.Parse("8d692a1b-86fb-49a4-8e52-98fa26c8ad41");
+    var auditEnvelopeOther = Guid.Parse("8d692a1b-86fb-49a4-8e52-98fa26c8ad42");
+    var auditEnvelopeCommitment = new string('a', 64);
+    var auditEnvelopeProofAad = PostgresMatchStore.AssociatedData(auditEnvelopeMatch, 2, auditEnvelopeCommitment);
+    var auditEnvelopeCheckpoint = new RoomCheckpointV1(auditEnvelopeMatch, 17, "8D692A1B", "practice", true,
+        new Guid?[] { auditEnvelopeOther, null, null, null }, DateTimeOffset.UnixEpoch, 2, true);
+    var auditEnvelopePendingAad = PostgresMatchStore.PendingAssociatedData(auditEnvelopeCheckpoint, auditEnvelopeCommitment);
+    Assert(Encoding.UTF8.GetString(auditEnvelopeProofAad) ==
+        $"HOKM-E04-PROOF-v1\0{auditEnvelopeMatch:N}:2:{auditEnvelopeCommitment}" &&
+        Encoding.UTF8.GetString(auditEnvelopePendingAad) ==
+        $"HOKM-E04-PENDING-v1\0{auditEnvelopeMatch:N}:2:17:{auditEnvelopeCommitment}",
+        "round secret associated data remains byte-compatible with stored v1 proofs");
+    foreach (var auditEnvelopeBadCommitment in new[] { "", new string('a', 63), new string('A', 64), new string('z', 64) })
+    {
+        AssertRuleError(() => PostgresMatchStore.AssociatedData(auditEnvelopeMatch, 2, auditEnvelopeBadCommitment),
+            "round proof rejects noncanonical commitment before decrypt");
+        AssertRuleError(() => PostgresMatchStore.PendingAssociatedData(auditEnvelopeCheckpoint, auditEnvelopeBadCommitment),
+            "pending proof rejects noncanonical commitment before decrypt");
+    }
+    AssertRuleError(() => PostgresMatchStore.AssociatedData(Guid.Empty, 2, auditEnvelopeCommitment), "round proof rejects empty match");
+    AssertRuleError(() => PostgresMatchStore.AssociatedData(auditEnvelopeMatch, 0, auditEnvelopeCommitment), "round proof rejects zero round");
+    AssertRuleError(() => PostgresMatchStore.AssociatedData(auditEnvelopeMatch, ulong.MaxValue, auditEnvelopeCommitment), "round proof rejects unpersistable round");
+    AssertRuleError(() => PostgresMatchStore.PendingAssociatedData(auditEnvelopeCheckpoint with { StateVersion = -1 }, auditEnvelopeCommitment), "pending proof rejects invalid state version");
+    AssertRuleError(() => PostgresMatchStore.PendingAssociatedData(auditEnvelopeCheckpoint with { PendingRound = null }, auditEnvelopeCommitment), "pending proof rejects absent round");
+    AssertRuleError(() => PostgresMatchStore.PendingAssociatedData(auditEnvelopeCheckpoint with { RequiresCut = false }, auditEnvelopeCommitment), "pending proof requires cut context");
+    PostgresMatchStore.ValidateProofMetadata(E04Shuffle.AlgorithmId, 1);
+    PostgresMatchStore.ValidateProofMetadata(E04Shuffle.AlgorithmId, 51);
+    AssertRuleError(() => PostgresMatchStore.ValidateProofMetadata("unknown", 1), "round proof rejects unknown shuffle algorithm");
+    AssertRuleError(() => PostgresMatchStore.ValidateProofMetadata(E04Shuffle.AlgorithmId, 0), "round proof rejects invalid cut");
+    AssertRuleError(() => PostgresMatchStore.ValidateEncryptedEnvelope(new byte[11], new byte[48], new byte[16]), "round proof rejects malformed nonce size");
+    AssertRuleError(() => PostgresMatchStore.ValidateEncryptedEnvelope(new byte[12], new byte[49], new byte[16]), "round proof rejects malformed ciphertext size");
+    AssertRuleError(() => PostgresMatchStore.ValidateEncryptedEnvelope(new byte[12], new byte[48], new byte[15]), "round proof rejects malformed tag size");
+
+    // Synthetic fixture only, no production key, secret, database or service.
+    var auditEnvelopePlain = new byte[48];
+    var auditEnvelopeOpened = new byte[48];
+    var auditEnvelopeNonce = new byte[12];
+    var auditEnvelopeCipher = new byte[48];
+    var auditEnvelopeTag = new byte[16];
+    var auditEnvelopeKey = new byte[32];
+    using var auditEnvelopeAes = new AesGcm(auditEnvelopeKey, 16);
+    PostgresMatchStore.ValidateEncryptedEnvelope(auditEnvelopeNonce, auditEnvelopeCipher, auditEnvelopeTag);
+    auditEnvelopeAes.Encrypt(auditEnvelopeNonce, auditEnvelopePlain, auditEnvelopeCipher, auditEnvelopeTag, auditEnvelopePendingAad);
+    auditEnvelopeAes.Decrypt(auditEnvelopeNonce, auditEnvelopeCipher, auditEnvelopeTag, auditEnvelopeOpened, auditEnvelopePendingAad);
+    Assert(auditEnvelopeOpened.SequenceEqual(auditEnvelopePlain), "round secret opens only with matching pending context");
+    foreach (var auditEnvelopeWrongContext in new[] {
+        auditEnvelopeProofAad,
+        PostgresMatchStore.PendingAssociatedData(auditEnvelopeCheckpoint with { MatchId = auditEnvelopeOther }, auditEnvelopeCommitment),
+        PostgresMatchStore.PendingAssociatedData(auditEnvelopeCheckpoint with { PendingRound = 3 }, auditEnvelopeCommitment),
+        PostgresMatchStore.PendingAssociatedData(auditEnvelopeCheckpoint with { StateVersion = 18 }, auditEnvelopeCommitment),
+        PostgresMatchStore.PendingAssociatedData(auditEnvelopeCheckpoint, new string('b', 64)) })
+    {
+        bool auditEnvelopeRejected = false;
+        try { auditEnvelopeAes.Decrypt(auditEnvelopeNonce, auditEnvelopeCipher, auditEnvelopeTag, auditEnvelopeOpened, auditEnvelopeWrongContext); }
+        catch (CryptographicException) { auditEnvelopeRejected = true; }
+        Assert(auditEnvelopeRejected, "round secret rejects wrong purpose, match, round, cursor or commitment");
+    }
+}
+
+// S03-W02-T03: responsive profile presentation retains both independent stats.
+{
+    foreach (float hudWidth in new[] { 280f, 319f, 504f, 519f, 520f, 720f })
+    foreach (bool hudRtl in new[] { false, true })
+    foreach (bool hasLevel in new[] { false, true })
+    foreach (bool hasReputation in new[] { false, true })
+    {
+        var responsiveHud=ProfileHudLayout.CreateResponsive(hudWidth,hudRtl,hasLevel,hasReputation);
+        var hudVisible=new List<HudRect> { responsiveHud.Avatar,responsiveHud.Name };
+        if (hasLevel) hudVisible.Add(responsiveHud.Level);
+        if (hasReputation) hudVisible.Add(responsiveHud.Reputation);
+        Assert(hudVisible.All(r => r.X >= 0 && r.Y >= 0 && r.Width > 0 && r.Height > 0 &&
+            r.X+r.Width <= hudWidth && r.Y+r.Height <= 68), "responsive HUD keeps each visible badge inside the header");
+        for (int i=0;i<hudVisible.Count;i++)
+        for (int j=i+1;j<hudVisible.Count;j++)
+        {
+            var a=hudVisible[i]; var b=hudVisible[j];
+            Assert(a.X+a.Width <= b.X || b.X+b.Width <= a.X ||
+                a.Y+a.Height <= b.Y || b.Y+b.Height <= a.Y, "responsive HUD badges do not overlap");
+        }
+        Assert(hudRtl ? responsiveHud.Avatar.X > responsiveHud.Name.X :
+            responsiveHud.Avatar.X < responsiveHud.Name.X, "responsive HUD preserves reading direction");
+        Assert((responsiveHud.Level.Width > 0) == hasLevel &&
+            (responsiveHud.Reputation.Width > 0) == hasReputation, "unknown stats never render a fabricated value");
+        if (hasLevel && hasReputation && hudWidth < 520)
+            Assert(responsiveHud.Name.Width >= 116 && responsiveHud.Level.X == responsiveHud.Reputation.X &&
+                responsiveHud.Level.Y < responsiveHud.Reputation.Y, "compact HUD widens name and stacks separate stats");
+    }
+    Assert(ProfileHudText.FitNickname("آزمایش حکم",true,_ => true) == "آزمایش حکم" &&
+        ProfileHudText.FitNickname("Ali",false,_ => true) == "Ali",
+        "HUD preserves complete nickname when it fits");
+    Assert(ProfileHudText.FitNickname("A\u0301BC",false,s => s.Length <= 3) == "A\u0301\u2026" &&
+        ProfileHudText.FitNickname("\ud83d\ude00BC",false,s => s.Length <= 3) == "\ud83d\ude00\u2026",
+        "HUD ellipsis preserves combining and surrogate pairs");
+    Assert(ProfileHudText.FitNickname("نام بلند",true,s => s.Length <= 4) == "نام\u2026" &&
+        ProfileHudText.FitNickname("Long",false,_ => false) == "",
+        "HUD truncates logical name without reversal or out-of-bounds text");
+}
 
 Console.WriteLine("All core smoke tests passed");
 

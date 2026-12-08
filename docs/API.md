@@ -34,7 +34,7 @@ of server deployment or production readiness.
 ### Player phone OTP (production API)
 
 - `POST /api/v1/identity/phone/request` accepts `{ "phone": "09123456789" }` and optional existing guest Bearer. It returns a five-minute `challengeId`, normalized phone and expiry; no code is returned. IPPanel pattern settings come from the protected admin dashboard or, if no dashboard row exists, server environment. Missing provider settings return 503.
-- `POST /api/v1/identity/phone/verify` accepts `{ "challengeId": "...", "phone": "+989123456789", "code": "<six digits>" }`. A successful one-time challenge keeps the same account ID, profile and XP, marks the phone verified and issues a new bearer session. `12345` is never accepted as a production code.
+- `POST /api/v1/identity/phone/verify` accepts `{ "challengeId": "...", "phone": "+989123456789", "code": "<six digits>" }`. A successful one-time challenge keeps the same account ID, profile and XP, marks the phone verified and issues a new bearer session. Verification returns the existing nickname and does not modify its normalized value or version; newly generated profiles retain their Guest-* label instead of copying the login phone into the nickname. `12345` is never accepted as a production code.
 - Challenge digests use a server-keyed HMAC; attempts stop at five, new requests invalidate previous challenges, a phone has a 60-second cooldown plus five/hour and 20/day caps, and IP request/verify limits apply. An optional client-generated `X-Hokm-Device-Id` UUID is recorded with new sessions. Provider success is only a send acceptance, not proof of handset receipt. See `docs/operations/PLAYER_OTP.md`.
 
 ### Local development phone simulation
