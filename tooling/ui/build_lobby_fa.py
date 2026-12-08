@@ -92,6 +92,8 @@ MATCH_MOTION_LABELS = {
 
 
 ACADEMY_HISTORY_LABELS = {
+    "xp-ineligible": "مشمول تجربه نبود",
+    "xp-not-recorded": "تجربه‌ای ثبت نشد",
     "observed-only": "فقط دست‌های دیده‌شده روی این دستگاه",
     "rematch": "تمرین آنلاین دوباره",
     "rematch-pending": "در حال باز کردن میز تمرین تازه…",
@@ -288,10 +290,11 @@ def main():
     atlas = Image.new("RGBA", (width, height), (255, 255, 255, 0))
     draw = ImageDraw.Draw(atlas)
     rows = []
-    cells = [(key, label, i % 3 * 336 + 8, i // 3 * 68 + 8, 320, 55, 52)
+    row_step = 63 if args.academy_history else 68
+    cells = [(key, label, i % 3 * 336 + 8, i // 3 * row_step + 8, 320, 55, 52)
              for i, (key, label) in enumerate(labels.items())]
     if args.academy_history or args.cut or args.online_connection or args.profile_hud or args.free_room:
-        digits_top = ((len(labels) + 2) // 3) * 68 + 8
+        digits_top = ((len(labels) + 2) // 3) * row_step + 8
         cells.extend((f"d{i}", digit, i * 64 + 8, digits_top, 56, 49, 42)
                      for i, digit in enumerate(PERSIAN_DIGITS))
     if args.behavior_review:
