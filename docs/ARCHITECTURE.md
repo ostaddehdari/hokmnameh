@@ -356,3 +356,17 @@ the same callback as the on-screen button. Escape clears the selection. A
 turn or legality change clears the armed action. Motion settings and review
 suspend the shortcuts. The Persian and English hints use the existing light
 presentation path; no authority, LAN or online behavior changes.
+
+## Post-match trump baseline (S11-W02-T02)
+
+The versioned decision observation includes the two public match scores as they
+stood before the choice. The research model conditions only on the hakem's five
+cards and those scores. It completes 128 independent synthetic deals and uses
+the same hypothetical deals for all four suits. It simulates the match with
+the shared 5+4+4 deal order, Classic scoring and next-hakem rule. Subsequent
+hakems choose using only their synthetic initial five; the common card
+baseline plays lowest legal rank. Estimates and per-option Wilson intervals
+describe that policy, not calibrated match odds or player ability. The
+finished replay is the only collector, and actual future deals, choices,
+outcome and seeds are not used in the model. No live or public report, storage,
+endpoint or UI is enabled by this change.
