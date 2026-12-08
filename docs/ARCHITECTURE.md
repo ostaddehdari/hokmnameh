@@ -174,3 +174,12 @@ recorded winning card won a displayed trick: highest trump, or highest card in
 the led suit. The controller retains only the four observed public plays, the
 recorded winner, and the trump for that round. Unobserved tricks stay gaps.
 No in-progress hints, hidden-hand inference, account XP or rule changes.
+
+## Unity free-room waiting lobby (S06-W02-T01)
+
+A fresh, unstarted free room shows the server's joined-seat count and
+the existing invitation code in Persian or English. Copy is player-triggered
+and includes only the invite code; the app does not send an invitation or
+copy a credential. The panel is hidden on stale state, after start, and in
+practice. The same join API accepts a pasted room code after trimming
+surrounding spaces. No rank, room authorization, route or server changes.

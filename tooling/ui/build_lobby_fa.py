@@ -172,6 +172,20 @@ PRACTICE_REVIEW_LABELS = {
 }
 
 
+FREE_ROOM_LABELS = {
+    "free-title": "بازی آزاد؛ منتظر بازیکنان",
+    "players": "بازیکنان:",
+    "of": "از",
+    "code-title": "کد میز را به دوستانتان بدهید.",
+    "copy": "کپی کد میز",
+    "copied": "کد میز کپی شد",
+    "create": "ساخت میز آزاد",
+    "create-cut": "ساخت میز آزاد با برش",
+    "join-title": "کد میز دوستتان را وارد کنید.",
+    "join": "پیوستن با کد میز",
+}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("font", type=Path)
@@ -185,6 +199,7 @@ def main():
     modes.add_argument("--behavior-review", action="store_true", help="Generate the behavior review atlas")
     modes.add_argument("--local-menu", action="store_true", help="Generate the local play menu atlas")
     modes.add_argument("--practice-review", action="store_true", help="Generate the practice review atlas")
+    modes.add_argument("--free-room", action="store_true", help="Generate the free room invitation atlas")
     args = parser.parse_args()
     digest = hashlib.sha256(args.font.read_bytes()).hexdigest()
     if digest != "f635fdbea28f265de395ba83b4b1570dcf2f58d13c65469e61903b1c2d2ae723":
@@ -206,13 +221,15 @@ def main():
         labels, stem = LOCAL_MENU_LABELS, "LocalMenuFa"
     if args.practice_review:
         labels, stem = PRACTICE_REVIEW_LABELS, "PracticeReviewFa"
-    width, height = 1024, (128 if args.profile_hud or args.practice_review else 256 if args.cut or args.online_connection or args.local_menu else 512 if args.match or args.academy_history or args.behavior_review else 1024)
+    if args.free_room:
+        labels, stem = FREE_ROOM_LABELS, "FreeRoomFa"
+    width, height = 1024, (128 if args.profile_hud or args.practice_review else 256 if args.cut or args.online_connection or args.local_menu else 512 if args.match or args.academy_history or args.behavior_review or args.free_room else 1024)
     atlas = Image.new("RGBA", (width, height), (255, 255, 255, 0))
     draw = ImageDraw.Draw(atlas)
     rows = []
     cells = [(key, label, i % 3 * 336 + 8, i // 3 * 68 + 8, 320, 55, 52)
              for i, (key, label) in enumerate(labels.items())]
-    if args.academy_history or args.cut or args.online_connection or args.profile_hud:
+    if args.academy_history or args.cut or args.online_connection or args.profile_hud or args.free_room:
         digits_top = ((len(labels) + 2) // 3) * 68 + 8
         cells.extend((f"d{i}", digit, i * 64 + 8, digits_top, 56, 49, 42)
                      for i, digit in enumerate(PERSIAN_DIGITS))

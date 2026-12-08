@@ -39,6 +39,9 @@ namespace Hokmnameh.Unity
         private string _phoneNumber = "";
         private string _verificationCode = "";
         private string _inviteCode = "";
+        private string _lastCopiedRoomId;
+        private float _copiedRoomUntil;
+        private readonly MatchStatusFa _freeRoomFa = new MatchStatusFa("FreeRoomFa", 3f);
         private string _hostIp = "";
         private string _lanJoinCode = "";
         private readonly CutInteractionController _cutView = new CutInteractionController();
@@ -583,6 +586,33 @@ namespace Hokmnameh.Unity
             GUI.Label(area, (cut ? "Cut time" : "Turn time") + " (approx.): " + digits + " s", _body);
         }
 
+        private bool HasFreshFreeLobby(OnlineRoom room) =>
+            room != null && room.mode == "free" && !room.started && room.playerCount is >= 1 and < 4 &&
+            !string.IsNullOrEmpty(room.id) && !string.IsNullOrEmpty(room.code) &&
+            room.code == _online.InviteCode && !_online.AwaitingRoomState;
+
+        private void DrawFreeLobby(OnlineRoom room)
+        {
+            LanLine("free-title", "Free play · Waiting for players", _title, 48, _freeRoomFa);
+            var position = GUILayoutUtility.GetRect(0f, 35f, GUILayout.ExpandWidth(true));
+            if (Event.current.type == EventType.Repaint)
+            {
+                string count = room.playerCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (!(_lobby?.UsesPersian == true && _freeRoomFa.TryDraw(position, _body.normal.textColor,
+                    "players", "d" + count, "of", "d4")))
+                    GUI.Label(position, count + " of 4 players joined", _body);
+            }
+            LanLine("code-title", "Share this room code with your friends", _body, atlas: _freeRoomFa);
+            GUILayout.Label(room.code, _title);
+            bool copied = _lastCopiedRoomId == room.id && Time.unscaledTime < _copiedRoomUntil;
+            if (LanButton(copied ? "copied" : "copy", copied ? "Room code copied" : "Copy room code", 46, _freeRoomFa))
+            {
+                GUIUtility.systemCopyBuffer = room.code;
+                _lastCopiedRoomId = room.id;
+                _copiedRoomUntil = Time.unscaledTime + 2.5f;
+            }
+        }
+
         private void DrawOnlineControls(bool showClock = true)
         {
             GUILayout.Label(_online?.Status ?? "Offline", _body);
@@ -593,8 +623,9 @@ namespace Hokmnameh.Unity
                     DrawOnlineLinkStatus();
                     DrawOnlineClock();
                 }
-                GUILayout.Label("Room: " + _online.InviteCode, _body);
                 var room = _online.State?.room;
+                if (HasFreshFreeLobby(room)) DrawFreeLobby(room);
+                else GUILayout.Label("Room: " + _online.InviteCode, _body);
                 if (room?.started == true && room.phase != (int)GamePhase.Finished)
                 {
                     var priorEnabled = GUI.enabled;
@@ -724,17 +755,18 @@ namespace Hokmnameh.Unity
             _practiceDifficulty = GUILayout.Toolbar(_practiceDifficulty, PracticeLevels, GUILayout.Height(44));
             GUILayout.BeginHorizontal();
             GUI.enabled = profile != null;
-            if (GUILayout.Button("Create free room", GUILayout.Height(44))) _online.CreateRoom(false);
+            if (LanButton("create", "Create free room", 44, _freeRoomFa)) _online.CreateRoom(false);
             if (GUILayout.Button("Start bot practice", GUILayout.Height(44)) && profile != null)
                 _online.StartPractice(_nickname, _avatarEdited ? StarterAvatarCatalog.Id(_avatarChoice) : profile.avatarId, _practiceDifficulty);
             GUI.enabled = true;
             GUILayout.EndHorizontal();
             GUI.enabled = profile != null;
-            if (GUILayout.Button("Create free room with cut (E-04)", GUILayout.Height(44))) _online.CreateRoom(false, true);
+            if (LanButton("create-cut", "Create free room with cut (E-04)", 44, _freeRoomFa)) _online.CreateRoom(false, true);
             GUI.enabled = true;
+            LanLine("join-title", "Enter your friend's room code", _body, atlas: _freeRoomFa);
             _inviteCode = GUILayout.TextField(_inviteCode, GUILayout.Height(44));
-            GUI.enabled = profile != null;
-            if (GUILayout.Button("Join room by code", GUILayout.Height(44))) _online.Join(_inviteCode);
+            GUI.enabled = profile != null && !string.IsNullOrWhiteSpace(_inviteCode);
+            if (LanButton("join", "Join room by code", 44, _freeRoomFa)) _online.Join(_inviteCode.Trim());
             GUI.enabled = true;
         }
         // A final result can link directly to the player's recorded Academy rounds.
@@ -965,7 +997,8 @@ namespace Hokmnameh.Unity
             {
                 _matchTable.ClearSelection();
                 if (!authorityFresh) _matchTable.SuppressMotion();
-                if (!online || (_online?.State?.room != null && !_online.AwaitingRoomState))
+                if (!online || (_online?.State?.room != null && !_online.AwaitingRoomState &&
+                    !HasFreshFreeLobby(_online.State.room)))
                     GUILayout.Label(online && _online.IsCutPending ? "Waiting for the cut..." :
                         "Waiting for all four players...", _body);
                 return;
@@ -1026,6 +1059,8 @@ namespace Hokmnameh.Unity
             _seenNicknameVersion = 0;
             _avatarEdited = false;
             _matchScroll = Vector2.zero; _matchTable.Reset();
+            _lastCopiedRoomId = null;
+            _copiedRoomUntil = 0f;
             _showAdditionalOptions = false;
             _showLobbyTools = false; _lobby?.OpenHome(); SyncLobby();
         }
