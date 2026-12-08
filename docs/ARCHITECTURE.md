@@ -227,3 +227,16 @@ The code is masked by default, reveal is optional and reset on submit or
 leaving the form, and early connection failure points to the shared-router
 fallback if the hotspot isolates devices. This does not change peer pairing,
 permissions, scan for hosts, or send a code outside the existing connection.
+
+## Internal ranked rating history contract (S07-W02-T02)
+
+The versioned quarter policy now has a matching, immutable rating receipt
+shape for one already-adjudicated ranked match. It accepts a canonical
+calendar window assigned by the trusted caller, the policy version, and
+four distinct players' before/after cups. It does not choose which season
+owns a cross-quarter result or compute cup amounts. An exact whole-batch
+retry is distinct from a partial batch, an altered result ID, or conflicting
+cup or policy data. The future database adapter must read by match across
+seasons and commit all four history rows and ladder changes atomically
+under the same concurrency guard. This change adds no database tables,
+result writer, public ranked route, reward, or production activation.
