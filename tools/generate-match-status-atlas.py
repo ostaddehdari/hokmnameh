@@ -67,10 +67,17 @@ INVITATION_LABELS = {
     "loaded": "دعوت آماده است؛ نشانی را بررسی کنید و سپس بپیوندید.",
     "invalid": "دعوت محلی نامعتبر است؛ می‌توانید دستی وارد کنید.",
     "clipboard": "حافظه کپی در دسترس نیست؛ اطلاعات را دستی وارد کنید.",
+    "connecting": "در حال اتصال به میزبان…",
 }
-for seat, digit in enumerate("۱۲۳", 1):
+for seat, digit in enumerate("۲۳۴", 1):
     INVITATION_LABELS[f"copy-code-{seat}"] = f"کپی کد صندلی {digit}"
     INVITATION_LABELS[f"copy-invite-{seat}"] = f"کپی دعوت صندلی {digit}"
+    INVITATION_LABELS[f"your-seat-{seat}"] = f"صندلی شما در میز: {digit}"
+    INVITATION_LABELS[f"waiting-{seat}"] = f"صندلی {digit}: منتظر بازیکن"
+    INVITATION_LABELS[f"paired-{seat}"] = f"صندلی {digit}: بازیکن متصل است"
+for seat, digit in enumerate("۱۲۳۴"):
+    INVITATION_LABELS[f"cut-seat-{seat}"] = f"بازیکن صندلی {digit} کارت‌ها را می‌بُرد."
+    INVITATION_LABELS[f"players-{seat + 1}"] = f"بازیکنان متصل: {digit} از ۴"
 
 def build(font_path: Path, output: Path, labels=LABELS, basename="MatchStatusFa", font_size=40, dense=False) -> None:
     if not features.check("raqm"):

@@ -69,6 +69,10 @@ namespace Hokmnameh.Unity
         }
         public string JoinCodesLabel => "Seat 1: " + GetJoinCode(1) + "\nSeat 2: " + GetJoinCode(2) + "\nSeat 3: " + GetJoinCode(3);
 
+        // Read on the Unity main thread, like Register and Disconnect. A closing
+        // peer holds its slot until Disconnect removes it from the table.
+        internal bool IsGuestSeatPaired(int seat) => _peers.ContainsKey(seat);
+
         public void Start()
         {
             if (_disposed || _listener != null) throw new InvalidOperationException("Host already started or closed");

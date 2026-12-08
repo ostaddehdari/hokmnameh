@@ -429,12 +429,21 @@ namespace Hokmnameh.Unity
                     else ResetAll();
                 }
                 _matchScroll = GUILayout.BeginScrollView(_matchScroll);
-                if (_mode == Mode.Client) GUILayout.Label(_client?.Status + " | Seat " + _client?.Seat, _body);
+                if (_mode == Mode.Client && _client is { } guest)
+                {
+                    if (guest.Seat is >= 1 and <= 3)
+                        LanLine("your-seat-" + guest.Seat, "Your table seat: " + (guest.Seat + 1), _body,
+                            atlas: _lanInviteFa);
+                    else
+                        LanLine("connecting", "Connecting to the host…", _body, atlas: _lanInviteFa);
+                }
                 if (_mode == Mode.Host)
                 {
-                    GUILayout.Label(_host?.Status ?? "Local table", _body);
                     if (_host != null && _host.Game.Round == 0 && _host.CutSeat < 0)
                     {
+                        int players = _host.ConnectedPlayers;
+                        LanLine("players-" + players, "Players connected: " + players + " of 4", _body,
+                            atlas: _lanInviteFa);
                         DrawLanHostAddresses();
                         DrawLanPrivateInvitations();
                     }
@@ -482,7 +491,8 @@ namespace Hokmnameh.Unity
         {
             var localSeat = _mode == Mode.Host ? 0 : _client?.Seat ?? -1;
             var commitment = _mode == Mode.Host ? _host?.CutCommitment : _client?.CutCommitment;
-            GUILayout.Label("Seat " + cutSeat + " cuts before the cards are dealt.", _body);
+            LanLine("cut-seat-" + cutSeat, "Table seat " + (cutSeat + 1) + " cuts before the deal.", _body,
+                atlas: _lanInviteFa);
             if (!string.IsNullOrEmpty(commitment))
                 GUILayout.Label("Round commitment: " + commitment.Substring(0, Math.Min(12, commitment.Length)), _body);
             bool canCut = _mode == Mode.Host ? _host?.CanCut == true : _client?.CanCut == true;
@@ -599,11 +609,18 @@ namespace Hokmnameh.Unity
             LanLine("choose-first", "Select a host address above to copy a complete invitation.", _body, atlas: _lanInviteFa);
             for (int seat = 1; seat <= 3; seat++)
             {
-                if (LanButton("copy-code-" + seat, "Copy seat " + seat + " code", 44, _lanInviteFa))
-                    CopyLanText(_host.GetJoinCode(seat));
+                int tableSeat = seat + 1; // Seat zero is the host, displayed as table seat one.
+                bool paired = _host.IsGuestSeatPaired(seat);
+                LanLine((paired ? "paired-" : "waiting-") + seat,
+                    "Table seat " + tableSeat + (paired ? ": connected" : ": waiting"), _body,
+                    atlas: _lanInviteFa);
                 bool enabled = GUI.enabled;
-                GUI.enabled = enabled && hasAddress;
-                if (LanButton("copy-invite-" + seat, "Copy seat " + seat + " invitation", 44, _lanInviteFa))
+                GUI.enabled = enabled && !paired;
+                if (LanButton("copy-code-" + seat, "Copy table seat " + tableSeat + " code", 44, _lanInviteFa) && !paired)
+                    CopyLanText(_host.GetJoinCode(seat));
+                GUI.enabled = enabled && !paired && hasAddress;
+                if (LanButton("copy-invite-" + seat, "Copy table seat " + tableSeat + " invitation", 44, _lanInviteFa)
+                    && !paired && hasAddress)
                 {
                     if (LanInvite.TryBuild(_lanInvitationAddress, _host.GetJoinCode(seat), out var invitation))
                         CopyLanText(invitation);
