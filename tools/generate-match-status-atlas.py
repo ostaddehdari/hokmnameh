@@ -67,6 +67,15 @@ TABLE_FELT_LABELS = {
     "selected": "انتخاب شده",
 }
 
+LAN_JOIN_PROGRESS_LABELS = {
+    "reaching-host": "در حال اتصال به دستگاه میزبان…",
+    "verifying-seat": "در حال تأیید صندلی خصوصی شما…",
+    "cancel-join": "لغو تلاش برای پیوستن",
+    "host-unreachable": "اتصال به دستگاه میزبان برقرار نشد.",
+    "seat-unconfirmed": "اتصال برقرار شد، اما صندلی تأیید نشد.",
+    "ask-invite": "از میزبان دربارهٔ صندلی خالی و دعوت خصوصی آن بپرسید.",
+}
+
 DISCOVERY_LABELS = {
     "addresses": "نشانی‌های محلی میزبان در شبکه وای‌فای مشترک",
     "no-address": "نشانی محلی سازگار پیدا نشد.",
@@ -153,7 +162,7 @@ if __name__ == "__main__":
     parser.add_argument("--font", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path(
         "unity/Assets/Hokmnameh/Resources/Hokmnameh"))
-    parser.add_argument("--atlas", choices=("match", "lan", "discovery", "invitation", "practice-keyboard", "practice-turn-rule", "table-felt"), default="match")
+    parser.add_argument("--atlas", choices=("match", "lan", "discovery", "invitation", "practice-keyboard", "practice-turn-rule", "table-felt", "lan-join-progress"), default="match")
     args = parser.parse_args()
     if args.atlas == "lan":
         build(args.font, args.output, LAN_LABELS, "LanExitFa", font_size=32, dense=True)
@@ -167,5 +176,7 @@ if __name__ == "__main__":
         build(args.font, args.output, PRACTICE_TURN_RULE_LABELS, "PracticeTurnRuleFa", font_size=32, dense=True)
     elif args.atlas == "table-felt":
         build(args.font, args.output, TABLE_FELT_LABELS, "TableFeltOptionsFa", font_size=32, dense=True)
+    elif args.atlas == "lan-join-progress":
+        build(args.font, args.output, LAN_JOIN_PROGRESS_LABELS, "LanJoinProgressFa", font_size=32, dense=True)
     else:
         build(args.font, args.output)

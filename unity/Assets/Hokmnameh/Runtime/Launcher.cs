@@ -30,6 +30,7 @@ namespace Hokmnameh.Unity
         private LanMenuError _lanMenuError;
         private readonly MatchStatusFa _onlineConnectionFa = new MatchStatusFa("OnlineConnectionFa", 4f);
         private readonly MatchStatusFa _lanExitFa = new MatchStatusFa("LanExitFa", 3f);
+        private readonly MatchStatusFa _lanJoinFa = new MatchStatusFa("LanJoinProgressFa", 3f);
         private readonly MatchStatusFa _lanDiscoveryFa = new MatchStatusFa("LanDiscoveryFa", 3f);
         private readonly MatchStatusFa _lanInviteFa = new MatchStatusFa("LanInvitationFa", 3f);
         private string[] _lanHostAddresses = Array.Empty<string>();
@@ -272,10 +273,19 @@ namespace Hokmnameh.Unity
             else
             {
                 LanLine("join-failed", "Could not join the local table", _title, 58);
-                LanLine("check-wifi", "Check the local Wi-Fi and the host's address.", _body);
-                LanLine("router-fallback", "If the hotspot blocks local play, put all phones on one Wi-Fi router.",
-                    _body, atlas: _lanDiscoveryFa);
-                LanLine("ask-code", "Ask the host for your private seat code.", _body);
+                if (_client.TransportReached)
+                {
+                    LanLine("seat-unconfirmed", "The network connected, but the seat was not confirmed.", _body, atlas: _lanJoinFa);
+                    LanLine("ask-invite", "Check with the host for a free seat and its private invitation.",
+                        _body, atlas: _lanJoinFa);
+                }
+                else
+                {
+                    LanLine("host-unreachable", "Could not reach the host.", _body, atlas: _lanJoinFa);
+                    LanLine("check-wifi", "Check the local Wi-Fi and the host's address.", _body);
+                    LanLine("router-fallback", "If the hotspot blocks local play, put all phones on one Wi-Fi router.",
+                        _body, atlas: _lanDiscoveryFa);
+                }
             }
             if (LanButton("local-options", "Open local play options", 48))
                 _lanExit = LanExit.LocalTools;
@@ -423,12 +433,15 @@ namespace Hokmnameh.Unity
                     _online.State?.room?.mode == "practice")
                     DrawPracticeLevel(true, _online.State.room.practiceDifficulty);
                 bool localMode = _mode == Mode.Host || _mode == Mode.Client;
-                if (localMode ? LanButton("back-menu", "← Back to menu", 46) :
+                bool pendingJoin = _mode == Mode.Client && _client != null && _client.Seat < 1;
+                if (pendingJoin ? LanButton("cancel-join", "Cancel joining", 46, _lanJoinFa) :
+                    localMode ? LanButton("back-menu", "← Back to menu", 46) :
                     GUILayout.Button("← Back to menu", GUILayout.Height(46)))
                 {
                     if (_mode == Mode.Host && _host != null &&
                         (_host.ConnectedPlayers > 1 || _host.Game.Round > 0 || _host.CutSeat >= 0))
                         _nextLanClosePrompt = true;
+                    else if (pendingJoin) _lanExit = LanExit.LocalTools;
                     else if (_mode == Mode.Host || _mode == Mode.Client) _lanExit = LanExit.Home;
                     else ResetAll();
                 }
@@ -438,8 +451,10 @@ namespace Hokmnameh.Unity
                     if (guest.Seat is >= 1 and <= 3)
                         LanLine("your-seat-" + guest.Seat, "Your table seat: " + (guest.Seat + 1), _body,
                             atlas: _lanInviteFa);
+                    else if (guest.TransportReached)
+                        LanLine("verifying-seat", "Confirming your private seat…", _body, atlas: _lanJoinFa);
                     else
-                        LanLine("connecting", "Connecting to the host…", _body, atlas: _lanInviteFa);
+                        LanLine("reaching-host", "Connecting to the host…", _body, atlas: _lanJoinFa);
                 }
                 if (_mode == Mode.Host)
                 {

@@ -1,0 +1,6 @@
+ask-invite|6|207|726|43
+seat-unconfirmed|6|160|490|41
+verifying-seat|502|160|458|41
+host-unreachable|6|114|453|40
+reaching-host|465|114|427|40
+cancel-join|6|71|291|37
