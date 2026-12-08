@@ -32,3 +32,15 @@ status or revision, and does not grant allocation after the deadline.
 Store and load these inputs atomically in the future queue adapter. A live
 queue, CAS persistence, post-handoff recovery, and ranked activation are
 not provided by this restore method. No new migration or endpoint is required.
+
+### Bounded candidate bucket pages (S07-W05-T01)
+
+A trusted queue adapter can pass an oldest-first page of at most 20 tickets
+to the internal candidate builder with an explicit region and inclusive
+skill bucket window. Every ticket must match the window; mixed-region,
+out-of-window or oversized pages are rejected, not truncated or widened.
+The existing candidate selector still requires separate network and skill
+quality evaluation and explicit policy/consent before considering Mixed.
+No values for regions, bucket definitions, widening, wait, or quality are
+chosen here. Durable queue queries, policy publication and public rank remain
+inactive. The selection result is only a proposal, not a held reservation.
