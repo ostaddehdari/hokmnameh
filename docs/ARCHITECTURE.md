@@ -347,3 +347,12 @@ writer must recheck the window and both revisions and reserve capacity and
 account uniqueness atomically. No age or region identifiers, fee, payment,
 prize, currency, RNG or MMR enter the contract. No event, public endpoint,
 registration store, bracket, operator control or legal prize approval is added.
+
+## Keyboard card selection in offline Academy (S06-W01-T01)
+
+Left and right cycle only the currently legal cards in their displayed order.
+Once selected by keyboard, a separate Enter press and release confirms through
+the same callback as the on-screen button. Escape clears the selection. A
+turn or legality change clears the armed action. Motion settings and review
+suspend the shortcuts. The Persian and English hints use the existing light
+presentation path; no authority, LAN or online behavior changes.
