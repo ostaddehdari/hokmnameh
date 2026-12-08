@@ -29,6 +29,7 @@ namespace Hokmnameh.Unity
         private readonly ConcurrentQueue<string> _inbox = new ConcurrentQueue<string>();
         private readonly BlockingCollection<string> _outbox = new BlockingCollection<string>(16);
         private volatile bool _disposed;
+        private volatile bool _transportReached;
         private bool _connected, _commandPending;
         private long _version = -1;
         private readonly Stopwatch _clock = Stopwatch.StartNew();
@@ -41,6 +42,8 @@ namespace Hokmnameh.Unity
         public bool CanCut => _connected && !_commandPending && CutSeat >= 0 && CutSeat == Seat;
         public bool SessionEnded { get; private set; }
         public bool PairedBeforeEnd { get; private set; }
+        // Presentation only; a TCP connection is never proof of seat pairing.
+        internal bool TransportReached => _transportReached;
         public int ReplacementMask { get; private set; }
         private int _cutRound;
         public bool CanAct => _connected && !_commandPending && CutSeat < 0 && Snapshot != null && Snapshot.yourSeat == Seat &&
@@ -84,6 +87,7 @@ namespace Hokmnameh.Unity
                 }
                 await connection;
                 if (_disposed) return;
+                _transportReached = true;
                 socket.NoDelay = true;
                 socket.ReceiveTimeout = 8000; socket.SendTimeout = 4000;
                 LanSecureChannel channel;

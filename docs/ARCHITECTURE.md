@@ -413,3 +413,13 @@ uses all distinct matches with an explicit leave, independently of the
 practice remains excluded. Account filtering, appeal writes, tiers, and API
 shape are unchanged. No dispute resolution, sanctions, economy, or ranked
 policy is added.
+
+## Local-table connection feedback (S05-W01-T01)
+
+The LAN guest distinguishes reaching the device from waiting for proof of
+its private seat. An unconfirmed seat is not diagnosed as an invalid code.
+A device that could not be reached keeps the router/hotspot fallback. During
+the attempt, cancel returns to the local setup with no retained seat code.
+The diagnostic uses a local transport flag only; it is not transmitted,
+never grants authorization, and does not change handshake, seat validation,
+timeouts, commands or the terminal handling of an already paired guest.
