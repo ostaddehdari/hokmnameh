@@ -56,6 +56,8 @@ namespace Hokmnameh.Unity
         private Coroutine _poller;
         private int _roomGeneration;
         private bool _refreshPending;
+        private bool _requiresPostCommandRefresh;
+        private long _commandRecoveryEpoch;
         private bool _commandPending;
         private bool _waitingForSnapshot = true;
         internal long DealPresentationEpoch { get; private set; }
@@ -569,15 +571,26 @@ namespace Hokmnameh.Unity
             {
                 if (generation != _roomGeneration) return;
                 _commandPending = false;
-                ApplyState(JsonUtility.FromJson<OnlineState>(data));
+                if (!ApplyState(JsonUtility.FromJson<OnlineState>(data))) RecoverRoomCommand();
             }, null, () =>
             {
                 if (generation != _roomGeneration) return;
                 _commandPending = false;
-                InvalidateDealPresentation();
-                Refresh();
+                RecoverRoomCommand();
             }));
         }
+
+        private void RecoverRoomCommand()
+        {
+            // The server may have applied the action before the response was lost.
+            // Never resend it automatically; request a read that starts after the failure.
+            _commandRecoveryEpoch++;
+            _requiresPostCommandRefresh = true;
+            _lastHttpSnapshotAt = float.NegativeInfinity;
+            InvalidateDealPresentation();
+            Refresh();
+        }
+
         private void SetRoom(OnlineJoin joined)
         {
             _roomGeneration++;
@@ -585,6 +598,7 @@ namespace Hokmnameh.Unity
             PracticeRematchFailed = false;
             _refreshPending = false;
             _commandPending = false;
+            _requiresPostCommandRefresh = false;
             InvalidateDealPresentation();
             _lastHttpSnapshotAt = float.NegativeInfinity;
             _roomId = joined.room.id;
@@ -632,7 +646,7 @@ namespace Hokmnameh.Unity
                                 isYourCut = push.isYourCut, yourControl = push.yourControl, controlEpoch = push.controlEpoch,
                                 isYourTurn = push.isYourTurn }))
                         {
-                            _waitingForSnapshot = false;
+                            if (!_requiresPostCommandRefresh) _waitingForSnapshot = false;
                             realtime.Acknowledge(epoch, push.stateVersion);
                         }
                     }
@@ -649,16 +663,23 @@ namespace Hokmnameh.Unity
             ObserveTransport();
             int generation = _roomGeneration;
             long epoch = _observedConnectionEpoch;
+            long recoveryEpoch = _commandRecoveryEpoch;
             _refreshPending = true;
             _runner.StartCoroutine(Request("GET", "/api/v1/rooms/" + _roomId, null, data =>
             {
                 if (generation != _roomGeneration) return;
                 _refreshPending = false;
-                // A pre-reconnect request cannot mark the new connection fresh.
-                if (ObserveTransport() || epoch != _observedConnectionEpoch) return;
+                // A read already in flight cannot settle the result of a later
+                // command. Keep the one-request limit, then start a replacement.
+                if (ObserveTransport() || epoch != _observedConnectionEpoch || recoveryEpoch != _commandRecoveryEpoch)
+                {
+                    Refresh();
+                    return;
+                }
                 if (ApplyState(JsonUtility.FromJson<OnlineState>(data)))
                 {
                     _lastHttpSnapshotAt = Time.realtimeSinceStartup;
+                    _requiresPostCommandRefresh = false;
                     _waitingForSnapshot = false;
                 }
             }, null, () =>
