@@ -393,3 +393,13 @@ void in that suit. The follow/void lesson derives from the exact shared Core
 legal-card list already used for the buttons. Both languages give the rule
 without ranking cards or reading another seat's hand. No prompt is added to
 LAN or online/ranked play, and controls and game state are unchanged.
+
+## Device-only table felt (S06-W04-T04)
+
+A bilingual setup preview selects classic green or deep lapis separately
+from the card-back preference. Unknown device preference values fall back
+to the original green. Only the cached perspective felt texture uses the
+chosen palette; it rebuilds on the first draw or palette change. Card
+faces, text, selection outlines, placement, hit areas and rules retain
+their existing rendering and behavior. No match/room state, sponsorship,
+checkout, ownership, seed or random source is involved.
