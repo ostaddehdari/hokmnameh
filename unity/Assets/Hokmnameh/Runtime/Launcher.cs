@@ -14,7 +14,8 @@ namespace Hokmnameh.Unity
         private enum LanMenuError { None, InvalidAddress, InvalidCode, HostStartFailed, JoinStartFailed }
         private Mode _mode;
         private PlayerLobbyView _lobby;
-        private bool _showLobbyTools;
+        private bool _showLobbyTools, _showAdditionalOptions;
+        private readonly MatchStatusFa _localMenuFa = new MatchStatusFa("LocalMenuFa", 3f);
         private HokmGame _practice;
         private PracticeExit _practiceExit;
         private int _practiceDifficulty = HokmBot.Intermediate;
@@ -38,7 +39,7 @@ namespace Hokmnameh.Unity
         private string _phoneNumber = "";
         private string _verificationCode = "";
         private string _inviteCode = "";
-        private string _hostIp = "192.168.43.1";
+        private string _hostIp = "";
         private string _lanJoinCode = "";
         private readonly CutInteractionController _cutView = new CutInteractionController();
         private bool _confirmLeave;
@@ -102,8 +103,16 @@ namespace Hokmnameh.Unity
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
             _cardSkins.Load();
             _lobby = PlayerLobbyView.Create(transform, StartOfflinePractice, StartOnlinePractice,
-                StartOnlineGuest, () => { _showLobbyTools = true; SyncLobby(); });
+                StartOnlineGuest, OpenLocalTools);
         }
+        private void OpenLocalTools()
+        {
+            _toolsScroll = Vector2.zero;
+            _showAdditionalOptions = false;
+            _showLobbyTools = true;
+            SyncLobby();
+        }
+
         private bool LobbyVisible => _lobby != null && _mode == Mode.Menu && !_showLobbyTools;
         private void SyncLobby() { _lobby?.SetVisible(LobbyVisible); }
 
@@ -152,7 +161,7 @@ namespace Hokmnameh.Unity
             _lanExit = LanExit.None;
             if (next == LanExit.None || (_mode != Mode.Host && _mode != Mode.Client)) return;
             ResetAll();
-            if (next == LanExit.LocalTools) _showLobbyTools = true;
+            if (next == LanExit.LocalTools) OpenLocalTools();
         }
 
         // Start/stop the transport between IMGUI passes. Only publish the
@@ -476,20 +485,24 @@ namespace Hokmnameh.Unity
                 _lanStart = LanStart.None; _lanMenuError = LanMenuError.None;
                 _lanJoinCode = ""; _showLobbyTools = false; SyncLobby(); return;
             }
+            DrawLocalMenu();
+            GUILayout.Space(18);
             _matchTable.DrawPreMatchMotion(_lobby?.UsesPersian == true);
             GUILayout.Space(10);
             _cardSkins.DrawOption(_body);
+            // The lobby exposes normal play. Keep optional developer/online
+            // controls separate from the setup used by nearby phones.
+            bool expanded = _showAdditionalOptions || _lobby == null;
+            if (_lobby != null && LanButton(expanded ? "less" : "more",
+                expanded ? "Hide additional options" : "More options", 46, _localMenuFa))
+                _showAdditionalOptions = !expanded;
+            if (!expanded) return;
             GUILayout.Label("Practice difficulty (offline / online)", _body);
             _practiceDifficulty = GUILayout.Toolbar(_practiceDifficulty, PracticeLevels, GUILayout.Height(44));
             if (GUILayout.Button("Play vs 3 bots (offline)", GUILayout.Height(70)))
                 StartOfflinePractice(_practiceDifficulty);
             if (GUILayout.Button("Quick start online bot practice", GUILayout.Height(70)))
                 StartOnlinePractice(_practiceDifficulty);
-            LanLine("no-rewards", "Local matches don't grant online ranks, XP or coins.", _body);
-            if (LanButton("host-game", "Host local game (1 + 3 phones)", 70))
-                _lanStart = LanStart.Host;
-            if (_lanMenuError == LanMenuError.HostStartFailed)
-                LanLine("host-start-failed", "Could not open the local table. Check network settings.", _body);
             GUILayout.Label("API URL (use local 127.0.0.1 for dev phone login)", _body);
             _onlineUrl = GUILayout.TextField(_onlineUrl, GUILayout.Height(44));
             if (GUILayout.Button("Online guest (live)", GUILayout.Height(70)))
@@ -510,6 +523,18 @@ namespace Hokmnameh.Unity
             }
             GUI.enabled = true;
             if (!localDemo) GUILayout.Label("Use a local HTTP URL to enable demo phone login.", _body);
+        }
+
+        private void DrawLocalMenu()
+        {
+            LanLine("local-title", "Play on the same local network", _title, 48, _localMenuFa);
+            LanLine("no-rewards", "Local matches don't grant online ranks, XP or coins.", _body);
+            if (LanButton("host-game", "Host local game (1 + 3 phones)", 70))
+                _lanStart = LanStart.Host;
+            if (_lanMenuError == LanMenuError.HostStartFailed)
+                LanLine("host-start-failed", "Could not open the local table. Check network settings.", _body);
+            GUILayout.Space(12);
+            LanLine("join-title", "Join a nearby host", _body, atlas: _localMenuFa);
             LanLine("host-address", "Enter host phone's local IPv4 address", _body);
             _hostIp = GUILayout.TextField(_hostIp, GUILayout.Height(48));
             LanLine("private-seat-code", "Private seat joining code from the host", _body);
@@ -1001,6 +1026,7 @@ namespace Hokmnameh.Unity
             _seenNicknameVersion = 0;
             _avatarEdited = false;
             _matchScroll = Vector2.zero; _matchTable.Reset();
+            _showAdditionalOptions = false;
             _showLobbyTools = false; _lobby?.OpenHome(); SyncLobby();
         }
     }

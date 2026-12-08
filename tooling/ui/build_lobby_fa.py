@@ -158,6 +158,14 @@ BEHAVIOR_REVIEW_LABELS = {
 }
 
 
+LOCAL_MENU_LABELS = {
+    "local-title": "بازی روی شبکهٔ محلی",
+    "join-title": "پیوستن به میز نزدیک",
+    "more": "گزینه‌های بیشتر",
+    "less": "بستن گزینه‌های بیشتر",
+}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("font", type=Path)
@@ -169,6 +177,7 @@ def main():
     modes.add_argument("--online-connection", action="store_true", help="Generate the online connection and clock atlas")
     modes.add_argument("--profile-hud", action="store_true", help="Generate the profile HUD atlas")
     modes.add_argument("--behavior-review", action="store_true", help="Generate the behavior review atlas")
+    modes.add_argument("--local-menu", action="store_true", help="Generate the local play menu atlas")
     args = parser.parse_args()
     digest = hashlib.sha256(args.font.read_bytes()).hexdigest()
     if digest != "f635fdbea28f265de395ba83b4b1570dcf2f58d13c65469e61903b1c2d2ae723":
@@ -186,7 +195,9 @@ def main():
         labels, stem = PROFILE_HUD_LABELS, "ProfileHudFa"
     if args.behavior_review:
         labels, stem = BEHAVIOR_REVIEW_LABELS, "BehaviorReviewFa"
-    width, height = 1024, (128 if args.profile_hud else 256 if args.cut or args.online_connection else 512 if args.match or args.academy_history or args.behavior_review else 1024)
+    if args.local_menu:
+        labels, stem = LOCAL_MENU_LABELS, "LocalMenuFa"
+    width, height = 1024, (128 if args.profile_hud else 256 if args.cut or args.online_connection or args.local_menu else 512 if args.match or args.academy_history or args.behavior_review else 1024)
     atlas = Image.new("RGBA", (width, height), (255, 255, 255, 0))
     draw = ImageDraw.Draw(atlas)
     rows = []
