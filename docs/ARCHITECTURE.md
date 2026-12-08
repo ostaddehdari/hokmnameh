@@ -309,3 +309,13 @@ is winning it avoids discarding a controlled non-trump if an unprotected
 non-trump is legally available. The heuristic is bounded to the acting
 seat's hand, legal options and public cards; it does not infer opponent
 hands or guarantee a win. Rules, rewards and difficulty IDs are unchanged.
+
+## Internal sponsored skin placements (S10-W02-T01)
+
+A match-scoped presentation snapshot accepts four distinct table seats and
+only caller-approved skin/campaign candidates. A seat using its own skin or
+occupied by a bot takes no sponsor slot. An eligible seat can contribute at
+most one placement, so there are at most four, ordered by seat number. A
+placement is not proof of rendering or a billable impression. This contract
+does not select campaigns, grant items, send telemetry, charge sponsors, or
+affect any rule, shuffle, MMR, account or live game view.
