@@ -96,7 +96,12 @@ after Hokm is selected, the bounded visual timeline presents them in order. A ta
 first opened after the initial deal or already showing public play does not replay
 old deals. Reduced motion, speed changes, Skip and slow frames affect presentation
 only; hands, live deadlines and legal commands always use the latest authoritative
-snapshot. This change does not add a shuffle or cut-confirmation animation.
+snapshot. A room switch, observed socket loss or failed room command invalidates
+the online presentation timeline even when resynchronization happens between GUI
+passes. The first usable, fresh deal cursor becomes the baseline without replaying
+missed packets. A fresh pending cut may instead re-arm the existing confirmed-cut
+cue for the next observed deal. Offline and LAN motion are unchanged; no transport,
+command gates, cut index, card contents or deadlines are changed.
 
 ## Royal Legacy award planning (S08-W03-T01)
 

@@ -88,6 +88,7 @@ namespace Hokmnameh.Unity
             _keyboardSelection = _keyboardConfirmHeld = false;
         }
         public void NotePendingCut() => _deal.NotePendingCut();
+        public void RequireFreshDealBaseline() => _deal.RequireFreshBaseline();
         public void SuppressMotion() => _deal.SuppressMotion();
 
         public void ReleasePresentation()
