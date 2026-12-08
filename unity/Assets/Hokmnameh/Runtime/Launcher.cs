@@ -43,6 +43,9 @@ namespace Hokmnameh.Unity
         private readonly CutInteractionController _cutView = new CutInteractionController();
         private bool _confirmLeave;
         private bool _showBehavior;
+        private OnlineBehaviorIncident _appealDraft;
+        private string _appealReason;
+        private readonly MatchStatusFa _behaviorFa = new MatchStatusFa("BehaviorReviewFa", 3f);
         private bool _showAcademyHistory;
         private bool _showPracticeResultHistory, _practiceResultHistoryRequested;
         private readonly MatchStatusFa _academyHistoryFa = new MatchStatusFa("AcademyHistoryFa", 3f);
@@ -682,9 +685,12 @@ namespace Hokmnameh.Unity
             if (profile != null)
             {
                 DrawAcademyHistory();
-                if (GUILayout.Button(_showBehavior ? "Hide behavior review" : "View behavior review", GUILayout.Height(40)))
+                if (LanButton(_showBehavior ? "hide" : "show",
+                    _showBehavior ? "Hide behavior review" : "View behavior review", 40, _behaviorFa))
                 {
                     _showBehavior = !_showBehavior;
+                    _appealDraft = null;
+                    _appealReason = null;
                     if (_showBehavior) _online.RefreshBehavior();
                 }
                 if (_showBehavior) DrawBehaviorReview();
@@ -818,25 +824,112 @@ namespace Hokmnameh.Unity
         private void DrawBehaviorReview()
         {
             var review = _online.BehaviorReview;
-            if (review == null) { GUILayout.Label("Loading behavior record...", _body); return; }
-            GUILayout.Label("Review: " + review.reviewTier + " | Explicit leaves: " + review.explicitLeaveMatches, _body);
-            GUILayout.Label("Connection interruptions do not increase the review tier.", _body);
-            if (review.incidents == null) return;
-            int shown = 0;
+            if (_online.BehaviorPending)
+                LanLine("loading", "Waiting for the server…", _body, atlas: _behaviorFa);
+            if (_online.BehaviorReviewUnavailable)
+            {
+                LanLine("unavailable", "Could not load the latest record.", _body, atlas: _behaviorFa);
+                if (LanButton("retry", "Retry", 38, _behaviorFa))
+                {
+                    _appealDraft = null;
+                    _appealReason = null;
+                    _online.RefreshBehavior();
+                }
+                return;
+            }
+            if (review == null) return;
+            if (_online.BehaviorAppealFailed && !_online.BehaviorPending)
+                LanLine("send-failed", "Appeal receipt not confirmed. You can try again.", _body, atlas: _behaviorFa);
+
+            var tier = review.reviewTier;
+            LanLine(tier, tier switch
+            {
+                "notice" => "Review status: notice",
+                "review" => "Review status: review",
+                "priority-review" => "Review status: priority review",
+                _ => "Review status: no review",
+            }, _body, atlas: _behaviorFa);
+            var countRow = GUILayoutUtility.GetRect(0f, 34f, GUILayout.ExpandWidth(true));
+            if (Event.current.type == EventType.Repaint)
+            {
+                string count = review.explicitLeaveMatches.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                var parts = new string[count.Length + 1];
+                parts[0] = "leave-count";
+                for (int i = 0; i < count.Length; i++) parts[i + 1] = "d" + count[count.Length - 1 - i];
+                if (!(_lobby?.UsesPersian == true && _behaviorFa.TryDraw(countRow, _body.normal.textColor, parts)))
+                    GUI.Label(countRow, "Matches with an explicit leave: " + count, _body);
+            }
+            LanLine("network", "Automatic turns do not increase the review tier.", _body, atlas: _behaviorFa);
+
+            int leaveCount = 0, autoCount = 0;
             foreach (var incident in review.incidents)
             {
-                if (incident == null || incident.category != "explicit-leave" || shown++ >= 5) continue;
-                GUILayout.Label(incident.happenedAt + (incident.appealRequested ? " | Review requested" : " | Explicit leave"), _body);
-                if (incident.appealRequested) continue;
-                bool enabled = GUI.enabled;
-                GUI.enabled = enabled && !_online.BehaviorPending;
-                GUILayout.BeginHorizontal();
-                if (GUILayout.Button("Connection issue")) _online.AppealBehavior(incident, "connection");
-                if (GUILayout.Button("Accidental")) _online.AppealBehavior(incident, "accidental");
-                if (GUILayout.Button("Other")) _online.AppealBehavior(incident, "other");
-                GUILayout.EndHorizontal();
-                GUI.enabled = enabled;
+                if (incident == null || incident.category != "explicit-leave" || leaveCount++ >= 5) continue;
+                DrawBehaviorIncident(incident, false);
             }
+            foreach (var incident in review.incidents)
+            {
+                if (incident == null || incident.category != "automatic-turn" || autoCount++ >= 3) continue;
+                DrawBehaviorIncident(incident, true);
+            }
+            if (leaveCount == 0 && autoCount == 0)
+                LanLine("empty", "No recorded incidents in the last 30 days.", _body, atlas: _behaviorFa);
+        }
+
+        private void DrawBehaviorIncident(OnlineBehaviorIncident incident, bool automatic)
+        {
+            if (DateTimeOffset.TryParse(incident.happenedAt, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal, out var happened))
+                GUILayout.Label(happened.ToLocalTime().ToString("yyyy-MM-dd HH:mm",
+                    System.Globalization.CultureInfo.InvariantCulture), _body);
+            if (automatic)
+            {
+                LanLine("automatic", "Automatic turn; no appeal needed.", _body, atlas: _behaviorFa);
+                return;
+            }
+            LanLine(incident.appealRequested ? "received" : "left",
+                incident.appealRequested ? "Appeal received; decision not shown." : "Explicit leave",
+                _body, atlas: _behaviorFa);
+            if (incident.appealRequested) return;
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && !_online.BehaviorPending;
+            if (ReferenceEquals(_appealDraft, incident) && _appealReason != null)
+            {
+                LanLine(_appealReason, _appealReason switch
+                {
+                    "connection" => "Connection issue",
+                    "accidental" => "Accidental",
+                    _ => "Other",
+                }, _body, atlas: _behaviorFa);
+                GUILayout.BeginHorizontal();
+                if (LanButton("confirm", "Send appeal", 42, _behaviorFa))
+                {
+                    _online.AppealBehavior(incident, _appealReason);
+                    _appealDraft = null;
+                    _appealReason = null;
+                }
+                if (LanButton("cancel", "Cancel", 42, _behaviorFa))
+                {
+                    _appealDraft = null;
+                    _appealReason = null;
+                }
+                GUILayout.EndHorizontal();
+            }
+            else
+            {
+                GUILayout.BeginHorizontal();
+                if (LanButton("connection", "Connection issue", 42, _behaviorFa)) SelectAppeal(incident, "connection");
+                if (LanButton("accidental", "Accidental", 42, _behaviorFa)) SelectAppeal(incident, "accidental");
+                if (LanButton("other", "Other", 42, _behaviorFa)) SelectAppeal(incident, "other");
+                GUILayout.EndHorizontal();
+            }
+            GUI.enabled = enabled;
+        }
+
+        private void SelectAppeal(OnlineBehaviorIncident incident, string reason)
+        {
+            _appealDraft = incident;
+            _appealReason = reason;
         }
         private void DrawGame(GameSnapshot s, SafeAreaFrame frame)
         {
@@ -899,6 +992,8 @@ namespace Hokmnameh.Unity
             _lanHostAddresses = Array.Empty<string>(); _refreshLanAddresses = false;
             _confirmCloseLanTable = false; _nextLanClosePrompt = null;
             _showBehavior = false;
+            _appealDraft = null;
+            _appealReason = null;
             _showAcademyHistory = false;
             _showPracticeResultHistory = _practiceResultHistoryRequested = false;
             _practiceResultRoomId = null;

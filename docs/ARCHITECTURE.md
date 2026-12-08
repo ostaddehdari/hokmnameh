@@ -158,3 +158,11 @@ Persian labels and Persian digits in the RTL layout; the same data is used in
 English. Player-entered nicknames are retained as stored and do not render
 rich text. The profile preview is not a wallet or rank display. Editor visual
 and mobile acceptance remains open.
+
+## Unity own-account behavior and appeals (S04-W03-T02)
+
+The profile's bilingual behavior panel distinguishes recent explicit leaves
+from automatic turns, which do not raise the review tier. An appeal requires
+a separate confirmation after choosing a reason. A successful response marks
+the appeal received, not adjudicated; failed requests can be retried. Server
+authority, eligible events, timing, tiers, and sanction policy are unchanged.

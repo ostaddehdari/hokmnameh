@@ -133,6 +133,31 @@ PROFILE_HUD_LABELS = {
 }
 
 
+BEHAVIOR_REVIEW_LABELS = {
+    "show": "نمایش سابقهٔ بازی",
+    "hide": "بستن سابقهٔ بازی",
+    "loading": "در انتظار پاسخ سرور…",
+    "unavailable": "سابقهٔ تازه دریافت نشد.",
+    "retry": "تلاش دوباره",
+    "send-failed": "دریافت اعتراض تأیید نشد.",
+    "none": "وضعیت: بدون بررسی",
+    "notice": "وضعیت: تذکر",
+    "review": "وضعیت: نیازمند بررسی",
+    "priority-review": "وضعیت: بررسی با اولویت",
+    "leave-count": "تعداد بازی‌ها با ترک صریح:",
+    "network": "حرکت خودکار سطح بررسی را بالا نمی‌برد.",
+    "empty": "در ۳۰ روز گذشته رخدادی ثبت نشده.",
+    "automatic": "حرکت خودکار؛ نیاز به اعتراض نیست.",
+    "left": "ترک صریح بازی",
+    "received": "اعتراض ثبت شد؛ نتیجه نمایش داده نمی‌شود.",
+    "connection": "مشکل اتصال",
+    "accidental": "اشتباهی",
+    "other": "سایر",
+    "confirm": "ارسال اعتراض",
+    "cancel": "انصراف",
+}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("font", type=Path)
@@ -143,6 +168,7 @@ def main():
     modes.add_argument("--cut", action="store_true", help="Generate the local/online cut atlas")
     modes.add_argument("--online-connection", action="store_true", help="Generate the online connection and clock atlas")
     modes.add_argument("--profile-hud", action="store_true", help="Generate the profile HUD atlas")
+    modes.add_argument("--behavior-review", action="store_true", help="Generate the behavior review atlas")
     args = parser.parse_args()
     digest = hashlib.sha256(args.font.read_bytes()).hexdigest()
     if digest != "f635fdbea28f265de395ba83b4b1570dcf2f58d13c65469e61903b1c2d2ae723":
@@ -158,7 +184,9 @@ def main():
         labels, stem = ONLINE_CONNECTION_LABELS, "OnlineConnectionFa"
     if args.profile_hud:
         labels, stem = PROFILE_HUD_LABELS, "ProfileHudFa"
-    width, height = 1024, (128 if args.profile_hud else 256 if args.cut or args.online_connection else 512 if args.match or args.academy_history else 1024)
+    if args.behavior_review:
+        labels, stem = BEHAVIOR_REVIEW_LABELS, "BehaviorReviewFa"
+    width, height = 1024, (128 if args.profile_hud else 256 if args.cut or args.online_connection else 512 if args.match or args.academy_history or args.behavior_review else 1024)
     atlas = Image.new("RGBA", (width, height), (255, 255, 255, 0))
     draw = ImageDraw.Draw(atlas)
     rows = []
@@ -167,6 +195,10 @@ def main():
     if args.academy_history or args.cut or args.online_connection or args.profile_hud:
         digits_top = ((len(labels) + 2) // 3) * 68 + 8
         cells.extend((f"d{i}", digit, i * 64 + 8, digits_top, 56, 49, 42)
+                     for i, digit in enumerate(PERSIAN_DIGITS))
+    if args.behavior_review:
+        digits_top = ((len(labels) + 2) // 3) * 68 + 8
+        cells.extend((f"d{i}", digit, i * 64 + 8, digits_top, 56, 27, 24)
                      for i, digit in enumerate(PERSIAN_DIGITS))
     if args.match:
         motion_top = ((len(labels) + 2) // 3) * 68 + 8
