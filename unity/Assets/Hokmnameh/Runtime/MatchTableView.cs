@@ -206,7 +206,7 @@ namespace Hokmnameh.Unity
             bool keyboardConfirm = false;
             if (keyboardActive)
             {
-                keyboardConfirm = UsePracticeCardKeys(legal, stamp);
+                keyboardConfirm = UsePracticeCardKeys(legal, stamp, persian);
                 if (persian && _keyboardFa.HasLabel("choose-and-confirm"))
                     _keyboardFa.TryDraw(GUILayoutUtility.GetRect(0f, 27f, GUILayout.ExpandWidth(true)),
                         _plain.normal.textColor, "choose-and-confirm");
@@ -222,12 +222,15 @@ namespace Hokmnameh.Unity
                 GUILayout.BeginHorizontal();
                 for (int offset = 0; offset < columns; offset++)
                 {
-                    if (start + offset >= view.hand.Length)
+                    // Unity lays controls out physically left to right. Mirror each
+                    // row in Persian, including padding on the incomplete last row.
+                    int handIndex = start + (persian ? columns - 1 - offset : offset);
+                    if (handIndex >= view.hand.Length)
                     {
                         GUILayout.Label("", _cardButton, GUILayout.Height(cardHeight), GUILayout.ExpandWidth(true));
                         continue;
                     }
-                    int card = view.hand[start + offset];
+                    int card = view.hand[handIndex];
                     bool isLegal = playing && Array.IndexOf(legal, card) >= 0;
                     GUI.enabled = wasEnabled && isLegal;
                     if (GUILayout.Button("", _cardButton, GUILayout.Height(cardHeight), GUILayout.ExpandWidth(true)))
@@ -296,7 +299,7 @@ namespace Hokmnameh.Unity
         // Practice shortcuts are deliberately separate from LAN and online input.
         // Arrow keys only select from displayed legal cards. A distinct Enter
         // down/up pair confirms the highlighted card through the same callback.
-        private bool UsePracticeCardKeys(int[] legal, TurnStamp stamp)
+        private bool UsePracticeCardKeys(int[] legal, TurnStamp stamp, bool rightToLeft)
         {
             var e = Event.current;
             if ((e.type != EventType.KeyDown && e.type != EventType.KeyUp) ||
@@ -307,7 +310,9 @@ namespace Hokmnameh.Unity
             if (e.type == EventType.KeyDown && (key == KeyCode.LeftArrow || key == KeyCode.RightArrow))
             {
                 int index = Array.IndexOf(legal, _selected);
-                int step = key == KeyCode.RightArrow ? 1 : -1;
+                // LegalCards preserves hand order. Follow the mirrored physical
+                // direction in Persian and take the same wrap across row boundaries.
+                int step = (key == KeyCode.RightArrow) != rightToLeft ? 1 : -1;
                 index = index < 0 ? (step > 0 ? 0 : legal.Length - 1) :
                     (index + step + legal.Length) % legal.Length;
                 _selected = legal[index];
