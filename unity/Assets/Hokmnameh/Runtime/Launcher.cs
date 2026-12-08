@@ -72,6 +72,7 @@ namespace Hokmnameh.Unity
         private bool _avatarEdited;
         private long _seenProfileVersion;
         private long _seenNicknameVersion;
+        private long _seenOnlineDealEpoch;
         private GUIStyle _title;
         private GUIStyle _body;
         private readonly PlayerHeader _playerHeader = new PlayerHeader();
@@ -481,6 +482,12 @@ namespace Hokmnameh.Unity
                     _mode == Mode.Client ? _client?.Snapshot : _online?.State?.game;
                 var cutSeat = _mode == Mode.Host ? _host?.CutSeat ?? -1 :
                     _mode == Mode.Client ? _client?.CutSeat ?? -1 : -1;
+                if (_mode == Mode.Online && _online is { } dealSource &&
+                    dealSource.DealPresentationEpoch != _seenOnlineDealEpoch)
+                {
+                    _seenOnlineDealEpoch = dealSource.DealPresentationEpoch;
+                    _matchTable.RequireFreshDealBaseline();
+                }
                 bool onlineCut = _mode == Mode.Online && _online?.IsCutPending == true;
                 if (cutSeat < 0 && !onlineCut) _cutView.CancelDrag();
                 if (cutSeat >= 0 || (onlineCut && _online?.AwaitingRoomState == false))
@@ -1347,6 +1354,7 @@ namespace Hokmnameh.Unity
             _onlinePracticeReviewRoomId = null;
             _seenProfileVersion = 0;
             _seenNicknameVersion = 0;
+            _seenOnlineDealEpoch = 0;
             _avatarEdited = false;
             _matchScroll = Vector2.zero; _matchTable.Reset();
             _lastCopiedRoomId = null;

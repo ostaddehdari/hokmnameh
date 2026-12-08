@@ -58,6 +58,7 @@ namespace Hokmnameh.Unity
         private bool _refreshPending;
         private bool _commandPending;
         private bool _waitingForSnapshot = true;
+        internal long DealPresentationEpoch { get; private set; }
         private float _lastHttpSnapshotAt = float.NegativeInfinity;
         private const float HttpSnapshotFreshnessSeconds = 6f;
         private DateTimeOffset? _phaseDeadlineUtc;
@@ -542,6 +543,13 @@ namespace Hokmnameh.Unity
             Command(suffix, JsonUtility.ToJson(new VersionedSeatControl { controlEpoch = (int)State.controlEpoch,
                 actionId = Guid.NewGuid().ToString() }), false);
         }
+        // A recoverable gap can begin and end between GUI passes. Give presentation
+        // its own local marker without changing snapshot or command eligibility.
+        private void InvalidateDealPresentation()
+        {
+            _waitingForSnapshot = true;
+            DealPresentationEpoch++;
+        }
         private void Command(string suffix, string body, bool requireTurn = true)
         {
             if (_stopped || string.IsNullOrEmpty(_roomId) || _commandPending) return;
@@ -563,7 +571,7 @@ namespace Hokmnameh.Unity
             {
                 if (generation != _roomGeneration) return;
                 _commandPending = false;
-                _waitingForSnapshot = true;
+                InvalidateDealPresentation();
                 Refresh();
             }));
         }
@@ -574,7 +582,7 @@ namespace Hokmnameh.Unity
             PracticeRematchFailed = false;
             _refreshPending = false;
             _commandPending = false;
-            _waitingForSnapshot = true;
+            InvalidateDealPresentation();
             _lastHttpSnapshotAt = float.NegativeInfinity;
             _roomId = joined.room.id;
             InviteCode = joined.room.code;
@@ -598,7 +606,7 @@ namespace Hokmnameh.Unity
                 bool connected = realtime != null && realtime.IsConnected;
                 if (wasConnected && !connected)
                 {
-                    _waitingForSnapshot = true;
+                    InvalidateDealPresentation();
                     _lastHttpSnapshotAt = float.NegativeInfinity;
                 }
                 if (realtime != null)

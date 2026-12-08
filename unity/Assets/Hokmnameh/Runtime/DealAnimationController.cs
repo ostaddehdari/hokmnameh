@@ -13,7 +13,7 @@ namespace Hokmnameh.Unity
         private static readonly float[] CutSeconds = { 0f, .14f, .28f, .42f };
         private static readonly float[] ShuffleSeconds = { 0f, .18f, .34f, .52f };
         private double _shuffleStart, _shuffleEnd, _cutStart, _cutEnd;
-        private bool _cutPendingSeen;
+        private bool _cutPendingSeen, _awaitingBaseline;
         private int _skipFrame = -1;
         private readonly double[] _start = new double[3];
         private readonly double[] _end = new double[3];
@@ -24,6 +24,7 @@ namespace Hokmnameh.Unity
             _round = 0;
             _seat = -1;
             _lastStage = -1;
+            _awaitingBaseline = false;
             SuppressMotion();
         }
 
@@ -51,9 +52,16 @@ namespace Hokmnameh.Unity
             SuppressMotion();
         }
 
+        public void RequireFreshBaseline()
+        {
+            SuppressMotion();
+            _awaitingBaseline = true;
+        }
+
         public void NotePendingCut()
         {
             ClearTimeline();
+            _awaitingBaseline = false;
             _cutPendingSeen = true;
         }
 
@@ -94,6 +102,15 @@ namespace Hokmnameh.Unity
             if (stage < 0 || (stage == 0 && phase != GamePhase.ChoosingTrump && phase != GamePhase.DealingSecond) ||
                 (stage == 1 && phase != GamePhase.DealingFinal) || (stage == 2 && phase != GamePhase.Playing))
                 return;
+
+            if (_awaitingBaseline)
+            {
+                // A fresh usable snapshot after a gap is the present, not a list
+                // of animations to catch up on. Only future observed transitions play.
+                _awaitingBaseline = false;
+                _round = round; _seat = seat; _lastStage = stage;
+                return;
+            }
 
             bool newRound = _round != round || _seat != seat;
             bool sawFirstDeal = newRound && stage == 0 && phase == GamePhase.ChoosingTrump;
