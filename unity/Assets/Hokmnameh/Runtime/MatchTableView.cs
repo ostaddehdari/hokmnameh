@@ -34,7 +34,13 @@ namespace Hokmnameh.Unity
         {
             public readonly PlayedCard[] Cards;
             public readonly int Winner;
-            public ObservedTrick(PlayedCard[] cards, int winner) { Cards = cards; Winner = winner; }
+            public readonly int Trump;
+            public ObservedTrick(PlayedCard[] cards, int winner, int trump)
+            {
+                Cards = cards;
+                Winner = winner;
+                Trump = trump;
+            }
         }
 
         private readonly ObservedTrick[] _practiceTricks = new ObservedTrick[MaxTricks];
@@ -48,6 +54,7 @@ namespace Hokmnameh.Unity
         private readonly DealAnimationController _deal = new DealAnimationController();
         private readonly ClassicCardFace _face = new ClassicCardFace();
         private readonly MatchStatusFa _statusFa = new MatchStatusFa();
+        private readonly MatchStatusFa _practiceReviewFa = new MatchStatusFa("PracticeReviewFa", 3f);
         private int _selected = -1;
         private TurnStamp _selectionTurn;
         private GUIStyle _plain, _turn, _paper, _redPaper, _cardButton;
@@ -127,7 +134,7 @@ namespace Hokmnameh.Unity
                     else GUILayout.Label(noRewards, _plain, GUILayout.Height(30));
                     if (ActionButton(persian, "Play again", "Play again", 48)) rematch();
                     if (ActionButton(persian, "Back to Academy", "Back to Academy", 44)) academy();
-                    DrawPracticeTricks(persian);
+                    DrawPracticeTricks(persian, finished: true);
                 }
                 return;
             }
@@ -220,7 +227,7 @@ namespace Hokmnameh.Unity
                 }
                 GUI.enabled = wasEnabled;
             }
-            if (offlinePractice) DrawPracticeTricks(persian);
+            if (offlinePractice) DrawPracticeTricks(persian, finished: false);
         }
 
         private static int HandColumns(SafeAreaFrame frame, int cardCount)
@@ -277,23 +284,23 @@ namespace Hokmnameh.Unity
                 if (move == null || move.seat < 0 || move.seat > 3 || move.card < 0 || move.card > 51) return;
                 cards[i] = new PlayedCard(move.seat, move.card);
             }
-            _practiceTricks[count - 1] = new ObservedTrick(cards, view.lastTrickWinner);
+            _practiceTricks[count - 1] = new ObservedTrick(cards, view.lastTrickWinner, view.trump);
         }
 
-        private void DrawPracticeTricks(bool persian)
+        private void DrawPracticeTricks(bool persian, bool finished)
         {
             // Fixed header remains visible even when the new round has not played a card.
             var title = _showPracticeTricks ? "Hide practice trick history" : "Show practice trick history";
             if (ActionButton(persian, title, title, 44)) _showPracticeTricks = !_showPracticeTricks;
             if (!_showPracticeTricks) return;
 
-            DrawPracticeRound(_practiceRound, _practiceTrickHighWater, _practiceTricks, persian, ref _reviewCurrentTrick);
+            DrawPracticeRound(_practiceRound, _practiceTrickHighWater, _practiceTricks, persian, finished, ref _reviewCurrentTrick);
             if (_previousPracticeRound > 0)
                 DrawPracticeRound(_previousPracticeRound, _previousPracticeTrickCount, _previousPracticeTricks, persian,
-                    ref _reviewPreviousTrick);
+                    finished, ref _reviewPreviousTrick);
         }
 
-        private void DrawPracticeRound(int round, int count, ObservedTrick[] tricks, bool persian, ref int selected)
+        private void DrawPracticeRound(int round, int count, ObservedTrick[] tricks, bool persian, bool finished, ref int selected)
         {
             if (round <= 0) return;
             StatusLine(persian, "Round " + round + " · Completed tricks", _turn, 30,
@@ -330,6 +337,7 @@ namespace Hokmnameh.Unity
                     GUILayout.EndVertical();
                 }
                 GUILayout.EndHorizontal();
+                if (finished) ExplainObservedTrick(entry, persian);
             }
 
             GUILayout.BeginHorizontal();
@@ -347,6 +355,24 @@ namespace Hokmnameh.Unity
             GUILayout.EndHorizontal();
             if (destination != number)
                 selected = destination == count ? 0 : destination;
+        }
+
+        // A post-match explanation of the recorded outcome, not a hint about
+        // live play. It uses only the four displayed cards and that round's trump.
+        private void ExplainObservedTrick(ObservedTrick entry, bool persian)
+        {
+            if (entry.Trump < 0 || entry.Trump >= SuitNames.Length) return;
+            int led = HokmGame.SuitOf(entry.Cards[0].Card), winnerSuit = -1;
+            foreach (var play in entry.Cards)
+                if (play.Seat == entry.Winner) { winnerSuit = HokmGame.SuitOf(play.Card); break; }
+            if (winnerSuit < 0 || (winnerSuit != entry.Trump && winnerSuit != led)) return;
+
+            bool wonWithTrump = winnerSuit == entry.Trump;
+            var area = GUILayoutUtility.GetRect(0f, 35f, GUILayout.ExpandWidth(true));
+            if (Event.current.type != EventType.Repaint) return;
+            if (persian && _practiceReviewFa.TryDraw(area, _plain.normal.textColor,
+                wonWithTrump ? "trump-win" : "led-win")) return;
+            GUI.Label(area, wonWithTrump ? "The highest trump card won." : "The highest card of the led suit won.", _plain);
         }
 
         private void DrawDealControls(bool persian)
