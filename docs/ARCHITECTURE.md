@@ -319,3 +319,18 @@ most one placement, so there are at most four, ordered by seat number. A
 placement is not proof of rendering or a billable impression. This contract
 does not select campaigns, grant items, send telemetry, charge sponsors, or
 affect any rule, shuffle, MMR, account or live game view.
+
+## Post-match card baseline (S11-W02-T01)
+
+Internal research code estimates the partnership's **current round** win rate
+for every recorded legal card using the same 128 sampled worlds. Worlds are
+uniform over allocations consistent with the actor's current hand, public
+played cards, remaining seat sizes and publicly observed follow-suit voids.
+The rollout plays the lowest legal rank with a stable card-ID tie-break
+using shared Classic rules. It is not a calibrated model of other players,
+a match-win estimate or a trump-selection scorer. Each card's model estimate
+has a Wilson interval; a simultaneous bound on paired differences covers the
+sample-selected best vs. the recorded choice. These bounds describe sampling
+noise, not model bias or the player's actual ability. Unsupported or
+inconsistent observations return no estimate. No endpoint, report delivery,
+live integration, persistence or hidden hand serialization was added.
