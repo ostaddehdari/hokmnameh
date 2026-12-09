@@ -115,7 +115,7 @@ function assertSeatProjection(payload, roomId, seat, ownCount, websocket = false
     return [];
   }
   onlyWireKeys(snapshot, ['phase', 'yourSeat', 'hakem', 'turn', 'trump', 'round', 'hand',
-    'handCounts', 'tricksWon', 'matchPoints', 'trick', 'lastTrick', 'lastTrickWinner',
+    'handCounts', 'tricksWon', 'matchPoints', 'trick', 'lastTrick', 'observedVoidSuits', 'lastTrickWinner',
     'winnerTeam', 'ledSuit', 'ruleset', 'shuffleAlgorithmId', 'shuffleCommitment',
     'cutIndex', 'dealPlanVersion', 'dealCursor'], 'seat snapshot');
   assert.ok(snapshot.yourSeat === seat, 'projection bound to authenticated seat');
@@ -129,6 +129,9 @@ function assertSeatProjection(payload, roomId, seat, ownCount, websocket = false
   validWireInts(snapshot.hand, ownCount, 0, 51, 'own cards');
   assert.ok(new Set(snapshot.hand).size === ownCount, 'own cards are unique');
   validWireInts(snapshot.handCounts, 4, 0, 13, 'public hand counts');
+  // A failed follow-suit is visible to every player; the four masks contain
+  // only those public suit observations and never another private hand.
+  validWireInts(snapshot.observedVoidSuits, 4, 0, 15, 'public void observations');
   assert.ok(snapshot.handCounts[seat] === ownCount, 'own count agrees with public counts');
   validWireInts(snapshot.tricksWon, 2, 0, 13, 'public trick counts');
   validWireInts(snapshot.matchPoints, 2, 0, Number.MAX_SAFE_INTEGER, 'public match points');
