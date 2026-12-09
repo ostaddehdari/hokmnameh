@@ -27,7 +27,7 @@ namespace Hokmnameh.Unity
             return chars == null ? input : new string(chars);
         }
 
-        private static bool TryAddress(string value, out string normalized)
+        internal static bool TryAddress(string value, out string normalized)
         {
             normalized = "";
             if (!IPAddress.TryParse(value, out var address) || address == null ||

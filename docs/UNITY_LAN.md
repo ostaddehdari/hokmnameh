@@ -10,7 +10,7 @@
 6. On phones B/C/D join A's hotspot. While waiting for players, A sees a bounded list of local IPv4 candidates (private Wi-Fi/Ethernet addresses first; link-local last). Tap to copy the address on the shared network, then use the separate individual private 32-character seat code shared by A; click `Join local game`. Do not share another player's code.
 7. After all four join, the host announces the E-04 Cut. The authorized seat cuts, the first five cards are distributed, Hakem selects trump, and the remaining two packets of four are dealt before play.
 
-**Address discovery:** the app takes a local interface inventory on host startup or when Refresh is tapped, not on each render frame. It filters loopback, public IPv4, IPv6, down and known tunnel interfaces, deduplicates addresses, and shows at most eight candidates. This is not a reachability check: if the correct address is absent or unreachable, check the hotspot/Wi-Fi settings and use a shared router. Persian/English copy and fallback hints use `LanDiscoveryFa` (regenerate with `--atlas discovery`). No QR, external lookup, automatic pairing or code broadcast is added.
+**Address discovery:** the app takes a local interface inventory on host startup or when Refresh is tapped, not on each render frame. It filters loopback, public IPv4, IPv6, down and known tunnel interfaces, deduplicates addresses, and shows at most eight candidates. This is not a reachability check: if the correct address is absent or unreachable, check the hotspot/Wi-Fi settings and use a shared router. Persian/English copy and fallback hints use `LanDiscoveryFa` (regenerate with `--atlas discovery`). Host-side QR can show the selected local IPv4 as plain text. Open **QR** after selecting an address; a guest can use an offline QR reader if available and copy the address into the host field, or enter it manually. The QR does not include the private seat code, any URL, or any internet request, and does not connect automatically. Share the seat code separately. Selecting a different address, refreshing away a stale address, or leaving the host table clears the QR. In-app camera scanning and device acceptance are not provided by this change.
 
 **Private invitation:** the host may select a displayed local address, then tap
 Copy table seat 2/3/4 invitation for the intended guest (or copy the seat code alone
@@ -29,7 +29,7 @@ Clipboard contents may be accessible to the operating system or another app:
 share only with the intended seat and clear the clipboard when finished. Manual
 IPv4/code entry remains available if clipboard access fails. Persian labels use
 `LanInvitationFa` (`--atlas invitation` with the same pinned Vazirmatn Bold
-font used by `tooling/ui/build_lobby_fa.py`). No QR scanner or QR reachability claim.
+font used by `tooling/ui/build_lobby_fa.py`). No in-app scanner or QR reachability claim.
 
 **Hotspot note:** Not all Android devices permit peer-to-peer access between hotspot clients. Some isolate peers or assign gateways differently. Test target handset brands and Android releases before committing to this method. Use a normal Wi-Fi router as a deterministic fallback.
 
