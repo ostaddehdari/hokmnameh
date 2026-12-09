@@ -121,6 +121,33 @@ public sealed class AuthService
         return identity;
     }
 
+    // Capture only the hashed bearer and the authenticated account, not the HTTP
+    // request or raw credential. A socket must reauthorize the original session.
+    internal Func<CancellationToken, Task<bool>>? BindSocketSession(HttpRequest request, Guid accountId)
+    {
+        var hash = TokenHash(request);
+        if (hash == null || accountId == Guid.Empty) return null;
+        return ct => IsSocketSessionActiveAsync(accountId, hash, ct);
+    }
+
+    private async Task<bool> IsSocketSessionActiveAsync(Guid accountId, byte[] hash, CancellationToken ct)
+    {
+        await using var c = new NpgsqlConnection(_connectionString);
+        await c.OpenAsync(ct);
+        await using var cmd = new NpgsqlCommand("""
+            SELECT EXISTS (
+                SELECT 1 FROM auth_sessions s
+                JOIN accounts a ON a.id=s.account_id AND a.status='active'
+                WHERE s.account_id=@account AND s.token_hash=@hash
+                  AND s.revoked_at IS NULL AND s.expires_at>now()
+            )
+            """, c);
+        cmd.Parameters.AddWithValue("account", accountId);
+        cmd.Parameters.AddWithValue("hash", hash);
+        // Read-only revalidation; no write amplification through heartbeat frames.
+        return await cmd.ExecuteScalarAsync(ct) is true;
+    }
+
     public async Task<bool> LogoutAsync(HttpRequest request, CancellationToken ct)
     {
         var hash = TokenHash(request);

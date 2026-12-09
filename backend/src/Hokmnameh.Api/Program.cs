@@ -26,6 +26,40 @@ if (args is ["--verify-replay", var matchText])
     return;
 }
 
+// Operator-only proof verification. No HTTP/WS route or secret material in the report.
+// A replay-verification success is not a reveal authorization or proof of finality.
+if (args.Length > 0 && args[0] == "--verify-audit")
+{
+    AuditReplayVerificationV1 result;
+    if (args.Length != 2 || !Guid.TryParse(args[1], out var auditMatchId) || auditMatchId == Guid.Empty)
+        result = new(false, AuditReplayFailureV1.InvalidFormat, 0, 0, 0, false);
+    else
+    {
+        try
+        {
+            var settings = new ConfigurationBuilder().AddEnvironmentVariables().Build();
+            var store = new PostgresMatchStore(settings.GetConnectionString("Postgres") ?? "",
+                settings["Hokm:AuditKeyBase64"] ?? "", "free");
+            using var bundle = store.LoadReplay(auditMatchId);
+            result = MatchReplay.VerifyAudit(bundle);
+        }
+        catch (Exception)
+        {
+            // Invalid config, expired/missing proof, authentication tag failure or
+            // unavailable store all fail closed without propagating exception text.
+            result = new(false, AuditReplayFailureV1.ProofUnavailableOrUnreadable, 0, 0, 0, false);
+        }
+    }
+    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+    {
+        format = "hokmnameh-audit-verify-v1", verified = result.Verified,
+        failure = result.Failure.ToString(), sequence = result.Sequence, round = result.Round,
+        closedRounds = result.ClosedRounds, allRoundsClosed = result.AllRoundsClosed
+    }));
+    Environment.ExitCode = result.Verified ? 0 : 1;
+    return;
+}
+
 static string RatePartition(HttpContext context) =>
     $"ip:{context.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
 
@@ -523,11 +557,17 @@ api.MapGet("/ws/rooms/{roomId:guid}", async (Guid roomId, HttpContext context, A
     catch (KeyNotFoundException) { context.Response.StatusCode = 404; return; }
     var seat = room.SeatOf(identity.AccountId);
     if (!seat.HasValue) { context.Response.StatusCode = 403; return; }
-    using var socket = await context.WebSockets.AcceptWebSocketAsync();
+    var sessionCheck = auth.BindSocketSession(context.Request, identity.AccountId);
+    if (sessionCheck == null) { context.Response.StatusCode = 401; return; }
+
+    using var socket = new SessionBoundWebSocket(await context.WebSockets.AcceptWebSocketAsync(),
+        sessionCheck, context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Hokmnameh.SocketAuthorization"));
+    using var monitorStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+    var monitor = socket.MonitorAsync(monitorStop.Token);
     var connectionId = Guid.NewGuid();
-    room.RegisterSocket(connectionId, socket, identity.AccountId);
     try
     {
+        room.RegisterSocket(connectionId, socket, identity.AccountId);
         await room.BroadcastAsync(ct);
         // Mutations only via authenticated HTTP commands; client ping and state ACK are control frames.
         var buffer = new byte[1024];
@@ -540,9 +580,10 @@ api.MapGet("/ws/rooms/{roomId:guid}", async (Guid roomId, HttpContext context, A
             {
                 using var frame = System.Text.Json.JsonDocument.Parse(buffer.AsMemory(0, result.Count));
                 var root = frame.RootElement;
-                if (!root.TryGetProperty("type", out var kind) || kind.ValueKind != System.Text.Json.JsonValueKind.String) break;
+                if (root.ValueKind != System.Text.Json.JsonValueKind.Object ||
+                    !root.TryGetProperty("type", out var kind) || kind.ValueKind != System.Text.Json.JsonValueKind.String) break;
                 if (kind.GetString() == "ack" && root.TryGetProperty("stateVersion", out var version) &&
-                    version.TryGetInt64(out var number)) room.Acknowledge(connectionId, number);
+                    version.ValueKind == System.Text.Json.JsonValueKind.Number && version.TryGetInt64(out var number)) room.Acknowledge(connectionId, number);
                 else if (kind.GetString() == "ping") await room.PongAsync(connectionId, ct);
                 else break;
             }
@@ -554,8 +595,15 @@ api.MapGet("/ws/rooms/{roomId:guid}", async (Guid roomId, HttpContext context, A
     finally
     {
         room.RemoveSocket(connectionId);
-        if (socket.State == WebSocketState.Open)
-            await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None);
+        monitorStop.Cancel();
+        await monitor;
+        if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+        {
+            using var closeTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            try { await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "bye", closeTimeout.Token); }
+            catch (WebSocketException) { socket.Abort(); }
+            catch (OperationCanceledException) { socket.Abort(); }
+        }
     }
 }).RequireRateLimiting("websocket-connect");
 

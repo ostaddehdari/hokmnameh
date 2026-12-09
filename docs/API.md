@@ -131,3 +131,13 @@ Online room creation requires PostgreSQL migration `002_match_audit` and a prote
 * `GET /api/v1/academy/progress` (bearer) returns `completedRounds`, `practiceXp`, `starterClaimed`, `starterCredit`. Only durable practice round results with that account's eligible human seat count; free matches, offline games, bots and timeout-assisted seats do not count. Practice XP uses the existing daily server-side policy, independently of starter credit.
 * `POST /api/v1/academy/starter-credit/claim` (bearer, no body) records one 200-soft-coin starter credit per account once its first eligible online practice round completes. Before eligibility it returns 409; after a successful claim, all retries return the existing credit without incrementing it. No client match ID, score, or amount is accepted. Repeated practice cannot mint additional credits. This is an onboarding award ledger only, not a spendable wallet; S08 economy integration remains open.
 * The prototype's first eligible round is its initial Academy milestone, not a full curriculum or completion of a multi-round match. The Unity lobby shows server-derived counts and permits an explicit claim; offline practice has no authoritative rewards. The Unity Academy lobby offers all three difficulty levels separately for online and offline practice; physical-device/Editor visual acceptance and a full curriculum remain open.
+
+
+Established room WebSockets stay bound to the original bearer/session and
+account. State/pong sends and incoming ACK/ping are reauthorized against the
+active, unexpired, unrevoked session before applying the frame. Idle checks
+occur every ten seconds. An inactive session, failed/timed-out authorization,
+or excess inbound control frames (64 per ten-second connection window) aborts
+the socket; obtain a valid bearer and use the normal reconnect/HTTP resync
+flow. No identity or room is chosen from client frame fields. An already
+authorized frame can still be in flight across a concurrent revocation.
