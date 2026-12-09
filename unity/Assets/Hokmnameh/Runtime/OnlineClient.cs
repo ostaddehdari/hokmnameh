@@ -67,6 +67,7 @@ namespace Hokmnameh.Unity
         private OnlineRealtime _realtime;
         private long _observedConnectionEpoch;
         private readonly OnboardingFlow _onboarding = new OnboardingFlow();
+        private bool _practiceProfilePending;
         private readonly HudRefreshGate _hudRefresh = new HudRefreshGate();
         private bool _stopped;
         private float _lastHudRefresh = -30f;
@@ -223,6 +224,14 @@ namespace Hokmnameh.Unity
                 throw new FormatException("Phone verification changed the guest account");
             _phoneChallenge = null;
             _hudRefresh.Reset();
+            // Do not let a previous guest/profile callback launch work under
+            // the newly issued bearer.
+            _onboarding.CompleteGuest(false);
+            if (_practiceProfilePending)
+            {
+                _practiceProfilePending = false;
+                _onboarding.EndPractice();
+            }
             Profile = null; Progress = null; Reputation = null; ResetAcademy();
             _academyHistoryGeneration++;
             AcademyHistory = null; AcademyHistoryPending = false; AcademyHistoryUnavailable = false;
@@ -243,6 +252,7 @@ namespace Hokmnameh.Unity
                     () => _onboarding.CompleteGuest(false));
                 return;
             }
+            var identity = _hudRefresh.CaptureIdentity();
             _runner.StartCoroutine(Request("POST", "/api/v1/identity/guest", null, data =>
             {
                 var guest = JsonUtility.FromJson<OnlineGuest>(data);
@@ -259,11 +269,14 @@ namespace Hokmnameh.Unity
                 RefreshHud();
                 RefreshProfile(() => _onboarding.CompleteGuest(true),
                     () => _onboarding.CompleteGuest(false));
-            }, null, () => _onboarding.CompleteGuest(false)));
+            }, null, () => _onboarding.CompleteGuest(false),
+                isCurrent: () => _hudRefresh.IsCurrentIdentity(identity)));
         }
         public void RefreshProfile(Action onReady = null, Action onFailure = null)
         {
-            if (!string.IsNullOrEmpty(_token)) _runner.StartCoroutine(Request("GET", "/api/v1/profile", null,
+            if (_stopped || string.IsNullOrEmpty(_token)) return;
+            var identity = _hudRefresh.CaptureIdentity();
+            _runner.StartCoroutine(Request("GET", "/api/v1/profile", null,
                 data => {
                     var profile = JsonUtility.FromJson<OnlineProfile>(data);
                     if (profile == null || profile.accountId != _accountId ||
@@ -277,7 +290,7 @@ namespace Hokmnameh.Unity
                     }
                     onReady?.Invoke();
                 },
-                null, onFailure));
+                null, onFailure, isCurrent: () => _hudRefresh.IsCurrentIdentity(identity)));
         }
         // Cosmetic metadata is public and optional. A legacy or unavailable API leaves
         // the built-in choices intact without overwriting profile status or sending tokens.
@@ -355,10 +368,12 @@ namespace Hokmnameh.Unity
         public void SaveProfile(string nickname, string avatarId, Action onSaved = null,
             Action onFailure = null)
         {
-            if (Profile == null) { onFailure?.Invoke(); return; }
+            if (_stopped || Profile == null || string.IsNullOrEmpty(_token))
+            { onFailure?.Invoke(); return; }
             if (Profile.nickname == nickname && Profile.avatarId == avatarId)
             { onSaved?.Invoke(); return; }
             var update = new ProfileUpdate { nickname = nickname, avatarId = avatarId };
+            var identity = _hudRefresh.CaptureIdentity();
             _runner.StartCoroutine(Request("PUT", "/api/v1/profile", JsonUtility.ToJson(update),
                 data => {
                     var profile = JsonUtility.FromJson<OnlineProfile>(data);
@@ -370,40 +385,47 @@ namespace Hokmnameh.Unity
                     onSaved?.Invoke();
                 },
                 "\"" + Profile.version + ":" + Profile.nicknameVersion + "\"", () =>
-                { RefreshProfile(); onFailure?.Invoke(); }));
+                { RefreshProfile(); onFailure?.Invoke(); },
+                isCurrent: () => _hudRefresh.IsCurrentIdentity(identity)));
         }
         public void StartPractice(string nickname, string avatarId, int difficulty = HokmBot.Intermediate)
         {
             if (!string.IsNullOrEmpty(_roomId) || _stopped) return;
             if (Profile == null) { CreateGuest(() => StartPractice(nickname,avatarId,difficulty)); return; }
             if (!_onboarding.BeginPractice()) return;
-            SaveProfile(nickname, avatarId, () => CreateRoom(true, practiceDifficulty: difficulty),
-                () => _onboarding.EndPractice());
+            _practiceProfilePending = true;
+            SaveProfile(nickname, avatarId, () =>
+                {
+                    _practiceProfilePending = false;
+                    CreateRoom(true, practiceDifficulty: difficulty);
+                }, () =>
+                {
+                    _practiceProfilePending = false;
+                    _onboarding.EndPractice();
+                });
         }
         public void RefreshHud()
         {
-            if (string.IsNullOrEmpty(_token)) return;
+            if (_stopped || string.IsNullOrEmpty(_token)) return;
             _lastHudRefresh = Time.realtimeSinceStartup;
             RefreshAcademy();
             var progressRequest = _hudRefresh.BeginProgress();
             var reputationRequest = _hudRefresh.BeginReputation();
             _runner.StartCoroutine(Request("GET", "/api/v1/profile/progress", null,
                 data => {
-                    if (!_hudRefresh.IsCurrentProgress(progressRequest)) return;
                     var progress = JsonUtility.FromJson<OnlineProgress>(data);
                     if (progress == null || progress.accountId != _accountId ||
                         progress.level < 1 || progress.xp < 0)
                         throw new FormatException("Progress response is incomplete");
                     Progress = progress;
-                }));
+                }, isCurrent: () => _hudRefresh.IsCurrentProgress(progressRequest)));
             _runner.StartCoroutine(Request("GET", "/api/v1/profile/reputation", null,
                 data => {
-                    if (!_hudRefresh.IsCurrentReputation(reputationRequest)) return;
                     var reputation = JsonUtility.FromJson<OnlineReputation>(data);
                     if (reputation == null || reputation.version < 1)
                         throw new FormatException("Reputation response is incomplete");
                     Reputation = reputation;
-                }));
+                }, isCurrent: () => _hudRefresh.IsCurrentReputation(reputationRequest)));
         }
         private void ResetAcademy()
         {
@@ -716,8 +738,9 @@ namespace Hokmnameh.Unity
             return true;
         }
         private IEnumerator Request(string method, string path, string json, Action<string> onSuccess,
-            string ifMatch = null, Action onFailure = null, bool quiet = false)
+            string ifMatch = null, Action onFailure = null, bool quiet = false, Func<bool> isCurrent = null)
         {
+            if (_stopped || (isCurrent != null && !isCurrent())) yield break;
             using (var request = new UnityWebRequest(_baseUrl + path, method))
             {
                 request.downloadHandler = new DownloadHandlerBuffer();
@@ -731,9 +754,9 @@ namespace Hokmnameh.Unity
                 if (!string.IsNullOrEmpty(ifMatch)) request.SetRequestHeader("If-Match", ifMatch);
                 request.timeout = 12;
                 yield return request.SendWebRequest();
-                // Leaving the onboarding screen invalidates both success and failure
-                // callbacks; neither may revive UI work from the previous session.
-                if (_stopped) yield break;
+                // Leaving the screen or superseding a scoped request invalidates
+                // success, failure and status updates before any callback runs.
+                if (_stopped || (isCurrent != null && !isCurrent())) yield break;
                 if (request.result != UnityWebRequest.Result.Success)
                 {
                     if (!quiet) Status = "HTTP " + request.responseCode + " " + request.error;
@@ -756,6 +779,7 @@ namespace Hokmnameh.Unity
             ResetAcademy();
             _hudRefresh.Reset();
             _onboarding.CompleteGuest(false);
+            _practiceProfilePending = false;
             _onboarding.EndPractice();
             _roomId = "";
             _realtime?.Dispose();

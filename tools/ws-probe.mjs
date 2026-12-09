@@ -8,12 +8,20 @@ export function connectRoom(base, path, token) {
     const request = http.request(url, { headers: {
       connection: 'Upgrade', upgrade: 'websocket',
       'sec-websocket-key': randomBytes(16).toString('base64'),
-      'sec-websocket-version': '13', authorization: `Bearer ${token}`
+      'sec-websocket-version': '13', ...(token == null ? {} : { authorization: `Bearer ${token}` })
     } });
     request.setTimeout(5000, () => request.destroy(new Error('WebSocket handshake timed out')));
     request.on('response', response => {
+      // Preserve only the status and body size for negative-handshake tests.
+      // Never retain or log the response text (a privacy regression could put
+      // sensitive data in it).
+      let bodyBytes = 0;
+      response.on('data', chunk => { bodyBytes += chunk.length; });
+      response.on('error', reject);
+      response.on('end', () => reject(Object.assign(
+        new Error(`WebSocket refused with HTTP ${response.statusCode}`),
+        { statusCode: response.statusCode, bodyBytes })));
       response.resume();
-      reject(new Error(`WebSocket refused with HTTP ${response.statusCode}`));
     });
     request.on('error', reject);
     request.on('upgrade', (response, socket, head) => {

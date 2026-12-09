@@ -10,6 +10,7 @@ public sealed record GuestIdentity(Guid AccountId, string Nickname, string Acces
 public sealed record Identity(Guid AccountId, string Nickname);
 public sealed record AccountSession(Guid Id, Guid? DeviceId, DateTime CreatedAt,
     DateTime ExpiresAt, DateTime? LastSeenAt, bool Current);
+public enum SessionRevokeResult { Unauthorized, NotFound, Revoked }
 public sealed class AuthService
 {
     private readonly string _connectionString;
@@ -110,6 +111,8 @@ public sealed class AuthService
         {
             await using var touch = new NpgsqlCommand("""
                 UPDATE auth_sessions SET last_seen_at=now() WHERE id=@id AND revoked_at IS NULL
+                  AND expires_at>now()
+                  AND EXISTS (SELECT 1 FROM accounts a WHERE a.id=auth_sessions.account_id AND a.status='active')
                   AND (last_seen_at IS NULL OR last_seen_at<now()-interval '5 minutes')
                 """, c);
             touch.Parameters.AddWithValue("id", sessionId);
@@ -132,17 +135,25 @@ public sealed class AuthService
         return await cmd.ExecuteNonQueryAsync(ct) == 1;
     }
 
-    public async Task<IReadOnlyList<AccountSession>> ListSessionsAsync(Guid accountId,
+    public async Task<IReadOnlyList<AccountSession>?> ListSessionsAsync(Guid accountId,
         HttpRequest request, CancellationToken ct)
     {
-        var hash = TokenHash(request) ?? throw new InvalidOperationException("Bearer required");
+        var hash = TokenHash(request);
+        if (hash == null) return null;
         await using var c = new NpgsqlConnection(_connectionString);
         await c.OpenAsync(ct);
+        // Recheck the caller at this statement's snapshot, not merely at the
+        // route's earlier validation (logout/rotation/expiry can intervene).
+        // The valid caller is itself a visible row, so zero rows means unauthorized.
         await using var cmd = new NpgsqlCommand("""
-            SELECT id,device_id,created_at,expires_at,last_seen_at,token_hash=@hash
-            FROM auth_sessions
-            WHERE account_id=@account AND revoked_at IS NULL AND expires_at>now()
-            ORDER BY (token_hash=@hash) DESC,created_at DESC,id DESC LIMIT 100
+            SELECT target.id,target.device_id,target.created_at,target.expires_at,target.last_seen_at,target.id=caller.id
+            FROM auth_sessions caller
+            JOIN accounts a ON a.id=caller.account_id AND a.status='active'
+            JOIN auth_sessions target ON target.account_id=caller.account_id
+            WHERE caller.account_id=@account AND caller.token_hash=@hash
+              AND caller.revoked_at IS NULL AND caller.expires_at>now()
+              AND target.revoked_at IS NULL AND target.expires_at>now()
+            ORDER BY (target.id=caller.id) DESC,target.created_at DESC,target.id DESC LIMIT 100
             """, c);
         cmd.Parameters.AddWithValue("account", accountId);
         cmd.Parameters.AddWithValue("hash", hash);
@@ -153,20 +164,39 @@ public sealed class AuthService
                 reader.IsDBNull(1) ? null : reader.GetGuid(1), reader.GetDateTime(2),
                 reader.GetDateTime(3), reader.IsDBNull(4) ? null : reader.GetDateTime(4),
                 reader.GetBoolean(5)));
-        return sessions;
+        return sessions.Count == 0 ? null : sessions;
     }
 
-    public async Task<bool> RevokeSessionAsync(Guid accountId, Guid sessionId, CancellationToken ct)
+    public async Task<SessionRevokeResult> RevokeSessionAsync(Guid accountId, Guid sessionId,
+        HttpRequest request, CancellationToken ct)
     {
+        var hash = TokenHash(request);
+        if (hash == null) return SessionRevokeResult.Unauthorized;
         await using var c = new NpgsqlConnection(_connectionString);
         await c.OpenAsync(ct);
+        // The caller authorization and ownership-constrained mutation share
+        // one statement. A stale, foreign or inactive caller is never sufficient
+        // authority just because an application passed a previously validated ID.
         await using var cmd = new NpgsqlCommand("""
-            UPDATE auth_sessions SET revoked_at=now(),revoked_reason='user-session-revoke'
-            WHERE id=@session AND account_id=@account AND revoked_at IS NULL AND expires_at>now()
+            WITH caller AS MATERIALIZED (
+                SELECT s.account_id FROM auth_sessions s
+                JOIN accounts a ON a.id=s.account_id AND a.status='active'
+                WHERE s.account_id=@account AND s.token_hash=@hash
+                  AND s.revoked_at IS NULL AND s.expires_at>now()
+            ), revoked AS (
+                UPDATE auth_sessions target SET revoked_at=now(),revoked_reason='user-session-revoke'
+                WHERE target.id=@session AND target.revoked_at IS NULL AND target.expires_at>now()
+                  AND EXISTS (SELECT 1 FROM caller WHERE caller.account_id=target.account_id)
+                RETURNING target.id
+            )
+            SELECT EXISTS (SELECT 1 FROM caller), EXISTS (SELECT 1 FROM revoked)
             """, c);
         cmd.Parameters.AddWithValue("session", sessionId);
         cmd.Parameters.AddWithValue("account", accountId);
-        return await cmd.ExecuteNonQueryAsync(ct) == 1;
+        cmd.Parameters.AddWithValue("hash", hash);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct) || !reader.GetBoolean(0)) return SessionRevokeResult.Unauthorized;
+        return reader.GetBoolean(1) ? SessionRevokeResult.Revoked : SessionRevokeResult.NotFound;
     }
 
     private static byte[]? TokenHash(HttpRequest request)
