@@ -70,6 +70,15 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
             match.Parameters.AddWithValue("mode", _mode);
             match.ExecuteNonQuery();
         }
+        using (var guard = new NpgsqlCommand("""
+            SELECT id FROM recorded_matches WHERE id=@match AND game_mode=@mode AND ruleset_version=@ruleset FOR UPDATE
+            """, c, tx))
+        {
+            guard.Parameters.AddWithValue("match", roomId);
+            guard.Parameters.AddWithValue("mode", _mode);
+            guard.Parameters.AddWithValue("ruleset", rulesetVersion);
+            if (guard.ExecuteScalar() == null) throw new GameRuleException("Invalid durable match identity");
+        }
         using (var participant = new NpgsqlCommand("""
             INSERT INTO match_participants(match_id,account_id,seat) VALUES (@match,@account,@seat)
             ON CONFLICT(match_id,seat) DO UPDATE SET account_id=EXCLUDED.account_id
@@ -98,7 +107,18 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
     public void SaveCheckpoint(RoomCheckpointV1 checkpoint, E04Round? pendingCut)
     {
         using var c = new NpgsqlConnection(_connectionString); c.Open();
-        SaveCheckpoint(c, null, checkpoint, pendingCut);
+        using var tx = c.BeginTransaction();
+        // A standalone checkpoint/roster write must serialize with transitions.
+        using (var guard = new NpgsqlCommand(
+            "SELECT audit_sequence FROM recorded_matches WHERE id=@id AND game_mode=@mode FOR UPDATE", c, tx))
+        {
+            guard.Parameters.AddWithValue("id", checkpoint.MatchId);
+            guard.Parameters.AddWithValue("mode", _mode);
+            if (guard.ExecuteScalar() is not long version || version != checkpoint.StateVersion)
+                throw new GameRuleException("Stale durable room checkpoint");
+        }
+        SaveCheckpoint(c, tx, checkpoint, pendingCut);
+        tx.Commit();
     }
 
     private void SaveCheckpoint(NpgsqlConnection c, NpgsqlTransaction? tx, RoomCheckpointV1 checkpoint,
@@ -180,7 +200,15 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
     internal IReadOnlyList<RoomCheckpointV1> LoadCheckpoints()
     {
         using var c = new NpgsqlConnection(_connectionString); c.Open();
-        using var cmd = new NpgsqlCommand("""
+        using var cmd = new NpgsqlCommand(CheckpointSelection + " ORDER BY cp.updated_at,cp.match_id", c);
+        cmd.Parameters.AddWithValue("mode", _mode);
+        using var reader = cmd.ExecuteReader();
+        var result = new List<RoomCheckpointV1>();
+        while (reader.Read()) result.Add(ReadCheckpoint(reader));
+        return result;
+    }
+
+    private const string CheckpointSelection = """
             SELECT cp.match_id,cp.state_version,cp.invite_code,cp.game_mode,cp.requires_cut,
                    cp.seat0,cp.seat1,cp.seat2,cp.seat3,cp.turn_deadline,cp.pending_round,cp.sealed_cut_capable,cp.practice_difficulty
             FROM match_room_checkpoints_v1 cp
@@ -192,20 +220,48 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
                 LEFT JOIN match_participants p ON p.match_id=cp.match_id AND p.seat=roster.seat
                 WHERE roster.account_id IS DISTINCT FROM p.account_id
               )
-            ORDER BY cp.updated_at,cp.match_id
-            """, c);
-        cmd.Parameters.AddWithValue("mode", _mode);
-        using var reader = cmd.ExecuteReader();
-        var result = new List<RoomCheckpointV1>();
-        while (reader.Read())
+            """;
+
+    private static RoomCheckpointV1 ReadCheckpoint(NpgsqlDataReader reader)
+    {
+        var seats = new Guid?[4];
+        for (var i = 0; i < 4; i++) seats[i] = reader.IsDBNull(5 + i) ? null : reader.GetGuid(5 + i);
+        return new RoomCheckpointV1(reader.GetGuid(0), reader.GetInt64(1), reader.GetString(2),
+            reader.GetString(3), reader.GetBoolean(4), seats, reader.GetFieldValue<DateTimeOffset>(9),
+            reader.IsDBNull(10) ? null : reader.GetInt64(10), reader.GetBoolean(11), reader.GetInt32(12));
+    }
+
+    // Inventory is only a hint. Fetch roster, latest sequence, events, encrypted
+    // proofs and optional pending Cut from one consistent recovery snapshot.
+    internal (RoomCheckpointV1 Checkpoint, ReplayBundleV1 Bundle, E04Round? Pending)? LoadRecovery(Guid matchId)
+    {
+        using var c = new NpgsqlConnection(_connectionString); c.Open();
+        using var tx = c.BeginTransaction(IsolationLevel.RepeatableRead);
+        RoomCheckpointV1 checkpoint;
+        using (var cmd = new NpgsqlCommand(CheckpointSelection + " AND cp.match_id=@id", c, tx))
         {
-            var seats = new Guid?[4];
-            for (var i = 0; i < 4; i++) seats[i] = reader.IsDBNull(5 + i) ? null : reader.GetGuid(5 + i);
-            result.Add(new RoomCheckpointV1(reader.GetGuid(0), reader.GetInt64(1), reader.GetString(2),
-                reader.GetString(3), reader.GetBoolean(4), seats, reader.GetFieldValue<DateTimeOffset>(9),
-                reader.IsDBNull(10) ? null : reader.GetInt64(10), reader.GetBoolean(11), reader.GetInt32(12)));
+            cmd.Parameters.AddWithValue("mode", _mode);
+            cmd.Parameters.AddWithValue("id", matchId);
+            using var reader = cmd.ExecuteReader();
+            if (!reader.Read()) return null;
+            checkpoint = ReadCheckpoint(reader);
         }
-        return result;
+        ReplayBundleV1? bundle = null;
+        E04Round? pending = null;
+        try
+        {
+            bundle = LoadReplay(c, tx, matchId);
+            if (bundle.AuditSequence != checkpoint.StateVersion)
+                throw new GameRuleException("Recovery checkpoint version mismatch");
+            pending = LoadPendingCut(c, tx, checkpoint, bundle.Ruleset);
+            tx.Commit();
+            return (checkpoint, bundle, pending);
+        }
+        catch
+        {
+            pending?.Dispose(); bundle?.Dispose();
+            throw;
+        }
     }
 
     // Only startup authority gets the sealed pending seed; no HTTP DTO uses it.
@@ -213,10 +269,17 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
     {
         if (checkpoint.PendingRound == null) return null;
         using var c = new NpgsqlConnection(_connectionString); c.Open();
+        return LoadPendingCut(c, null, checkpoint, ruleset);
+    }
+
+    private E04Round? LoadPendingCut(NpgsqlConnection c, NpgsqlTransaction? tx,
+        RoomCheckpointV1 checkpoint, string ruleset)
+    {
+        if (checkpoint.PendingRound == null) return null;
         using var cmd = new NpgsqlCommand("""
             SELECT pending_commitment,pending_nonce,pending_ciphertext,pending_tag FROM match_room_checkpoints_v1
             WHERE match_id=@id AND state_version=@version AND pending_round=@round
-            """, c);
+            """, c, tx);
         cmd.Parameters.AddWithValue("id", checkpoint.MatchId);
         cmd.Parameters.AddWithValue("version", checkpoint.StateVersion);
         cmd.Parameters.AddWithValue("round", checkpoint.PendingRound.Value);
@@ -299,10 +362,13 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
                 command.Sequence != command.StateVersion + 1)
                 throw new GameRuleException("Stale or missing durable match version");
         }
+        var chainState = PrepareChain(connection, tx, roomId, command.StateVersion);
+        DateTimeOffset committedTimestamp;
         using (var insert = new NpgsqlCommand("""
             INSERT INTO match_events_v1(match_id,sequence,action_id,actor_seat,ruleset_version,
                 happened_at,state_version,kind,public_value)
             VALUES (@id,@sequence,@action,@seat,@ruleset,@at,@version,@kind,@value)
+            RETURNING happened_at
             """, connection, tx))
         {
             insert.Parameters.AddWithValue("id", roomId);
@@ -314,8 +380,13 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
             insert.Parameters.AddWithValue("version", command.Sequence);
             insert.Parameters.AddWithValue("kind", command.Kind);
             insert.Parameters.Add("value", NpgsqlDbType.Integer).Value = (object?)publicValue ?? DBNull.Value;
-            insert.ExecuteNonQuery();
+            using var reader = insert.ExecuteReader();
+            if (!reader.Read()) throw new GameRuleException("Missing durable event timestamp");
+            committedTimestamp = reader.GetFieldValue<DateTimeOffset>(0);
         }
+        AppendChain(connection, tx, roomId, chainState, new MatchEventV1(command.Sequence,
+            command.ActionId, command.ActorSeat, command.RulesetVersion, committedTimestamp,
+            command.Sequence, command.Kind, publicValue));
         if (command.Kind is "cut-selected" or "cut-fallback")
         {
             using var insertCut = new NpgsqlCommand("""
@@ -341,6 +412,164 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
             update.Parameters.AddWithValue("version", command.Sequence);
             update.ExecuteNonQuery();
         }
+    }
+
+    // A locally stored chain detects inconsistent events/links/head. It is
+    // NOT independent attestation against a database administrator.
+    private sealed record ChainHead(long Origin, string OriginHash, long Version,
+        long StartedRound, long LastRound, string LastHash);
+    private static string Digest(byte[] bytes) => Convert.ToHexString(bytes).ToLowerInvariant();
+
+    private static List<MatchEventV1> ReadEvents(NpgsqlConnection c, NpgsqlTransaction tx, Guid matchId)
+    {
+        var events = new List<MatchEventV1>();
+        using var cmd = new NpgsqlCommand("""
+            SELECT sequence,action_id,actor_seat,ruleset_version,happened_at,state_version,kind,public_value
+            FROM match_events_v1 WHERE match_id=@id ORDER BY sequence
+            """, c, tx);
+        cmd.Parameters.AddWithValue("id", matchId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            if (events.Count >= 100000) throw new GameRuleException("Durable event stream exceeds supported bound");
+            events.Add(new MatchEventV1(reader.GetInt64(0), reader.GetGuid(1), reader.GetInt16(2),
+                reader.GetString(3), reader.GetFieldValue<DateTimeOffset>(4), reader.GetInt64(5),
+                reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetInt32(7)));
+        }
+        return events;
+    }
+
+    private static ChainHead? ReadChainHead(NpgsqlConnection c, NpgsqlTransaction tx, Guid matchId)
+    {
+        using var cmd = new NpgsqlCommand("""
+            SELECT origin_sequence,origin_hash,state_version,started_round,last_round,last_hash
+            FROM match_event_chain_heads_v1 WHERE match_id=@id
+            """, c, tx);
+        cmd.Parameters.AddWithValue("id", matchId);
+        using var reader = cmd.ExecuteReader();
+        return reader.Read() ? new ChainHead(reader.GetInt64(0), Digest(reader.GetFieldValue<byte[]>(1)),
+            reader.GetInt64(2), reader.GetInt64(3), reader.GetInt64(4),
+            Digest(reader.GetFieldValue<byte[]>(5))) : null;
+    }
+
+    private static (ChainHead Head, RoundEventHashLinkV1 Link) AdvanceChain(Guid matchId,
+        ChainHead head, MatchEventV1 committed)
+    {
+        long started = head.StartedRound, round = head.LastRound;
+        if (committed.Kind is "cut-selected" or "cut-fallback")
+            round = checked(started + 1);
+        else if (committed.Kind == "round-started")
+        {
+            if (committed.PublicValue is not int start || start != started + 1)
+                throw new GameRuleException("Invalid durable round sequence");
+            started = start; round = start;
+        }
+        if (round < head.LastRound || round < 1 || round > int.MaxValue ||
+            round < started || round > started + 1)
+            throw new GameRuleException("Invalid durable round context");
+        var link = RoundEventHashChain.AppendLink(matchId, head.Version, head.LastHash, round, committed);
+        return (head with { Version = committed.Sequence, StartedRound = started, LastRound = round,
+            LastHash = link.EventHash }, link);
+    }
+
+    private static ChainHead GenesisHead(Guid id)
+    {
+        var genesis = RoundEventHashChain.GenesisDigest(id);
+        return new ChainHead(0, genesis, 0, 0, 1, genesis);
+    }
+
+    private static ChainHead PrepareChain(NpgsqlConnection c, NpgsqlTransaction tx, Guid id, long version)
+    {
+        // The recorded_matches row is already locked by Append. Initialize a
+        // pre-migration prefix only once, as explicitly locally derived history.
+        var existing = ReadChainHead(c, tx, id);
+        if (existing != null)
+        {
+            if (existing.Version != version) throw new GameRuleException("Durable event chain version mismatch");
+            return existing;
+        }
+        var events = ReadEvents(c, tx, id);
+        if (events.Count != version) throw new GameRuleException("Incomplete legacy event prefix");
+        var head = GenesisHead(id);
+        foreach (var e in events) head = AdvanceChain(id, head, e).Head;
+        head = head with { Origin = version, OriginHash = head.LastHash };
+        using var insert = new NpgsqlCommand("""
+            INSERT INTO match_event_chain_heads_v1(match_id,origin_sequence,origin_hash,state_version,started_round,last_round,last_hash)
+            VALUES (@id,@origin,@originHash,@version,@started,@round,@hash)
+            """, c, tx);
+        insert.Parameters.AddWithValue("id", id);
+        insert.Parameters.AddWithValue("origin", head.Origin);
+        insert.Parameters.AddWithValue("originHash", Convert.FromHexString(head.OriginHash));
+        insert.Parameters.AddWithValue("version", head.Version);
+        insert.Parameters.AddWithValue("started", head.StartedRound);
+        insert.Parameters.AddWithValue("round", head.LastRound);
+        insert.Parameters.AddWithValue("hash", Convert.FromHexString(head.LastHash));
+        insert.ExecuteNonQuery();
+        return head;
+    }
+
+    private static void AppendChain(NpgsqlConnection c, NpgsqlTransaction tx, Guid id,
+        ChainHead prior, MatchEventV1 committed)
+    {
+        var (head, link) = AdvanceChain(id, prior, committed);
+        using (var insert = new NpgsqlCommand("""
+            INSERT INTO match_event_chain_links_v1(match_id,sequence,round_number,prev_hash,event_hash)
+            VALUES (@id,@sequence,@round,@previous,@hash)
+            """, c, tx))
+        {
+            insert.Parameters.AddWithValue("id", id);
+            insert.Parameters.AddWithValue("sequence", link.Sequence);
+            insert.Parameters.AddWithValue("round", link.RoundId);
+            insert.Parameters.AddWithValue("previous", Convert.FromHexString(link.PrevHash));
+            insert.Parameters.AddWithValue("hash", Convert.FromHexString(link.EventHash));
+            insert.ExecuteNonQuery();
+        }
+        using var update = new NpgsqlCommand("""
+            UPDATE match_event_chain_heads_v1 SET state_version=@version,started_round=@started,
+                last_round=@round,last_hash=@hash WHERE match_id=@id AND state_version=@prior
+            """, c, tx);
+        update.Parameters.AddWithValue("id", id);
+        update.Parameters.AddWithValue("version", head.Version);
+        update.Parameters.AddWithValue("started", head.StartedRound);
+        update.Parameters.AddWithValue("round", head.LastRound);
+        update.Parameters.AddWithValue("hash", Convert.FromHexString(head.LastHash));
+        update.Parameters.AddWithValue("prior", prior.Version);
+        if (update.ExecuteNonQuery() != 1) throw new GameRuleException("Stale durable event chain");
+    }
+
+    private static void VerifyStoredChain(NpgsqlConnection c, NpgsqlTransaction tx, Guid id,
+        long version, List<MatchEventV1> events)
+    {
+        var saved = ReadChainHead(c, tx, id);
+        if (saved == null) return; // Legacy rows: replay rules still apply; no hash attestation.
+        if (saved.Version != version || saved.Origin < 0 || saved.Origin > version)
+            throw new GameRuleException("Incomplete durable hash chain");
+        using var cmd = new NpgsqlCommand("""
+            SELECT sequence,round_number,prev_hash,event_hash FROM match_event_chain_links_v1
+            WHERE match_id=@id ORDER BY sequence
+            """, c, tx);
+        cmd.Parameters.AddWithValue("id", id);
+        using var reader = cmd.ExecuteReader();
+        var head = GenesisHead(id);
+        if (saved.Origin == 0 && saved.OriginHash != head.LastHash)
+            throw new GameRuleException("Durable chain genesis mismatch");
+        foreach (var e in events)
+        {
+            var advanced = AdvanceChain(id, head, e);
+            head = advanced.Head;
+            if (e.Sequence == saved.Origin && head.LastHash != saved.OriginHash)
+                throw new GameRuleException("Durable chain origin mismatch");
+            if (e.Sequence <= saved.Origin) continue;
+            var link = advanced.Link;
+            if (!reader.Read() || reader.GetInt64(0) != link.Sequence ||
+                reader.GetInt64(1) != link.RoundId ||
+                Digest(reader.GetFieldValue<byte[]>(2)) != link.PrevHash ||
+                Digest(reader.GetFieldValue<byte[]>(3)) != link.EventHash)
+                throw new GameRuleException("Durable event hash mismatch");
+        }
+        if (reader.Read() || head.Version != saved.Version || head.LastHash != saved.LastHash ||
+            head.StartedRound != saved.StartedRound || head.LastRound != saved.LastRound)
+            throw new GameRuleException("Durable chain head mismatch");
     }
 
     private void AwardClosedRound(NpgsqlConnection c, NpgsqlTransaction tx, Guid matchId,
@@ -480,6 +709,13 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
     {
         using var c = new NpgsqlConnection(_connectionString); c.Open();
         using var tx = c.BeginTransaction(IsolationLevel.RepeatableRead);
+        var bundle = LoadReplay(c, tx, matchId);
+        try { tx.Commit(); return bundle; }
+        catch { bundle.Dispose(); throw; }
+    }
+
+    private ReplayBundleV1 LoadReplay(NpgsqlConnection c, NpgsqlTransaction tx, Guid matchId)
+    {
         string ruleset; long sequence;
         using (var cmd = new NpgsqlCommand(
             "SELECT ruleset_version,audit_sequence FROM recorded_matches WHERE id=@id", c, tx))
@@ -489,18 +725,9 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
             if (!reader.Read()) throw new GameRuleException("Match replay not found");
             ruleset = reader.GetString(0); sequence = reader.GetInt64(1);
         }
-        var events = new List<MatchEventV1>();
-        using (var cmd = new NpgsqlCommand("""
-            SELECT sequence,action_id,actor_seat,ruleset_version,happened_at,state_version,kind,public_value
-            FROM match_events_v1 WHERE match_id=@id ORDER BY sequence
-            """, c, tx))
-        {
-            cmd.Parameters.AddWithValue("id", matchId);
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read()) events.Add(new MatchEventV1(reader.GetInt64(0), reader.GetGuid(1),
-                reader.GetInt16(2), reader.GetString(3), reader.GetFieldValue<DateTimeOffset>(4),
-                reader.GetInt64(5), reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetInt32(7)));
-        }
+        var events = ReadEvents(c, tx, matchId);
+        if (events.Count != sequence) throw new GameRuleException("Incomplete durable event stream");
+        VerifyStoredChain(c, tx, matchId, sequence, events);
         var rounds = new List<ReplayRoundSecretV1>();
         try
         {
@@ -538,7 +765,6 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
                     finally { CryptographicOperations.ZeroMemory(plaintext); }
                 }
             }
-            tx.Commit();
             return new ReplayBundleV1(matchId, ruleset, sequence, events, rounds);
         }
         catch { foreach (var round in rounds) round.Dispose(); throw; }

@@ -79,6 +79,27 @@ internal static class RoundEventHashChain
         return rebuilt.Checkpoint == expectedCheckpoint && rebuilt.Links.SequenceEqual(stored);
     }
 
+    internal static string GenesisDigest(Guid matchId)
+    {
+        if (matchId == Guid.Empty) throw new ArgumentException("Missing chain match");
+        return Hex(Genesis(matchId));
+    }
+
+    // Incremental append uses the identical V1 encoding and the database-returned
+    // event timestamp. The store has already fenced the expected head/version.
+    internal static RoundEventHashLinkV1 AppendLink(Guid matchId, long priorVersion,
+        string previousHash, long round, MatchEventV1 committed)
+    {
+        if (priorVersion < 0 || priorVersion == long.MaxValue || committed.Sequence != priorVersion + 1 ||
+            previousHash is not { Length: 64 } ||
+            previousHash.Any(value => value is not (>= '0' and <= '9' or >= 'a' and <= 'f')))
+            throw new ArgumentException("Invalid chain predecessor");
+        var envelope = RoundEventEnvelopeV1.FromCommittedRoundEvent(matchId, round, committed);
+        var previous = Convert.FromHexString(previousHash);
+        return new RoundEventHashLinkV1(matchId, round, committed.Sequence, previousHash,
+            Hex(HashEvent(previous, envelope, committed)));
+    }
+
     private static byte[] Genesis(Guid matchId)
     {
         using var data = new MemoryStream();

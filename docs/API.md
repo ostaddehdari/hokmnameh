@@ -141,3 +141,15 @@ or excess inbound control frames (64 per ten-second connection window) aborts
 the socket; obtain a valid bearer and use the normal reconnect/HTTP resync
 flow. No identity or room is chosen from client frame fields. An already
 authorized frame can still be in flight across a concurrent revocation.
+
+### Room resume cursor and behavior evidence context
+
+Existing authorized GET /api/v1/rooms/{roomId} accepts optional
+afterStateVersion (integer >= -1). It returns the same seat-specific state
+shape, marked no-store; a cursor ahead of the authority returns 409
+resume_cursor_ahead, and invalid cursor 400 invalid_resume_cursor.
+The bearer and server-side membership, not a requested seat or the cursor,
+determine access. Resume requests for another account's room return 403.
+The existing behavior review response adds controlContext, reclaimedAt,
+appealReason and appealRequestedAt to an incident; these are own-account
+evidence only and do not cause sanctions.
