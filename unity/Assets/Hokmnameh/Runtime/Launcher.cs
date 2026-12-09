@@ -35,6 +35,8 @@ namespace Hokmnameh.Unity
         private readonly MatchStatusFa _lanInviteFa = new MatchStatusFa("LanInvitationFa", 3f);
         private string[] _lanHostAddresses = Array.Empty<string>();
         private string _lanInvitationAddress = "";
+        private Texture2D _lanAddressQr;
+        private bool? _nextLanAddressQr;
         private LanInviteNotice _lanInviteNotice;
         private bool _refreshLanAddresses;
         private bool _confirmCloseLanTable;
@@ -103,9 +105,21 @@ namespace Hokmnameh.Unity
                 {
                     _lanHostAddresses = LanHostAddresses.Read();
                     if (Array.IndexOf(_lanHostAddresses, _lanInvitationAddress) < 0)
+                    {
                         _lanInvitationAddress = "";
+                        ClearLanAddressQr();
+                    }
                     _lanInviteNotice = LanInviteNotice.None;
                 }
+            }
+            if (_nextLanAddressQr.HasValue)
+            {
+                bool show = _nextLanAddressQr.Value;
+                _nextLanAddressQr = null;
+                ClearLanAddressQr();
+                if (show && _mode == Mode.Host && _host != null &&
+                    Array.IndexOf(_lanHostAddresses, _lanInvitationAddress) >= 0)
+                    _lanAddressQr = LanAddressQr.Create(_lanInvitationAddress);
             }
             SyncLobby();
             _host?.Pump();
@@ -327,12 +341,16 @@ namespace Hokmnameh.Unity
                 foreach (string address in _lanHostAddresses)
                     if (GUILayout.Button(address, GUILayout.Height(42)))
                     {
+                        if (!string.Equals(_lanInvitationAddress, address, StringComparison.Ordinal))
+                            _nextLanAddressQr = false;
                         _lanInvitationAddress = address;
                         CopyLanText(address);
                     }
                 LanLine("selected-ip", "Selected invitation address", _body, atlas: _lanInviteFa);
                 GUILayout.Label(string.IsNullOrEmpty(_lanInvitationAddress) ? "—" : _lanInvitationAddress,
                     _body, GUILayout.Height(30));
+                if (Array.IndexOf(_lanHostAddresses, _lanInvitationAddress) >= 0)
+                    DrawLanAddressQr();
             }
             if (LanButton("refresh", "Refresh local addresses", 44, _lanDiscoveryFa))
                 _refreshLanAddresses = true;
@@ -340,6 +358,30 @@ namespace Hokmnameh.Unity
                 atlas: _lanDiscoveryFa);
             LanLine("router-fallback", "If hotspot blocks peer access, connect all four phones to one Wi-Fi router.", _body,
                 atlas: _lanDiscoveryFa);
+        }
+
+        private void DrawLanAddressQr()
+        {
+            // “QR” is language-neutral. This control only represents the
+            // selected address already shown in the localized host list.
+            bool visible = _lanAddressQr != null;
+            bool show = GUILayout.Toggle(visible, "QR", GUI.skin.button, GUILayout.Height(42));
+            if (show != visible) _nextLanAddressQr = show;
+            if (_lanAddressQr == null) return;
+            var slot = GUILayoutUtility.GetRect(0f, 174f, GUILayout.ExpandWidth(true));
+            if (Event.current.type != EventType.Repaint) return;
+            float edge = Mathf.Min(slot.width, slot.height);
+            var area = new Rect(slot.center.x - edge / 2f, slot.center.y - edge / 2f, edge, edge);
+            var priorColor = GUI.color;
+            GUI.color = Color.white;
+            GUI.DrawTexture(area, _lanAddressQr);
+            GUI.color = priorColor;
+        }
+
+        private void ClearLanAddressQr()
+        {
+            if (_lanAddressQr != null) Destroy(_lanAddressQr);
+            _lanAddressQr = null;
         }
 
         private void StartOnlinePractice(int difficulty)
@@ -370,6 +412,7 @@ namespace Hokmnameh.Unity
         {
             _host?.Dispose(); _client?.Dispose(); _online?.Stop();
             _matchTable.ReleasePresentation();
+            ClearLanAddressQr();
             Screen.sleepTimeout = SleepTimeout.SystemSetting;
         }
         private void OnGUI()
@@ -1380,6 +1423,8 @@ namespace Hokmnameh.Unity
             _lanExit = LanExit.None; _lanStart = LanStart.None; _lanMenuError = LanMenuError.None;
             _lanHostAddresses = Array.Empty<string>(); _refreshLanAddresses = false;
             _lanInvitationAddress = ""; _lanInviteNotice = LanInviteNotice.None;
+            _nextLanAddressQr = null;
+            ClearLanAddressQr();
             _confirmCloseLanTable = false; _nextLanClosePrompt = null;
             _showBehavior = false;
             _appealDraft = null;
