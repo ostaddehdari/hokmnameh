@@ -150,8 +150,12 @@ namespace Hokmnameh.Unity
                             (CutSeat >= 0 &&
                             (_cutRound != p.round || CutCommitment != p.commitment || CutSeat != p.cutSeat)))
                             throw new ArgumentException("Invalid cut state");
-                        if (CutSeat < 0 && (p.round != (Snapshot == null ? 1 : Snapshot.round + 1) ||
-                            p.version <= _version))
+                        // A fresh authenticated pairing may join an in-flight
+                        // cut at the welcome version. An already observed round
+                        // must still advance through a newer cut announcement.
+                        if (CutSeat < 0 && (Snapshot == null
+                            ? p.version < _version
+                            : p.round != Snapshot.round + 1 || p.version <= _version))
                             throw new ArgumentException("Unexpected cut round");
                         ReplacementMask = p.replacementMask;
                         CutSeat = p.cutSeat; CutCommitment = p.commitment; _cutRound = p.round;
@@ -169,8 +173,8 @@ namespace Hokmnameh.Unity
                             if (p.version <= _version || state.round != _cutRound || state.shuffleCommitment != CutCommitment)
                                 throw new ArgumentException("Dealt round does not match the announced commitment");
                         }
-                        else if (Snapshot == null || state.round != Snapshot.round ||
-                            state.shuffleCommitment != Snapshot.shuffleCommitment || state.cutIndex != Snapshot.cutIndex)
+                        else if (Snapshot != null && (state.round != Snapshot.round ||
+                            state.shuffleCommitment != Snapshot.shuffleCommitment || state.cutIndex != Snapshot.cutIndex))
                             throw new ArgumentException("Round or commitment changed without a new cut");
                         ReplacementMask = p.replacementMask;
                         CutSeat = -1; CutCommitment = ""; _cutRound = 0;

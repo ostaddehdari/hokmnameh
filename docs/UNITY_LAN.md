@@ -43,6 +43,15 @@ device, network isolation and background/foreground behavior remain to be verifi
 
 Host authority must retain all hidden cards; clients receive only seat-specific state. Local matches never increase global rank, XP or coin balances.
 
+The guest's existing `state` frame ingress rejects snapshots whose ruleset,
+shuffle/deal version, seat, commitment, Cut index, phase or 5+4+4 deal cursor
+disagrees with the shared Core. It also rejects impossible hand totals,
+duplicate or out-of-range visible cards, and inconsistent public trick fields
+before rendering or allowing a move. The client cannot prove that an untrusted
+phone host shuffled fairly: the commitment and private snapshot checks are
+local format/consistency guards, not an independent audit or server attestation.
+Physical four-phone Cut, trump and host-loss acceptance is still pending.
+
 ## Closing a local table and recovering from failed joins (S05-W03-T03)
 
 When an active host chooses Back, the confirmation states that everyone will

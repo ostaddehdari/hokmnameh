@@ -237,6 +237,18 @@ leaving the form, and early connection failure points to the shared-router
 fallback if the hotspot isolates devices. This does not change peer pairing,
 permissions, scan for hosts, or send a code outside the existing connection.
 
+## LAN seat reclaim (S05-W01-T02/T03)
+
+After a guest disconnects, its seat is temporarily controlled by the local
+replacement bot. A new connection proving possession of that same seat's
+private pairing code may reclaim it; a simultaneous second controller cannot.
+Reclaim increments the host's command version before publishing the new seat
+mask and a fresh seat-private state or pending-cut view. A newly paired client
+may accept that first view at the welcome version, including an in-progress
+round; subsequent views remain monotonic and a later round still requires a
+new cut announcement. The current turn deadline is not reset by reconnect.
+No host migration or Android device acceptance is implied.
+
 ## Internal ranked rating history contract (S07-W02-T02)
 
 The versioned quarter policy now has a matching, immutable rating receipt
@@ -312,13 +324,20 @@ HKM-LAN/2 encrypted transport and guest command format are unchanged.
 
 All three levels resolve equal card ranks using one canonical CardId tie
 break independent of private hand presentation order. Hard training considers
-the last observed complete public trick as a void/ruff-risk signal and
+publicly observed failures to follow a suit as a void/ruff-risk signal and
 prefers a controlled non-trump without that observed risk. When the partner
 is winning it avoids discarding a controlled non-trump if an unprotected
 non-trump is legally available. At six won tricks, Hard may cover a partner's
 vulnerable non-trump with the smallest controlled card of that suit when
 only one opponent remains and there is no observed ruff risk. This only uses
 the public trick count and card history; it does not predict a private hand.
+The authority records each seat's visible failure to follow in a four-element
+bitmask for the current round. A seat snapshot copies that public observation,
+so Hard can account for an observed void after later tricks replace
+`lastTrick`. The mask resets at the next round and is derived during replay
+from legal public plays. It contains no opponent hand, deck, or seed. An older
+snapshot without the mask retains the last-trick fallback; a void is a risk
+signal, not proof that the opponent holds a trump.
 The heuristic is bounded to the acting
 seat's hand, legal options and public cards; it does not infer opponent
 hands or guarantee a win. Rules, rewards and difficulty IDs are unchanged.

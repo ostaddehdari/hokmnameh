@@ -98,7 +98,23 @@ internal sealed class RankedSessionAllocator
         return Array.AsReadOnly(seats);
     }
 
-    public RankedAllocation Allocate(RankedReadyCandidate candidate)
+    // Only a replay-validated Ready check may cross the allocator boundary.
+    // The future queue adapter must restore this value from one committed
+    // reservation/journal snapshot and fence that revision before calling us.
+    // A caller cannot turn a count of four or arbitrary receipt IDs into a
+    // session by constructing a RankedReadyCandidate directly.
+    public RankedAllocation Allocate(RankedReadyCheck committedReady, Guid reservationId,
+        long fence, int expectedRevision)
+    {
+        ArgumentNullException.ThrowIfNull(committedReady);
+        var candidate = committedReady.ToAllocatorReplayCandidate(reservationId, fence,
+            expectedRevision, _clock.GetUtcNow());
+        if (candidate == null)
+            throw new GameRuleException("Four committed Ready answers are required before allocation");
+        return AllocateCandidate(candidate);
+    }
+
+    private RankedAllocation AllocateCandidate(RankedReadyCandidate candidate)
     {
         var seats = ValidateRoster(candidate);
         var fingerprint = Fingerprint(candidate, seats);
