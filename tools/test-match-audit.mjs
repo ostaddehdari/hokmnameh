@@ -38,10 +38,46 @@ function validWireInts(value, count, min, max, label) {
   assert.ok(Array.isArray(value) && value.length === count &&
     value.every(x => Number.isInteger(x) && x >= min && x <= max), label + ' shape');
 }
-function assertSeatProjection(payload, roomId, seat, ownCount, websocket = false) {
+function assertDealPackets(payload, roomId, seat, snapshot, cursors) {
+  assert.ok(Array.isArray(payload.publicRoundDeals) && Array.isArray(payload.privateRoundDeals) &&
+    payload.publicRoundDeals.length === cursors.length && payload.privateRoundDeals.length === cursors.length,
+    'deal events match the exact committed packet boundary');
+  const ids = new Set();
+  const guid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+  for (let i = 0; i < cursors.length; i++) {
+    const pub = payload.publicRoundDeals[i], priv = payload.privateRoundDeals[i];
+    const cursor = cursors[i], packetSize = cursor === 20 ? 5 : 4;
+    onlyWireKeys(pub, ['metadata', 'dealCursor', 'packetCardsPerSeat', 'totalCardsPerSeat'], 'public deal packet');
+    onlyWireKeys(priv, ['metadata', 'publicEventId', 'dealCursor', 'cards'], 'private deal packet');
+    for (const meta of [pub.metadata, priv.metadata]) {
+      onlyWireKeys(meta, ['schemaVersion', 'matchId', 'roundId', 'eventId', 'sequence', 'stateVersion',
+        'rulesetVersion', 'timestamp', 'kind', 'visibility', 'recipientSeat'], 'deal event metadata');
+      assert.ok(meta.schemaVersion === 1 && meta.matchId === roomId && meta.roundId === snapshot.round &&
+        guid(meta.eventId) && !ids.has(meta.eventId) && Number.isSafeInteger(meta.sequence) &&
+        meta.sequence === meta.stateVersion && meta.stateVersion > 0 && meta.stateVersion <= payload.stateVersion &&
+        meta.rulesetVersion === snapshot.ruleset && typeof meta.timestamp === 'string' &&
+        Number.isFinite(Date.parse(meta.timestamp)), 'deal event metadata context');
+      ids.add(meta.eventId);
+    }
+    assert.ok(pub.metadata.visibility === 1 && pub.metadata.recipientSeat === null &&
+      pub.metadata.kind === (cursor === 20 ? 4 : cursor === 36 ? 5 : 6) &&
+      pub.dealCursor === cursor && pub.packetCardsPerSeat === packetSize && pub.totalCardsPerSeat === cursor / 4,
+      'public deal exposes counts and metadata only');
+    assert.ok(priv.metadata.visibility === 2 && priv.metadata.recipientSeat === seat &&
+      priv.metadata.kind === (cursor === 20 ? 16 : 17) &&
+      priv.metadata.sequence === pub.metadata.sequence && priv.publicEventId === pub.metadata.eventId &&
+      priv.dealCursor === cursor, 'private deal bound to the seat and committed event');
+    validWireInts(priv.cards, packetSize, 0, 51, 'private deal cards');
+    const offset = cursor / 4 - packetSize;
+    assert.ok(priv.cards.every((card, j) => card === snapshot.hand[offset + j]),
+      'private deal packet matches only the authenticated seat hand');
+  }
+}
+function assertSeatProjection(payload, roomId, seat, ownCount, websocket = false, cursors = []) {
   onlyWireKeys(payload, [
     'room', websocket ? 'state' : 'game', 'snapshotProof', 'stateVersion', 'cutStateVersion',
     'isYourCut', 'turnDeadline', 'isYourTurn', 'yourControl', 'controlEpoch', 'seatControls',
+    'publicRoundDeals', 'privateRoundDeals',
     ...(websocket ? ['type', 'roomId'] : [])
   ], 'seat envelope');
   onlyWireKeys(payload.room, ['id', 'code', 'mode', 'rulesetVersion', 'playerCount',
@@ -75,6 +111,7 @@ function assertSeatProjection(payload, roomId, seat, ownCount, websocket = false
   if (ownCount === null) {
     assert.ok(snapshot === null && payload.snapshotProof === null,
       'pending cut contains no hand or private proof');
+    assertDealPackets(payload, roomId, seat, snapshot, []);
     return [];
   }
   onlyWireKeys(snapshot, ['phase', 'yourSeat', 'hakem', 'turn', 'trump', 'round', 'hand',
@@ -111,6 +148,7 @@ function assertSeatProjection(payload, roomId, seat, ownCount, websocket = false
   // Commitment is public; raw seed/nonce/deck order are never part of the schema.
   assert.ok(typeof snapshot.shuffleCommitment === 'string' &&
     /^[0-9a-f]{64}$/.test(snapshot.shuffleCommitment), 'commitment is a digest');
+  assertDealPackets(payload, roomId, seat, snapshot, cursors);
   return snapshot.hand;
 }
 async function assertRoomRefusal(path, token, status) {
@@ -199,8 +237,8 @@ await expectCutError(tokens[3], cutCommand, 409, 'duplicate_cut_action');
 const otherCutState = await request(`/api/v1/rooms/${cutRoom.id}`, tokens[1]);
 assert.equal(otherCutState.game.hand.length, 5);
 assert.equal(JSON.stringify(otherCutState).toLowerCase().includes('seed'), false);
-const initialCutterHand = assertSeatProjection(acceptedCut, cutRoom.id, 3, 5);
-const initialOtherHand = assertSeatProjection(otherCutState, cutRoom.id, 1, 5);
+const initialCutterHand = assertSeatProjection(acceptedCut, cutRoom.id, 3, 5, false, [20]);
+const initialOtherHand = assertSeatProjection(otherCutState, cutRoom.id, 1, 5, false, [20]);
 assert.ok(initialOtherHand.every(card => !initialCutterHand.includes(card)),
   'initial deal responses expose disjoint own packets');
 assert.equal(db(`SELECT count(*) FROM match_participants WHERE match_id='${cutRoom.id}'`), '4');
@@ -224,12 +262,12 @@ assert.equal(db(`SELECT state_version FROM match_room_checkpoints_v1 WHERE match
 // query claims must not override the authenticated seat or route room.
 const roomReadPath = `/api/v1/rooms/${cutRoom.id}`;
 const wsPath = `/ws/rooms/${cutRoom.id}`;
-const fullHands = [assertSeatProjection(stagedRoom, cutRoom.id, 0, 13)];
+const fullHands = [assertSeatProjection(stagedRoom, cutRoom.id, 0, 13, false, [36, 52])];
 for (let seat = 1; seat < 4; seat++) {
   const otherSeatClaim = (seat + 1) % 4;
   const claimed = await request(roomReadPath +
     `?seat=${otherSeatClaim}&accountId=${identities[otherSeatClaim].accountId}`, tokens[seat]);
-  fullHands.push(assertSeatProjection(claimed, cutRoom.id, seat, 13));
+  fullHands.push(assertSeatProjection(claimed, cutRoom.id, seat, 13, false, [36, 52]));
 }
 assert.ok(new Set(fullHands.flat()).size === 52, 'four HTTP final hands are disjoint');
 
@@ -244,8 +282,11 @@ assert.equal(firstPush.state.yourSeat, 0);
 assert.equal(partnerPush.state.yourSeat, 1);
 assert.equal(partnerPush.stateVersion, firstPush.stateVersion);
 assert.equal(partnerPush.state.hand.filter(card => firstPush.state.hand.includes(card)).length, 0);
-const wsOwn = assertSeatProjection(firstPush, cutRoom.id, 0, 13, true);
-const wsPartner = assertSeatProjection(partnerPush, cutRoom.id, 1, 13, true);
+const wsOwn = assertSeatProjection(firstPush, cutRoom.id, 0, 13, true, [36, 52]);
+const wsPartner = assertSeatProjection(partnerPush, cutRoom.id, 1, 13, true, [36, 52]);
+assert.ok(firstPush.privateRoundDeals.every((packet, i) =>
+  packet.metadata.eventId === stagedRoom.privateRoundDeals[i].metadata.eventId),
+  'same seat replay across HTTP and WebSocket preserves private delivery IDs');
 assert.ok(wsOwn.every(card => fullHands[0].includes(card)) &&
   wsPartner.every(card => fullHands[1].includes(card)),
   'WebSocket hand agrees with authenticated HTTP hand');

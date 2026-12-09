@@ -41,6 +41,17 @@ internal sealed class ReplayBundleV1 : IDisposable
 
 internal sealed record ReplayResultV1(HokmGame Game, long StateVersion, int ClosedRounds);
 
+// A redacted authority/operator report. None of its fields carry cards, seed,
+// nonce, deck order, commitment bytes, account identifiers or exception text.
+internal enum AuditReplayFailureV1
+{
+    None, InvalidFormat, EventEnvelope, MissingProof, InvalidProof, CommitmentMismatch,
+    RecordedCutMismatch, FallbackCutMismatch, UnboundLegacyCut, ShuffleMismatch,
+    DealMismatch, EventMismatch, IncompleteReplay, ProofUnavailableOrUnreadable
+}
+internal sealed record AuditReplayVerificationV1(bool Verified, AuditReplayFailureV1 Failure,
+    long Sequence, int Round, int ClosedRounds, bool AllRoundsClosed);
+
 internal static class MatchReplay
 {
     // Dispatch is intentionally closed: old V1 records keep V1 semantics when newer rulesets exist.
@@ -58,27 +69,57 @@ internal static class MatchReplay
         return collector.Finish();
     }
 
-    private static ReplayResultV1 Rebuild(ReplayBundleV1 bundle, FinishedDecisionCollectorV2? collector)
+    // Internal proof-only verification: reuse the exact recovery replay and
+    // rules engine with stricter cut provenance and deal verification enabled.
+    // Verification alone never authorizes disclosure (S02-W08-T03).
+    internal static AuditReplayVerificationV1 VerifyAudit(ReplayBundleV1 bundle)
     {
-        if (bundle.FormatId != ReplayBundleV1.Format || bundle.MatchId == Guid.Empty ||
-            bundle.Ruleset != ClassicRules.ImmutableId || bundle.AuditSequence != bundle.Events.Count)
+        using var verification = new AuditVerificationCursor();
+        try
+        {
+            var result = Rebuild(bundle, null, verification);
+            if (result.Game.Round == 0)
+                return new(false, AuditReplayFailureV1.MissingProof, 0, 0, 0, false);
+            return new(true, AuditReplayFailureV1.None, result.StateVersion, result.Game.Round,
+                result.ClosedRounds, result.Game.Round > 0 && result.ClosedRounds == result.Game.Round);
+        }
+        catch (Exception e) when (e is GameRuleException or ArgumentException or
+            CryptographicException or InvalidOperationException or OverflowException)
+        {
+            // Never forward exception messages or exception objects from secret
+            // processing. Sequence is the expected event position, not user input.
+            return new(false, verification.Failure, verification.Sequence,
+                verification.Round, verification.ClosedRounds, false);
+        }
+    }
+
+    private static ReplayResultV1 Rebuild(ReplayBundleV1 bundle, FinishedDecisionCollectorV2? collector,
+        AuditVerificationCursor? verification = null)
+    {
+        verification?.At(AuditReplayFailureV1.InvalidFormat, 0, 0, 0);
+        if (bundle == null || bundle.FormatId != ReplayBundleV1.Format || bundle.MatchId == Guid.Empty ||
+            bundle.Ruleset != ClassicRules.ImmutableId || bundle.Events == null || bundle.Rounds == null ||
+            bundle.AuditSequence != bundle.Events.Count)
             throw new GameRuleException("Unsupported or incomplete replay format");
         var game = new HokmGame(bundle.MatchId);
         var roundIndex = 0;
         var closed = 0;
         int? pendingCut = null;
+        bool pendingCutFallback = false;
         int stagedProgress = 0; // 1 initial, 2 trump, 3 second, 4 final, 5 playing
         var abandoned = new bool[4];
         var controlEpoch = new int[4];
         var actions = new HashSet<Guid>();
         for (var i = 0; i < bundle.Events.Count; i++)
         {
+            verification?.At(AuditReplayFailureV1.EventEnvelope, i + 1L, game.Round, closed);
             var e = bundle.Events[i];
-            if (e.SchemaVersion != 1 || e.Sequence != i + 1 || e.StateVersion != e.Sequence ||
+            if (e == null || e.SchemaVersion != 1 || e.Sequence != i + 1 || e.StateVersion != e.Sequence ||
                 e.ActionId == Guid.Empty || !actions.Add(e.ActionId) ||
                 e.RulesetVersion != bundle.Ruleset || e.Timestamp == default ||
                 e.Timestamp.Offset != TimeSpan.Zero || e.ActorSeat is < -1 or > 3)
                 throw new GameRuleException("Invalid replay event envelope");
+            verification?.At(AuditReplayFailureV1.EventMismatch, i + 1L, game.Round, closed);
             if ((stagedProgress == 1 && e.Kind != "deal-initial") ||
                 (stagedProgress == 2 && e.Kind is not ("trump-staged" or "trump-staged-fallback" or "seat-abandoned" or "seat-reclaimed")) ||
                 (stagedProgress == 3 && e.Kind != "deal-second") ||
@@ -104,24 +145,58 @@ internal static class MatchReplay
                         (e.Kind == "cut-fallback" && e.ActorSeat != -1))
                         throw new GameRuleException("Invalid replay cut");
                     pendingCut = e.PublicValue;
+                    pendingCutFallback = e.Kind == "cut-fallback";
                     break;
                 case "round-started":
-                    if (e.ActorSeat != -1 || e.PublicValue != game.Round + 1 || roundIndex >= bundle.Rounds.Count)
+                    if (e.ActorSeat != -1 || e.PublicValue != game.Round + 1)
                         throw new GameRuleException("Invalid round start");
+                    verification?.At(AuditReplayFailureV1.MissingProof, i + 1L, game.Round + 1, closed);
+                    if (roundIndex >= bundle.Rounds.Count)
+                        throw new GameRuleException("Missing replay round proof");
                     var proof = bundle.Rounds[roundIndex++];
                     stagedProgress = pendingCut.HasValue ? 1 : 0;
-                    if (proof.Round != e.PublicValue || proof.Algorithm != E04Shuffle.AlgorithmId ||
-                        proof.Seed.Length != 32 || proof.Nonce.Length != 16 || proof.Cut is < 1 or > 51 ||
-                        (pendingCut.HasValue && proof.Cut != pendingCut.Value))
+                    verification?.At(AuditReplayFailureV1.InvalidProof, i + 1L, game.Round + 1, closed);
+                    if (proof == null || proof.Round != e.PublicValue || proof.Algorithm != E04Shuffle.AlgorithmId ||
+                        proof.Seed is not { Length: 32 } || proof.Nonce is not { Length: 16 } ||
+                        proof.Cut is < 1 or > 51 || !CanonicalCommitment(proof.Commitment))
                         throw new GameRuleException("Invalid replay proof");
-                    using (var prepared = E04Shuffle.Create(bundle.MatchId, (ulong)proof.Round,
-                        bundle.Ruleset, proof.Seed, proof.Nonce, proof.Cut))
+                    if (pendingCut.HasValue && proof.Cut != pendingCut.Value)
                     {
-                        if (prepared.CommitmentHex != proof.Commitment)
-                            throw new GameRuleException("Replay commitment mismatch");
-                        game.StartRound(game.Round == 0 ? 0 : game.Hakem, prepared);
+                        verification?.SetFailure(AuditReplayFailureV1.RecordedCutMismatch);
+                        throw new GameRuleException("Replay recorded cut mismatch");
+                    }
+                    // An explicit fallback event MUST reproduce the sealed HMAC
+                    // fallback, not merely repeat the proof's recorded index.
+                    // The operator audit also checks no-cut-event rounds against
+                    // this derivation; legacy recovery can still replay an old
+                    // explicit cut whose provenance was never recorded.
+                    bool deriveCut = pendingCutFallback || (verification != null && !pendingCut.HasValue);
+                    verification?.SetFailure(AuditReplayFailureV1.ShuffleMismatch);
+                    using (var prepared = E04Shuffle.Create(bundle.MatchId, (ulong)proof.Round,
+                        bundle.Ruleset, proof.Seed, proof.Nonce, deriveCut ? null : proof.Cut))
+                    {
+                        try
+                        {
+                            verification?.SetFailure(AuditReplayFailureV1.CommitmentMismatch);
+                            if (!CryptographicOperations.FixedTimeEquals(
+                                Convert.FromHexString(prepared.CommitmentHex), Convert.FromHexString(proof.Commitment)))
+                                throw new GameRuleException("Replay commitment mismatch");
+                            if (prepared.CutIndex != proof.Cut)
+                            {
+                                verification?.SetFailure(pendingCutFallback
+                                    ? AuditReplayFailureV1.FallbackCutMismatch : AuditReplayFailureV1.UnboundLegacyCut);
+                                throw new GameRuleException("Replay deterministic cut mismatch");
+                            }
+                            verification?.SetFailure(AuditReplayFailureV1.ShuffleMismatch);
+                            verification?.CaptureDeck(prepared);
+                            verification?.SetFailure(AuditReplayFailureV1.DealMismatch);
+                            game.StartRound(game.Round == 0 ? 0 : game.Hakem, prepared);
+                            verification?.VerifyDeal(game, 0);
+                        }
+                        finally { Array.Clear(prepared.Deck, 0, prepared.Deck.Length); }
                     }
                     pendingCut = null;
+                    pendingCutFallback = false;
                     collector?.BeginRound();
                     break;
                 case "trump-selected":
@@ -133,11 +208,15 @@ internal static class MatchReplay
                     if (e.Kind == "trump-selected")
                         collector?.BeforeChoice(game, e, DecisionKindV1.SelectTrump);
                     game.ChooseTrump(e.ActorSeat, e.PublicValue.Value);
+                    verification?.SetFailure(AuditReplayFailureV1.DealMismatch);
+                    verification?.VerifyDeal(game, 2);
                     break;
                 case "deal-initial":
                     if (stagedProgress != 1 || e.ActorSeat != -1 || e.PublicValue != E04DealPlan.Cursor(0) ||
                         game.Phase != GamePhase.ChoosingTrump || game.DealCursors.Length != 1)
                         throw new GameRuleException("Invalid initial deal cursor");
+                    verification?.SetFailure(AuditReplayFailureV1.DealMismatch);
+                    verification?.VerifyDeal(game, 0);
                     stagedProgress = 2;
                     break;
                 case "trump-staged":
@@ -156,7 +235,9 @@ internal static class MatchReplay
                         e.ActorSeat != -1 || e.PublicValue != E04DealPlan.Cursor(e.Kind == "deal-second" ? 1 : 2) ||
                         game.Phase != (e.Kind == "deal-second" ? GamePhase.DealingSecond : GamePhase.DealingFinal))
                         throw new GameRuleException("Invalid staged deal cursor");
+                    verification?.SetFailure(AuditReplayFailureV1.DealMismatch);
                     game.AdvanceDeal();
+                    verification?.VerifyDeal(game, e.Kind == "deal-second" ? 1 : 2);
                     stagedProgress = e.Kind == "deal-second" ? 4 : 5;
                     break;
                 case "card-played":
@@ -179,11 +260,13 @@ internal static class MatchReplay
                     throw new GameRuleException("Unsupported replay event kind");
             }
             // A scored round must be closed before the next start; a closure cannot be duplicated.
+            verification?.At(AuditReplayFailureV1.EventMismatch, i + 1L, game.Round, closed);
             if (game.Round - closed > 1 || (game.Round == closed && game.Phase == GamePhase.Playing) ||
                 (i + 1 < bundle.Events.Count && game.Phase is (GamePhase.Waiting or GamePhase.Finished) &&
-                 bundle.Events[i + 1].Kind != "round-closed" && closed < game.Round))
+                 bundle.Events[i + 1]?.Kind != "round-closed" && closed < game.Round))
                 throw new GameRuleException("Replay round boundary mismatch");
         }
+        verification?.At(AuditReplayFailureV1.IncompleteReplay, bundle.AuditSequence, game.Round, closed);
         if (pendingCut.HasValue || stagedProgress is 1 or 3 or 4 ||
             (stagedProgress == 2 && game.Phase != GamePhase.ChoosingTrump) ||
             game.Phase is GamePhase.DealingSecond or GamePhase.DealingFinal ||
@@ -191,5 +274,72 @@ internal static class MatchReplay
             (game.Phase is GamePhase.Waiting or GamePhase.Finished && closed != roundIndex))
             throw new GameRuleException("Replay proof or closing event missing");
         return new ReplayResultV1(game, bundle.AuditSequence, closed);
+    }
+
+    private static bool CanonicalCommitment(string commitment) =>
+        commitment is { Length: 64 } &&
+        commitment.All(value => value is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    // Only used by the operator verifier. Keep the deterministic deck during
+    // the deal; check actual authoritative seat packets against its positions.
+    // This does not publish or attest historical wire delivery to clients.
+    private sealed class AuditVerificationCursor : IDisposable
+    {
+        internal AuditReplayFailureV1 Failure { get; private set; } = AuditReplayFailureV1.InvalidFormat;
+        internal long Sequence { get; private set; }
+        internal int Round { get; private set; }
+        internal int ClosedRounds { get; private set; }
+        private int[]? _deck;
+
+        internal void At(AuditReplayFailureV1 failure, long sequence, int round, int closed)
+        { Failure = failure; Sequence = sequence; Round = round; ClosedRounds = closed; }
+
+        internal void SetFailure(AuditReplayFailureV1 failure) => Failure = failure;
+
+        internal void CaptureDeck(E04Round prepared)
+        {
+            Dispose();
+            if (prepared.Deck.Length != 52 || prepared.Deck.Any(card => card is < 0 or >= 52) ||
+                prepared.Deck.Distinct().Count() != 52)
+                throw new GameRuleException("Replay shuffled deck invariant");
+            _deck = (int[])prepared.Deck.Clone();
+        }
+
+        internal void VerifyDeal(HokmGame game, int stage)
+        {
+            if (_deck == null) throw new GameRuleException("Replay deal proof missing");
+            var cursors = game.DealCursors;
+            if (cursors.Length != stage + 1 ||
+                !cursors.SequenceEqual(Enumerable.Range(0, stage + 1).Select(E04DealPlan.Cursor)))
+                throw new GameRuleException("Replay deal cursor mismatch");
+            for (int offset = 0; offset < 4; offset++)
+            {
+                var own = game.CardsInHandForAuthority(E04DealPlan.Seat(game.Hakem, offset));
+                try
+                {
+                    if (own.Length != E04DealPlan.Cursor(stage) / 4)
+                        throw new GameRuleException("Replay deal count mismatch");
+                    int ownIndex = 0;
+                    for (int packet = 0; packet <= stage; packet++)
+                    {
+                        int count = E04DealPlan.PacketSize(packet);
+                        int packetStart = packet == 0 ? 0 : E04DealPlan.Cursor(packet - 1);
+                        int start = packetStart + offset * count;
+                        for (int i = 0; i < count; i++)
+                            if (own[ownIndex++] != _deck[start + i])
+                                throw new GameRuleException("Replay deal packet mismatch");
+                    }
+                }
+                finally { Array.Clear(own, 0, own.Length); }
+            }
+            if (stage == 2) Dispose();
+        }
+
+        public void Dispose()
+        {
+            if (_deck == null) return;
+            Array.Clear(_deck, 0, _deck.Length);
+            _deck = null;
+        }
     }
 }

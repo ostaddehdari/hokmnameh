@@ -734,3 +734,133 @@ behavior is changed by this test-only slice. Existing open WebSocket session
 revocation/expiration during an already-authorized connection, actual device
 acceptance and full S02-W07/S04-W02-T03 integration remain open; this fixture
 does not claim those guarantees.
+
+
+## Deterministic audit replay verifier (S02-W08-T04)
+
+An internal typed verifier reuses the authority's versioned recovery engine and
+approved E04 shuffle, commit context and Fisher–Yates implementation. It
+compares the proof commitment in fixed time, checks the recorded selected cut,
+and independently derives an explicit fallback cut from the HMAC fallback
+stream. A jointly changed recorded fallback cut and proof therefore fails
+before dealing. The strict verifier also requires implicit legacy cuts to match
+the deterministic fallback; historical replay without provenance still uses
+its stored cut for recovery compatibility. The verification cursor checks the
+52-card permutation and each reconstructed seat packet against the exact
+approved 5/4/4 offsets and cursors 20/36/52, and remaining replay validates
+legal moves, scoring, closure, event sequence and IDs. It clears temporary
+proof/packet copies. No RNG or deal rules change.
+
+The operator-only container `--verify-audit <match-id>` invocation emits a
+redacted result with format, success/failure code and progress counters only.
+An unusable proof/configuration/store emits a generic redacted failure and
+nonzero exit status. No cards, seed, nonce, deck, commitment, account ID or
+exception detail is returned by this command. It is not a public HTTP/WS
+route. `Verified` refers to consistency of the supplied committed prefix;
+`AllRoundsClosed` is distinct and does not prove resumability has ended or
+that release is authorized. No proof-reveal behavior changed. Reconstructing
+seat packets verifies authority replay, not what was historically displayed by
+clients. Explicit manual cut provenance relies on the recorded event and its
+trusted anchor; rewriting both event and proof together is not detectable in
+all cases without an independent anchor. Tests/acceptance of the new verifier
+are deferred.
+
+## Future entropy assessment (S02-W08-T05 — approval pending)
+
+The V1 authority-generated CSPRNG seed and pre-deal commitment do not prove
+that an authority chose only one seed or did not selectively abort; independent
+commitment anchoring could help document aborts. Multi-party commit/reveal or
+a precommitted salt combined with a publicly verifiable future randomness
+beacon can reduce unilateral entropy selection if transcript, participant
+ordering, missing participants, beacon outage, deadlines, and selective-abort
+handling are specified. A future protocol must preserve fail-closed behavior,
+privacy, deterministic audit replay, compatibility and bounded latency. These
+are candidate P2 approaches only; no beacon integration, external randomness
+source, change of E04 rule/algorithm/version, or rollout is authorized or
+implemented by this assessment. The owner's explicit selection and complete
+reviewed protocol remain required.
+
+## Committed deal packets in authorized seat snapshots (S02-W07-T01/T02)
+
+The existing authenticated room read and WebSocket state push now include
+additive `publicRoundDeals` and `privateRoundDeals` arrays. Membership is
+resolved by the authority, not by a client-supplied seat or account field.
+The public array contains only the committed metadata, cursor and counts; the
+private array contains only that member's newly dealt packet, parent event ID,
+and the seat-specific metadata. At the exact committed initial deal boundary,
+the authority produces the five-card packet. Atomic staged trump commits the
+second and final events in one transaction: the projection validates the
+signed final snapshot, exact committed cursor and contiguous staged
+trump/second/final events before slicing the two four-card packets from that
+seat's 13-card insertion-order hand. It does not fabricate a historical
+signature. These packet IDs are deterministic per committed event and seat,
+so repeated reads can deduplicate without mutation. The arrays are empty at
+non-deal boundaries, pending Cut and legacy snapshots without explicit deal
+events. The existing full signed seat snapshot is still authoritative for
+reconnect and clients that do not consume these additive fields. Broadcasts
+build the payload independently for each authenticated seat under the room
+lock. No new route, game-rule, RNG, seed release or persistence format was
+introduced. The wire privacy CI fixture's allowlist is updated to cover these
+fields and their seat/packet boundaries; deferred device/Editor acceptance
+and durable delivery acknowledgments are not claimed.
+
+
+## Established room socket session authorization (S03-W01-T03)
+
+The existing authenticated room socket is now wrapped before registration with
+the exact session's bearer hash and the server-resolved account ID. An
+established connection does not inherit a different session for that account.
+All outbound game state and pong frames pass a fresh read-only SQL check of
+active account, unexpired/unrevoked session and account/token binding after
+acquiring the write slot. Incoming control frames undergo the same check after
+receiving them and before the route acts on their ACK or ping. The room cannot
+send an application frame through the unguarded transport. Close frames only
+tear down the connection.
+
+Idle sockets check session validity every ten seconds. Each check (including
+queue time) has a one-second deadline, one in-flight check per socket, and a
+process-wide concurrency limit of 32 socket checks; no positive authorization
+is cached across frames. The per-socket control-frame window allows at most 64
+inbound application frames per ten seconds, before DB validation; excess frames,
+session invalidation or unavailable authorization abort the socket. The
+disconnect audit records only a fixed reason category, not tokens, account
+IDs, private cards, proof contents, or database error details. No sanctions or
+game-control transitions are inferred from these disconnects. Socket cleanup
+cancels and joins the idle monitor and bounds the normal close handshake.
+
+Normal wire formats, HTTP rate limits, OTP attempt/cooldown policy, device and
+session lifetimes remain unchanged. A frame whose authorization succeeded
+before revocation committed can still be in flight; a DB check started after
+revocation commits cannot authorize that session. The idle monitor is bounded
+to the interval plus check duration under normal scheduling, not a real-time
+delivery guarantee. No migration or credential changes introduced. Connection
+admission/load/chaos limits and actual handset or Unity Editor acceptance remain
+separate deferred verification.
+
+### Academy session continuation (S03-W03-T01, interoperates with T02/T03)
+
+Leaving an online Academy table for the lobby previously stopped and discarded
+the entire Unity client. Returning to online practice created another guest
+and appeared to lose the previous profile, XP, starter-credit record and
+round history. A launcher-scoped runtime memory now retains only the latest
+verified-by-the-server account identifier and bearer for the exact original
+HTTPS API base URL (loopback HTTP is permitted for the explicitly local
+development API). Creating a new client for the lobby's online actions
+restores that identity and reads fresh authoritative profile, Academy, Level
+and reputation before starting a new practice room. Returning from offline
+practice does not authorize an online reward.
+
+The bearer is not persisted in PlayerPrefs or on disk, never sent to a
+different API base URL, and is not restored into explicit standalone phone
+sign-in. An authoritative 401 during profile restoration marks the retained
+session unavailable; ordinary network and server failures leave it available
+for retry. The user must choose verified-phone recovery or explicitly start
+a separate guest; no silent guest recreation and no transfer of progress.
+Successful standalone phone sign-in or upgrade replaces the remembered
+identity, and stopped clients still discard late callbacks. Exiting the app
+ends this memory; durable secure credential storage, cross-device account
+restoration and Editor/device acceptance remain deferred.
+
+The 200 starter-credit receipt, XP eligibility/caps, server transaction,
+reward policy, currency separation, match rules and protocol are unchanged.
+No new issuance, automatic claim, or repeatable practice coin source was added.

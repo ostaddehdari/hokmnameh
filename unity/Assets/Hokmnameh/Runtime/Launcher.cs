@@ -40,6 +40,7 @@ namespace Hokmnameh.Unity
         private bool _confirmCloseLanTable;
         private bool? _nextLanClosePrompt;
         private OnlineClient _online;
+        private readonly OnlineSessionMemory _onlineSession = new OnlineSessionMemory();
         private string _onlineUrl = "https://srun.ir/hokmnameh";
         private bool _phoneDemo;
         private bool _phoneReal;
@@ -344,7 +345,7 @@ namespace Hokmnameh.Unity
         private void StartOnlinePractice(int difficulty)
         {
             _practiceDifficulty = Mathf.Clamp(difficulty, HokmBot.Beginner, HokmBot.Hard);
-            _online = new OnlineClient(this, _onlineUrl);
+            _online = new OnlineClient(this, _onlineUrl, _onlineSession);
             _phoneDemo = false;
             _mode = Mode.Online;
             var session = _online;
@@ -359,7 +360,7 @@ namespace Hokmnameh.Unity
         }
         private void StartOnlineGuest()
         {
-            _online = new OnlineClient(this, _onlineUrl);
+            _online = new OnlineClient(this, _onlineUrl, _onlineSession);
             _phoneDemo = false;
             _mode = Mode.Online;
             _online.CreateGuest();
@@ -571,14 +572,14 @@ namespace Hokmnameh.Unity
                 StartOnlineGuest();
             if (GUILayout.Button("Verified phone login (SMS)", GUILayout.Height(54)))
             {
-                _online = new OnlineClient(this, _onlineUrl);
+                _online = new OnlineClient(this, _onlineUrl, _onlineSession, restoreIdentity: false);
                 _phoneDemo = false; _phoneReal = true; _mode = Mode.Online;
             }
             bool localDemo = DevPhoneEndpointGuard.IsLocalDevelopmentUrl(_onlineUrl);
             GUI.enabled = localDemo;
             if (GUILayout.Button("Dev phone login (local API only)", GUILayout.Height(54)))
             {
-                _online = new OnlineClient(this, _onlineUrl);
+                _online = new OnlineClient(this, _onlineUrl, _onlineSession, restoreIdentity: false);
                 _phoneDemo = true;
                 _phoneReal = false;
                 _mode = Mode.Online;
@@ -941,8 +942,32 @@ namespace Hokmnameh.Unity
             }
             if (profile == null && !_phoneDemo && !_phoneReal)
             {
-                GUILayout.Label("Preparing your guest profile...", _body);
-                if (GUILayout.Button("Retry connection", GUILayout.Height(44))) _online.CreateGuest();
+                if (_online.SessionRejected)
+                {
+                    GUILayout.Label("Your previous session is no longer valid. Recover a verified account with SMS or start a new guest; progress does not transfer.", _body);
+                    if (GUILayout.Button("Recover account with SMS", GUILayout.Height(44)))
+                    {
+                        _online.Stop();
+                        // A standalone sign-in must never attach a different
+                        // account to the old guest. Keep the old rejection
+                        // marker until the server confirms the new identity.
+                        _online = new OnlineClient(this, _onlineUrl, _onlineSession, restoreIdentity: false);
+                        _phoneReal = true;
+                        return;
+                    }
+                    if (GUILayout.Button("Start a new guest (new progress)", GUILayout.Height(44)))
+                    {
+                        _online.Stop();
+                        _onlineSession.Forget(_onlineUrl.TrimEnd('/'));
+                        StartOnlineGuest();
+                        return;
+                    }
+                }
+                else
+                {
+                    GUILayout.Label("Preparing your guest profile...", _body);
+                    if (GUILayout.Button("Retry connection", GUILayout.Height(44))) _online.CreateGuest();
+                }
             }
             DrawAcademyControls();
             if (profile != null)

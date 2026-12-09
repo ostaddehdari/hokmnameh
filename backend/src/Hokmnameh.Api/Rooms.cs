@@ -239,7 +239,10 @@ public sealed class GameRoom
     private object StateForSeat(int seat)
     {
         var signed = _game.Round > 0 ? _audit.Sign(Id, seat, _game.Snapshot(seat)) : null;
+        var deals = SeatPrivateRoundDealV1.AtCommittedBoundary(Id, seat,
+            _pendingCutRound == null ? signed : null, _audit);
         return new { room = View(), game = signed?.Snapshot, snapshotProof = signed == null ? null : new { signed.StateVersion, signed.Signature },
+            publicRoundDeals = deals.Public, privateRoundDeals = deals.Private,
             stateVersion = _audit.StateVersion,
             cutStateVersion = _pendingCutRound == null ? (long?)null : _audit.StateVersion,
             isYourCut = _pendingCutRound != null && seat == CutterSeat(_pendingHakem) && !BotControls(seat),
@@ -601,8 +604,11 @@ public sealed class GameRoom
             {
                 EnsureHealthy();
                 var signed = _game.Round > 0 ? _audit.Sign(Id, client.Seat, _game.Snapshot(client.Seat)) : null;
+                var deals = SeatPrivateRoundDealV1.AtCommittedBoundary(Id, client.Seat,
+                    _pendingCutRound == null ? signed : null, _audit);
                 payload = new { type = "state", roomId = Id, state = signed?.Snapshot,
                     snapshotProof = signed == null ? null : new { signed.StateVersion, signed.Signature },
+                    publicRoundDeals = deals.Public, privateRoundDeals = deals.Private,
                     stateVersion = _audit.StateVersion,
                     room = View(), cutStateVersion = _pendingCutRound == null ? (long?)null : _audit.StateVersion,
                     isYourCut = _pendingCutRound != null && client.Seat == CutterSeat(_pendingHakem) && !BotControls(client.Seat),

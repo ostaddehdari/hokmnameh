@@ -43,12 +43,66 @@ namespace Hokmnameh.Unity
         public ReactionCatalogEntry[] items;
     }
 
+    // Runtime-only continuation scoped to one exact API base URL. This is
+    // not persistent login or a device credential: no token is written to
+    // PlayerPrefs, files or logs. Explicit phone sign-in may replace it.
+    internal sealed class OnlineSessionMemory
+    {
+        private string _endpoint = "", _accountId = "", _bearer = "";
+        private bool _rejected;
+
+        internal bool TryRestore(string endpoint, out string accountId, out string bearer, out bool rejected)
+        {
+            bool matches = _endpoint == endpoint && !string.IsNullOrEmpty(_endpoint);
+            accountId = matches ? _accountId : "";
+            bearer = matches ? _bearer : "";
+            rejected = matches && _rejected;
+            return matches && !rejected && !string.IsNullOrEmpty(bearer);
+        }
+
+        internal void Remember(string endpoint, string accountId, string bearer)
+        {
+            // Deliberately avoid caching a bearer for non-loopback plain HTTP.
+            if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) ||
+                !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query) ||
+                !string.IsNullOrEmpty(uri.Fragment) ||
+                (uri.Scheme != Uri.UriSchemeHttps && !DevPhoneEndpointGuard.IsLocalDevelopmentUrl(endpoint)))
+                return;
+            if (!Guid.TryParse(accountId, out var id) || id == Guid.Empty ||
+                string.IsNullOrWhiteSpace(bearer)) return;
+            _endpoint = endpoint;
+            _accountId = accountId;
+            _bearer = bearer;
+            _rejected = false;
+        }
+
+        internal void Reject(string endpoint, string accountId, string bearer)
+        {
+            if (_endpoint != endpoint || _accountId != accountId || _bearer != bearer) return;
+            _bearer = "";
+            _accountId = "";
+            // Preserve this marker until explicit recovery/new guest, rather
+            // than silently creating another account on the next lobby visit.
+            _rejected = true;
+        }
+
+        internal void Forget(string endpoint)
+        {
+            if (_endpoint != endpoint) return;
+            _endpoint = _accountId = _bearer = "";
+            _rejected = false;
+        }
+    }
+
     // Authenticated WS state push with bounded reconnect; HTTP stays the resync fallback.
     public sealed class OnlineClient
     {
         private readonly MonoBehaviour _runner;
         private readonly string _baseUrl;
         private readonly string _deviceId;
+        private readonly OnlineSessionMemory _sessionMemory;
+        private bool _restoringIdentity;
+        internal bool SessionRejected { get; private set; }
         private string _token = "";
         private string _accountId = "";
         private string _roomId = "";
@@ -122,9 +176,19 @@ namespace Hokmnameh.Unity
             _waitingForSnapshot || !TransportUnchanged ? LinkState.Synchronizing :
             HasLiveSocket ? LinkState.Live :
             HasRecentHttpSnapshot ? LinkState.HttpFallback : LinkState.Reconnecting;
-        public OnlineClient(MonoBehaviour runner, string baseUrl)
+        public OnlineClient(MonoBehaviour runner, string baseUrl) : this(runner, baseUrl, null, false) { }
+
+        internal OnlineClient(MonoBehaviour runner, string baseUrl, OnlineSessionMemory sessionMemory, bool restoreIdentity = true)
         {
             _runner = runner; _baseUrl = baseUrl.TrimEnd('/');
+            _sessionMemory = sessionMemory;
+            if (restoreIdentity && sessionMemory != null)
+            {
+                _restoringIdentity = sessionMemory.TryRestore(_baseUrl, out _accountId, out _token, out bool rejected);
+                SessionRejected = rejected;
+                if (rejected) Status = "Previous session unavailable. Recover by phone or start a new guest.";
+                else if (_restoringIdentity) Status = "Restoring your profile...";
+            }
             const string deviceKey = "hokm-device-id-v1";
             var saved = PlayerPrefs.GetString(deviceKey, "");
             if (!Guid.TryParse(saved, out var id) || id == Guid.Empty)
@@ -237,19 +301,29 @@ namespace Hokmnameh.Unity
             AcademyHistory = null; AcademyHistoryPending = false; AcademyHistoryUnavailable = false;
             _accountId = identity.accountId;
             _token = identity.accessToken;
+            _restoringIdentity = SessionRejected = false;
+            _sessionMemory?.Remember(_baseUrl, _accountId, _token);
             Status = status;
             RefreshProfile();
             RefreshHud();
         }
         public void CreateGuest(Action onReady = null)
         {
-            if (_stopped) return;
+            if (_stopped || SessionRejected) return;
             if (!string.IsNullOrEmpty(_token) && Profile != null) { onReady?.Invoke(); return; }
             if (!_onboarding.RequestGuest(onReady)) return;
             if (!string.IsNullOrEmpty(_token))
             {
-                RefreshProfile(() => _onboarding.CompleteGuest(true),
-                    () => _onboarding.CompleteGuest(false));
+                RefreshProfile(() =>
+                {
+                    if (_restoringIdentity)
+                    {
+                        _restoringIdentity = false;
+                        Status = "Signed in as " + Profile.nickname;
+                        RefreshHud();
+                    }
+                    _onboarding.CompleteGuest(true);
+                }, () => _onboarding.CompleteGuest(false));
                 return;
             }
             var identity = _hudRefresh.CaptureIdentity();
@@ -265,6 +339,7 @@ namespace Hokmnameh.Unity
                 ResetAcademy();
                 _accountId = guest.accountId;
                 _token = guest.accessToken;
+                _sessionMemory?.Remember(_baseUrl, _accountId, _token);
                 Status = "Signed in as " + guest.nickname;
                 RefreshHud();
                 RefreshProfile(() => _onboarding.CompleteGuest(true),
@@ -290,7 +365,24 @@ namespace Hokmnameh.Unity
                     }
                     onReady?.Invoke();
                 },
-                null, onFailure, isCurrent: () => _hudRefresh.IsCurrentIdentity(identity)));
+                null, onFailure, isCurrent: () => _hudRefresh.IsCurrentIdentity(identity),
+                onUnauthorized: RejectRestoredIdentity));
+        }
+
+        private void RejectRestoredIdentity()
+        {
+            // Only recovery's authoritative profile 401 ends continuation.
+            // A timeout or other HTTP error is retryable with the same account.
+            if (!_restoringIdentity) return;
+            _sessionMemory?.Reject(_baseUrl, _accountId, _token);
+            _restoringIdentity = false;
+            SessionRejected = true;
+            _token = _accountId = "";
+            _hudRefresh.Reset();
+            _onboarding.CompleteGuest(false);
+            _onboarding.EndPractice();
+            ResetAcademy();
+            Status = "Previous session unavailable. Recover by phone or start a new guest.";
         }
         // Cosmetic metadata is public and optional. A legacy or unavailable API leaves
         // the built-in choices intact without overwriting profile status or sending tokens.
@@ -738,7 +830,8 @@ namespace Hokmnameh.Unity
             return true;
         }
         private IEnumerator Request(string method, string path, string json, Action<string> onSuccess,
-            string ifMatch = null, Action onFailure = null, bool quiet = false, Func<bool> isCurrent = null)
+            string ifMatch = null, Action onFailure = null, bool quiet = false, Func<bool> isCurrent = null,
+            Action onUnauthorized = null)
         {
             if (_stopped || (isCurrent != null && !isCurrent())) yield break;
             using (var request = new UnityWebRequest(_baseUrl + path, method))
@@ -760,6 +853,7 @@ namespace Hokmnameh.Unity
                 if (request.result != UnityWebRequest.Result.Success)
                 {
                     if (!quiet) Status = "HTTP " + request.responseCode + " " + request.error;
+                    if (request.responseCode == 401) onUnauthorized?.Invoke();
                     onFailure?.Invoke();
                 }
                 else
@@ -776,6 +870,7 @@ namespace Hokmnameh.Unity
         public void Stop()
         {
             _stopped = true;
+            _token = _accountId = "";
             ResetAcademy();
             _hudRefresh.Reset();
             _onboarding.CompleteGuest(false);
