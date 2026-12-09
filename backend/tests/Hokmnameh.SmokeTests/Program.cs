@@ -133,7 +133,7 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     Assert(otpIdentity is not null && otpIdentity.AccountId == prior.AccountId && otpIdentity.Nickname == otpNickname,
         "new phone session resolves to the same account and stored nickname");
     var ownSessions = await accounts.ListSessionsAsync(prior.AccountId,identityRequest.Request,CancellationToken.None);
-    Assert(ownSessions.Count == 1 && ownSessions.Any(x=>x.Current && x.DeviceId == testDevice && x.LastSeenAt != null),
+    Assert(ownSessions is not null && ownSessions.Count == 1 && ownSessions.Any(x=>x.Current && x.DeviceId == testDevice && x.LastSeenAt != null),
         "device-scoped new session records throttled last access");
     Assert(await accounts.ValidateAsync(guestRequest.Request,CancellationToken.None) is null &&
         verified.AccessToken != prior.AccessToken,
@@ -167,6 +167,61 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
         (await accounts.ValidateAsync(returningRequest.Request,CancellationToken.None))?.AccountId == prior.AccountId &&
         (await accounts.ValidateAsync(identityRequest.Request,CancellationToken.None))?.AccountId == prior.AccountId,
         "ordinary verified login issues a fresh bearer without revoking existing verified sessions");
+    // Session admin statements must reauthorize the caller even after the
+    // route resolved an account ID. Use only this isolated synthetic fixture.
+    var bothSessions = (await accounts.ListSessionsAsync(prior.AccountId,returningRequest.Request,CancellationToken.None))!;
+    var foreignSessions = (await accounts.ListSessionsAsync(otherGuest.AccountId,otherRequest.Request,CancellationToken.None))!;
+    Assert(bothSessions.Count == 2 && bothSessions[0].Current && !bothSessions[1].Current &&
+        foreignSessions.Count == 1 && foreignSessions[0].Current,
+        "session listing returns only own active sessions, current first");
+    var callerSession = bothSessions[0];
+    var ownTarget = bothSessions[1];
+    var foreignTarget = foreignSessions[0];
+    Assert(await accounts.ListSessionsAsync(prior.AccountId,guestRequest.Request,CancellationToken.None) is null &&
+        await accounts.RevokeSessionAsync(prior.AccountId,ownTarget.Id,guestRequest.Request,CancellationToken.None) == SessionRevokeResult.Unauthorized,
+        "rotated guest bearer cannot list or revoke by previously validated account ID");
+    Assert(await accounts.ListSessionsAsync(prior.AccountId,otherRequest.Request,CancellationToken.None) is null &&
+        await accounts.RevokeSessionAsync(prior.AccountId,ownTarget.Id,otherRequest.Request,CancellationToken.None) == SessionRevokeResult.Unauthorized,
+        "foreign caller cannot list or revoke using another account ID");
+    Assert(await accounts.RevokeSessionAsync(prior.AccountId,foreignTarget.Id,returningRequest.Request,CancellationToken.None) == SessionRevokeResult.NotFound &&
+        await accounts.RevokeSessionAsync(prior.AccountId,Guid.NewGuid(),returningRequest.Request,CancellationToken.None) == SessionRevokeResult.NotFound &&
+        (await accounts.ValidateAsync(otherRequest.Request,CancellationToken.None))?.AccountId == otherGuest.AccountId,
+        "foreign target and missing session are indistinguishable; foreign bearer remains active");
+    var missingBearerRequest = new DefaultHttpContext();
+    Assert(await accounts.ListSessionsAsync(prior.AccountId,missingBearerRequest.Request,CancellationToken.None) is null &&
+        await accounts.RevokeSessionAsync(prior.AccountId,ownTarget.Id,missingBearerRequest.Request,CancellationToken.None) == SessionRevokeResult.Unauthorized,
+        "missing bearer cannot list or revoke sessions");
+    await using (var restrict = new Npgsql.NpgsqlCommand(
+        "UPDATE accounts SET status='restricted' WHERE id=@id",otpProfileDb))
+    {
+        restrict.Parameters.AddWithValue("id",otherGuest.AccountId);
+        Assert(await restrict.ExecuteNonQueryAsync(CancellationToken.None) == 1,
+            "session fixture restricts only its test account");
+    }
+    Assert(await accounts.ListSessionsAsync(otherGuest.AccountId,otherRequest.Request,CancellationToken.None) is null &&
+        await accounts.RevokeSessionAsync(otherGuest.AccountId,foreignTarget.Id,otherRequest.Request,CancellationToken.None) == SessionRevokeResult.Unauthorized,
+        "non-active account cannot list or revoke sessions with an otherwise unexpired bearer");
+    // Time is adjusted only for the test-created caller. No policy or actual
+    // session is modified to exercise expiry between route and SQL statement.
+    await using (var expire = new Npgsql.NpgsqlCommand(
+        "UPDATE auth_sessions SET expires_at=now()-interval '1 second' WHERE id=@id",otpProfileDb))
+    {
+        expire.Parameters.AddWithValue("id",callerSession.Id);
+        Assert(await expire.ExecuteNonQueryAsync(CancellationToken.None) == 1,
+            "session fixture expires the previously validated caller");
+    }
+    Assert(await accounts.ListSessionsAsync(prior.AccountId,returningRequest.Request,CancellationToken.None) is null &&
+        await accounts.RevokeSessionAsync(prior.AccountId,ownTarget.Id,returningRequest.Request,CancellationToken.None) == SessionRevokeResult.Unauthorized &&
+        (await accounts.ValidateAsync(identityRequest.Request,CancellationToken.None))?.AccountId == prior.AccountId,
+        "expired caller cannot list or revoke and leaves other valid sessions intact");
+    var remaining = (await accounts.ListSessionsAsync(prior.AccountId,identityRequest.Request,CancellationToken.None))!;
+    Assert(remaining.Count == 1 && remaining[0].Id == ownTarget.Id && remaining[0].Current &&
+        remaining[0].LastSeenAt == ownTarget.LastSeenAt,
+        "expired sessions are excluded and rapid authentication does not rewrite last access");
+    Assert(await accounts.RevokeSessionAsync(prior.AccountId,ownTarget.Id,identityRequest.Request,CancellationToken.None) == SessionRevokeResult.Revoked &&
+        await accounts.ListSessionsAsync(prior.AccountId,identityRequest.Request,CancellationToken.None) is null &&
+        await accounts.RevokeSessionAsync(prior.AccountId,ownTarget.Id,identityRequest.Request,CancellationToken.None) == SessionRevokeResult.Unauthorized,
+        "self-revocation succeeds once and the revoked session cannot authorize later operations");
     var newOtpChallenge = await otp.RequestAsync("+12025550125",null,CancellationToken.None);
     using var freshDelivery = JsonDocument.Parse(providerCapture.Body);
     var newOtpCode = freshDelivery.RootElement.GetProperty("params").GetProperty("verify_code").GetString()!;
@@ -1679,6 +1734,115 @@ using (var randomSecond = E04Shuffle.CreateRandom(fixtureMatch, 2, ClassicRules.
         ProfileHudText.IsLevelKnown(0), ProfileHudText.IsReputationKnown(0));
     Assert(statusLayout.Level.Width == 0f && statusLayout.Reputation.Width > 0f &&
         statusLayout.Name.Width > 116f, "valid zero reputation stays independently visible when level is invalid");
+}
+
+// S02-W08-T03: metadata-only audit reveal gate with trusted anchored closure,
+// exact auditor/match/round and current evidence revision, fail-closed blockers.
+{
+    var revealMatch = Guid.NewGuid();
+    var revealAuditor = Guid.NewGuid();
+    var revealTime = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    var revealEvents = new List<RoundEventChainItemV1>();
+    void RevealEvent(string kind, int value, int seat = -1)
+    {
+        long sequence = revealEvents.Count + 1;
+        revealEvents.Add(new RoundEventChainItemV1(revealMatch, 1,
+            new MatchEventV1(sequence, Guid.NewGuid(), seat, ClassicRules.ImmutableId,
+                revealTime.AddTicks(sequence), sequence, kind, value)));
+    }
+
+    var revealGame = new HokmGame(revealMatch);
+    using (var revealShuffle = E04Shuffle.Create(revealMatch, 1, ClassicRules.ImmutableId,
+        Enumerable.Range(0, 32).Select(i => (byte)i).ToArray(),
+        Enumerable.Range(0, 16).Select(i => (byte)(i + 16)).ToArray(), 7))
+        revealGame.StartRound(0, revealShuffle);
+    RevealEvent("round-started", 1);
+    revealGame.ChooseTrump(0, 0);
+    RevealEvent("trump-selected", 0, 0);
+    while (revealGame.Phase == GamePhase.Playing)
+    {
+        int seat = revealGame.Turn, card = revealGame.LegalCards(seat)[0];
+        revealGame.Play(seat, card);
+        RevealEvent("card-played", card, seat);
+    }
+    RevealEvent("round-closed", 1);
+
+    var revealChain = RoundEventHashChain.Build(revealMatch, revealEvents);
+    var revealScope = new AuditRevealScopeV1(revealMatch, 1, revealAuditor);
+    var revealGrant = new AuditRevealGrantV1(revealScope, 17, revealChain.Checkpoint, true);
+    var revealEvidence = new AuditRevealEvidenceV1(revealMatch, 1, 17,
+        revealEvents[^1].Event.Sequence, revealEvents[^1].Event.ActionId, revealChain.Checkpoint,
+        AuditRevealReplayStatusV1.VerifiedClosedRound, AuditRevealResumeStatusV1.Ended,
+        AuditRevealCaseStatusV1.NoOpenCase);
+    bool RevealAllowed(AuditRevealEvidenceV1 evidence, AuditRevealGrantV1 grant) =>
+        AuditRevealEligibility.CanReveal(revealScope, grant, evidence, revealEvents, revealChain.Links);
+
+    Assert(RevealAllowed(revealEvidence, revealGrant),
+        "audit reveal metadata permits only the attested nonresumable closed round");
+    Assert(!RevealAllowed(revealEvidence with { ReplayStatus = AuditRevealReplayStatusV1.Unknown }, revealGrant) &&
+        !RevealAllowed(revealEvidence with { ReplayStatus = AuditRevealReplayStatusV1.Invalid }, revealGrant) &&
+        !RevealAllowed(revealEvidence with { ResumeStatus = AuditRevealResumeStatusV1.Resumable }, revealGrant) &&
+        !RevealAllowed(revealEvidence with { ResumeStatus = AuditRevealResumeStatusV1.Unknown }, revealGrant) &&
+        !RevealAllowed(revealEvidence with { CaseStatus = AuditRevealCaseStatusV1.Open }, revealGrant) &&
+        !RevealAllowed(revealEvidence with { CaseStatus = AuditRevealCaseStatusV1.Unknown }, revealGrant),
+        "audit reveal rejects open or unknown case, resume and replay facts");
+    Assert(!RevealAllowed(revealEvidence, revealGrant with { Granted = false }) &&
+        !RevealAllowed(revealEvidence, revealGrant with { Scope = revealScope with { AuditorId = Guid.NewGuid() } }) &&
+        !RevealAllowed(revealEvidence, revealGrant with { Scope = revealScope with { MatchId = Guid.NewGuid() } }) &&
+        !RevealAllowed(revealEvidence, revealGrant with { Scope = revealScope with { RoundId = 2 } }) &&
+        !RevealAllowed(revealEvidence with { RoundId = 2 }, revealGrant),
+        "audit reveal refusal is bound to the exact auditor, match and round");
+    Assert(!RevealAllowed(revealEvidence, revealGrant with { EvidenceRevision = 16 }) &&
+        !RevealAllowed(revealEvidence, revealGrant with
+        { TrustedCheckpoint = revealChain.Checkpoint with { StateVersion = revealChain.Checkpoint.StateVersion - 1 } }) &&
+        !RevealAllowed(revealEvidence with { ClosureSequence = revealEvidence.ClosureSequence - 1 }, revealGrant) &&
+        !RevealAllowed(revealEvidence with { ClosureActionId = Guid.NewGuid() }, revealGrant),
+        "audit reveal rejects stale grants and unbound closure attestation");
+    Assert(!AuditRevealEligibility.CanReveal(revealScope, revealGrant, null, revealEvents, revealChain.Links) &&
+        !AuditRevealEligibility.CanReveal(revealScope, null, revealEvidence, revealEvents, revealChain.Links) &&
+        !AuditRevealEligibility.CanReveal(revealScope, revealGrant, revealEvidence,
+            revealEvents.Take(revealEvents.Count - 1).ToArray(), revealChain.Links),
+        "audit reveal rejects missing trusted evidence and truncated event prefix");
+
+    // A shape-valid hash chain can still contain a premature closure. The
+    // independent replay attestation is required, and the basic play-count
+    // boundary rejects this minimal malformed history even with matching hashes.
+    var revealEarly = new[] { revealEvents[0], revealEvents[^1] with
+        { Event = revealEvents[^1].Event with { Sequence = 2, StateVersion = 2 } } };
+    var revealEarlyChain = RoundEventHashChain.Build(revealMatch, revealEarly);
+    Assert(!AuditRevealEligibility.CanReveal(revealScope, revealGrant with
+        { TrustedCheckpoint = revealEarlyChain.Checkpoint }, revealEvidence with
+        { TrustedCheckpoint = revealEarlyChain.Checkpoint, ClosureSequence = 2 },
+        revealEarly, revealEarlyChain.Links), "audit reveal refuses premature closure despite a canonical hash chain");
+}
+
+// S03-W02-T03: bearer rotation invalidates pending profile reads/saves, even for the same account.
+{
+    var profileIdentityGate = new HudRefreshGate();
+    long beforeRotationRead = profileIdentityGate.CaptureIdentity();
+    long beforeRotationSave = profileIdentityGate.CaptureIdentity();
+    long progressBeforeRotation = profileIdentityGate.BeginProgress();
+    long reputationBeforeRotation = profileIdentityGate.BeginReputation();
+    profileIdentityGate.BeginProgress(); // An independent HUD refresh does not invalidate profile operations.
+    Assert(profileIdentityGate.IsCurrentIdentity(beforeRotationRead) &&
+        profileIdentityGate.IsCurrentIdentity(beforeRotationSave),
+        "profile read and save may overlap within one bearer generation");
+
+    // A guest-to-phone upgrade may retain the same account, but its bearer is replaced.
+    profileIdentityGate.Reset();
+    long afterRotationRead = profileIdentityGate.CaptureIdentity();
+    Assert(!profileIdentityGate.IsCurrentIdentity(beforeRotationRead) &&
+        !profileIdentityGate.IsCurrentIdentity(beforeRotationSave) &&
+        !profileIdentityGate.IsCurrentProgress(progressBeforeRotation) &&
+        !profileIdentityGate.IsCurrentReputation(reputationBeforeRotation) &&
+        profileIdentityGate.IsCurrentIdentity(afterRotationRead),
+        "identity generation rejects stale profile/HUD callbacks after bearer rotation");
+    profileIdentityGate.BeginReputation();
+    Assert(profileIdentityGate.IsCurrentIdentity(afterRotationRead),
+        "fresh profile callback stays current during an independent reputation refresh");
+    profileIdentityGate.Reset();
+    Assert(!profileIdentityGate.IsCurrentIdentity(afterRotationRead),
+        "stop or another identity change invalidates the last profile callback");
 }
 
 Console.WriteLine("All core smoke tests passed");

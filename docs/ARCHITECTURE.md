@@ -652,3 +652,85 @@ number when even the smallest exact line cannot fit. No rank, XP, reputation
 or identity data is altered. The isolated CI fixtures cover formatting,
 token order and independent visibility; actual Editor rendering, Persian
 font coverage/shaping, tooltips and mobile acceptance remain separate.
+
+
+## Fail-closed audit reveal eligibility (S02-W08-T03, preparation)
+
+The internal metadata-only gate binds a specific authenticated-auditor grant
+to the requested match and round, exact trusted checkpoint, and current
+evidence revision. It requires a separately verified replay of a definitively
+closed round, explicit end of resumability and explicit absence of an open
+review/case. Unknown/absent/mismatched facts deny, without returning seed,
+nonce, hand, proof bundle, or detailed refusal reason. The complete public
+event prefix is checked against the independently trusted checkpoint, and the
+closure attestation is reconciled with its exact unique start/close boundary,
+action ID, sequence, and basic completed-trick count; continued card play,
+duplicate closure or reopened game transitions are denied. A canonical hash
+chain alone is not replay proof or permission.
+
+This gate is preparatory: authority-side authenticated auditor ACL, trusted
+current anchor custody, replay attestation and atomic capture of review and
+resume state are still prerequisites. A future caller must hold a consistent
+authorization/evidence boundary through any subsequent secret read and apply
+the existing proof-expiry check. The existing internal proof reader/recovery
+path and encrypted V1 format have not been changed. No new route, public
+reveal, key, database migration, live disclosure or acceptance claim.
+
+
+## Profile callback boundary on identity replacement (S03-W02-T03)
+
+The profile snapshot's two authoritative versions still order successful reads
+and saves within a bearer generation. An account ID alone is not a sufficient
+callback boundary: a verified upgrade may keep that ID while replacing its
+bearer and clearing displayed data. The Unity guest/profile requests now capture
+a separate identity generation and reject superseded callbacks before parsing
+data, modifying status or invoking success/failure continuations. Level and
+reputation retain their independent request generations and apply the same
+callback guard before any status update. Replacing the identity cancels a
+pending guest continuation or a practice start still awaiting profile save;
+it does not unlock a practice creation request already sent to the server.
+The new bearer performs its own profile/HUD reads. This does not revoke an
+already authorized server request or change any server/session policy.
+The pure identity-generation regression is part of existing smoke CI;
+Unity Editor acceptance, including overlapping profile operations during a
+verified upgrade, remains a separate deferred check.
+
+
+## Statement-bound session management authorization (S03-W01-T02)
+
+Session listing and explicit revocation now revalidate the calling bearer
+against its active account and unexpired/unrevoked session in the database
+statement that reads or mutates the target sessions. An account ID resolved
+by the route's earlier validation is not independently sufficient authority.
+Listing returns only the same account's unexpired, unrevoked sessions, puts
+the authenticated current session first, and treats an invalid caller as
+unauthorized, never as a successful empty list. Revocation distinguishes
+invalid caller (401) from an unknown, expired, revoked or foreign target
+(404) and only changes one owned active target (204), including self-revoke.
+The five-minute access timestamp update also checks account status and
+expiry. No schema, stored credentials, consent policy, device identifier
+semantics, session lifetime, or OTP-provider configuration changed. This
+closes a gap between the route's authorization and the later SQL statement;
+it does not cancel requests already executing or established WebSockets.
+Isolated synthetic PostgreSQL fixtures exercise revoked/expired/foreign/
+missing callers, restricted accounts, target ownership, last-access
+throttling, and self-revocation. Real user acceptance remains deferred.
+
+## Room wire privacy regression drill (S02-W07-T04)
+
+The existing isolated Compose/API CI drill now exercises both HTTP state and
+fresh WebSocket handshakes with absent, forged, non-member/cross-room and
+revoked synthetic bearers. A second synthetic account owns a practice room
+before logout to distinguish authorization failure from revocation. Deliberate
+seat/account claims in HTTP query, WebSocket query and ping never select a
+different seat; only the server-resolved room membership is authoritative.
+The fixture checks the current production serializer's allowlisted envelope,
+room, proof and playing-card fields at pending CUT, initial deal, full deal
+and reconnect boundaries; verifies 52 distinct cards across four own HTTP
+hands, and compares WebSocket hand values with the authenticated HTTP hands.
+Refusal responses are checked for a generic/empty body without emitting
+tokens, cards or proof values to CI output. No backend or live protocol
+behavior is changed by this test-only slice. Existing open WebSocket session
+revocation/expiration during an already-authorized connection, actual device
+acceptance and full S02-W07/S04-W02-T03 integration remain open; this fixture
+does not claim those guarantees.

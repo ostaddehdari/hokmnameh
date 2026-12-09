@@ -27,6 +27,118 @@ async function request(path, token, method = 'GET', body) {
   }
   throw new Error('Unreachable request retry state');
 }
+// Test the actual JSON serializer boundary, not just the rules engine. Explicit
+// allowlists make newly introduced wire properties require privacy review.
+// Failure messages are fixed labels, never actual hand/proof JSON.
+function onlyWireKeys(value, allowed, label) {
+  assert.ok(value && typeof value === 'object' && !Array.isArray(value), label + ' object');
+  assert.ok(Object.keys(value).every(key => allowed.includes(key)), label + ' undeclared field');
+}
+function validWireInts(value, count, min, max, label) {
+  assert.ok(Array.isArray(value) && value.length === count &&
+    value.every(x => Number.isInteger(x) && x >= min && x <= max), label + ' shape');
+}
+function assertSeatProjection(payload, roomId, seat, ownCount, websocket = false) {
+  onlyWireKeys(payload, [
+    'room', websocket ? 'state' : 'game', 'snapshotProof', 'stateVersion', 'cutStateVersion',
+    'isYourCut', 'turnDeadline', 'isYourTurn', 'yourControl', 'controlEpoch', 'seatControls',
+    ...(websocket ? ['type', 'roomId'] : [])
+  ], 'seat envelope');
+  onlyWireKeys(payload.room, ['id', 'code', 'mode', 'rulesetVersion', 'playerCount',
+    'phase', 'started', 'cutPhase', 'cutDeadline', 'practiceDifficulty'], 'room metadata');
+  assert.ok(payload.room.id === roomId && (!websocket ||
+    (payload.type === 'state' && payload.roomId === roomId)), 'projection bound to room');
+  assert.ok(Array.isArray(payload.seatControls) && payload.seatControls.length === 4 &&
+    payload.seatControls.every(value => ['human', 'practice-bot', 'replacement-bot', 'empty'].includes(value)),
+    'public seat controls contain only control names');
+  for (const key of ['stateVersion', 'controlEpoch']) {
+    assert.ok(Number.isSafeInteger(payload[key]) && payload[key] >= 0, 'public version shape');
+  }
+  assert.ok((payload.cutStateVersion === null ||
+    Number.isSafeInteger(payload.cutStateVersion)) && typeof payload.isYourTurn === 'boolean' &&
+    typeof payload.isYourCut === 'boolean' &&
+    ['human', 'replacement-bot'].includes(payload.yourControl), 'seat control shape');
+  const isDeadline = value => value === null ||
+    (typeof value === 'string' && Number.isFinite(Date.parse(value)));
+  assert.ok(isDeadline(payload.turnDeadline) && isDeadline(payload.room.cutDeadline),
+    'public deadline shape');
+  assert.ok(typeof payload.room.code === 'string' && /^[A-Z0-9]{4,16}$/.test(payload.room.code) &&
+    ['free', 'practice'].includes(payload.room.mode) &&
+    payload.room.rulesetVersion === 'iranian-hokm-classic-v1' &&
+    Number.isInteger(payload.room.playerCount) && payload.room.playerCount >= 1 &&
+    payload.room.playerCount <= 4 && Number.isInteger(payload.room.phase) &&
+    typeof payload.room.started === 'boolean' &&
+    (payload.room.cutPhase === null || payload.room.cutPhase === 'CUT_PENDING') &&
+    (payload.room.practiceDifficulty === null ||
+      [0, 1, 2].includes(payload.room.practiceDifficulty)), 'room public scalar shape');
+  const snapshot = payload[websocket ? 'state' : 'game'];
+  if (ownCount === null) {
+    assert.ok(snapshot === null && payload.snapshotProof === null,
+      'pending cut contains no hand or private proof');
+    return [];
+  }
+  onlyWireKeys(snapshot, ['phase', 'yourSeat', 'hakem', 'turn', 'trump', 'round', 'hand',
+    'handCounts', 'tricksWon', 'matchPoints', 'trick', 'lastTrick', 'lastTrickWinner',
+    'winnerTeam', 'ledSuit', 'ruleset', 'shuffleAlgorithmId', 'shuffleCommitment',
+    'cutIndex', 'dealPlanVersion', 'dealCursor'], 'seat snapshot');
+  assert.ok(snapshot.yourSeat === seat, 'projection bound to authenticated seat');
+  for (const key of ['phase', 'hakem', 'turn', 'trump', 'round', 'lastTrickWinner',
+    'winnerTeam', 'ledSuit', 'cutIndex', 'dealCursor']) {
+    assert.ok(Number.isSafeInteger(snapshot[key]), 'public snapshot scalar shape');
+  }
+  assert.ok(snapshot.ruleset === 'iranian-hokm-classic-v1' &&
+    snapshot.shuffleAlgorithmId === 'E04-HKDF-SHA256-HMACCTR-RS-FY-v1' &&
+    snapshot.dealPlanVersion === 'E04-DEAL-5-4-4-CCW-v1', 'public contract identifiers');
+  validWireInts(snapshot.hand, ownCount, 0, 51, 'own cards');
+  assert.ok(new Set(snapshot.hand).size === ownCount, 'own cards are unique');
+  validWireInts(snapshot.handCounts, 4, 0, 13, 'public hand counts');
+  assert.ok(snapshot.handCounts[seat] === ownCount, 'own count agrees with public counts');
+  validWireInts(snapshot.tricksWon, 2, 0, 13, 'public trick counts');
+  validWireInts(snapshot.matchPoints, 2, 0, Number.MAX_SAFE_INTEGER, 'public match points');
+  // Public played cards are permitted; no arbitrary nested fields are.
+  for (const cards of [snapshot.trick, snapshot.lastTrick]) {
+    assert.ok(Array.isArray(cards) && cards.length <= 4, 'public trick shape');
+    for (const card of cards) {
+      onlyWireKeys(card, ['seat', 'card'], 'public played card');
+      assert.ok(Number.isInteger(card.seat) && card.seat >= 0 && card.seat < 4 &&
+        Number.isInteger(card.card) && card.card >= 0 && card.card < 52, 'public card range');
+    }
+  }
+  onlyWireKeys(payload.snapshotProof, ['stateVersion', 'signature'], 'seat snapshot proof');
+  assert.ok(payload.snapshotProof.stateVersion === payload.stateVersion &&
+    typeof payload.snapshotProof.signature === 'string' &&
+    /^[0-9a-f]{64}$/.test(payload.snapshotProof.signature), 'seat proof shape and cursor');
+  // Commitment is public; raw seed/nonce/deck order are never part of the schema.
+  assert.ok(typeof snapshot.shuffleCommitment === 'string' &&
+    /^[0-9a-f]{64}$/.test(snapshot.shuffleCommitment), 'commitment is a digest');
+  return snapshot.hand;
+}
+async function assertRoomRefusal(path, token, status) {
+  const response = await fetch(base + path, {
+    headers: token == null ? {} : { authorization: `Bearer ${token}` }
+  });
+  assert.equal(response.status, status, 'HTTP room access refusal');
+  const content = await response.text();
+  if (status === 401) {
+    assert.ok(content.length === 0, 'unauthenticated room error has no payload');
+  } else {
+    let body;
+    try { body = JSON.parse(content); }
+    catch { throw new Error('room refusal is not valid JSON'); }
+    onlyWireKeys(body, ['error'], 'room refusal');
+    assert.ok(body.error === 'Not a room member', 'foreign room error is generic');
+  }
+}
+async function assertWsRefusal(path, token, status) {
+  let socket;
+  let error;
+  try { socket = await connectRoom(base, path, token); }
+  catch (caught) { error = caught; }
+  finally { socket?.close(); }
+  assert.ok(error?.statusCode === status && error?.bodyBytes === 0,
+    'WebSocket room handshake refused without payload');
+}
+
 const db = sql => {
   const cmd = spawnSync('docker', ['compose', 'exec', '-T', 'postgres', 'sh', '-c',
     'exec psql -X -Atq -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"', 'sh', sql],
@@ -61,6 +173,7 @@ assert.equal(cutPending.room.cutPhase, 'CUT_PENDING');
 assert.equal(cutPending.cutStateVersion, 0);
 assert.equal(cutPending.isYourCut, true);
 assert.equal(cutPending.game, null);
+assertSeatProjection(cutPending, cutRoom.id, 3, null);
 assert.equal(db(`SELECT state_version FROM match_room_checkpoints_v1 WHERE match_id='${cutRoom.id}'`), '0');
 const cutCommand = { cutIndex: 17, actionId: randomUUID(), stateVersion: cutPending.cutStateVersion };
 async function expectCutError(token, body, status, code) {
@@ -86,6 +199,10 @@ await expectCutError(tokens[3], cutCommand, 409, 'duplicate_cut_action');
 const otherCutState = await request(`/api/v1/rooms/${cutRoom.id}`, tokens[1]);
 assert.equal(otherCutState.game.hand.length, 5);
 assert.equal(JSON.stringify(otherCutState).toLowerCase().includes('seed'), false);
+const initialCutterHand = assertSeatProjection(acceptedCut, cutRoom.id, 3, 5);
+const initialOtherHand = assertSeatProjection(otherCutState, cutRoom.id, 1, 5);
+assert.ok(initialOtherHand.every(card => !initialCutterHand.includes(card)),
+  'initial deal responses expose disjoint own packets');
 assert.equal(db(`SELECT count(*) FROM match_participants WHERE match_id='${cutRoom.id}'`), '4');
 assert.equal(db(`SELECT count(*) FROM round_cut_actions_v1 WHERE match_id='${cutRoom.id}'`), '1');
 assert.equal(db(`SELECT count(*) FROM round_proofs_v1 WHERE match_id='${cutRoom.id}'`), '1');
@@ -103,8 +220,20 @@ assert.equal(db(`SELECT string_agg(kind || ':' || coalesce(public_value::text,''
 assert.equal(replay(cutRoom.id).phase, stagedRoom.game.phase);
 assert.equal(db(`SELECT state_version FROM match_room_checkpoints_v1 WHERE match_id='${cutRoom.id}'`),
   String(stagedRoom.stateVersion));
+// Read every fully dealt seat through its actual HTTP bearer. Deliberate
+// query claims must not override the authenticated seat or route room.
+const roomReadPath = `/api/v1/rooms/${cutRoom.id}`;
 const wsPath = `/ws/rooms/${cutRoom.id}`;
-const ws0 = await connectRoom(base, wsPath, tokens[0]);
+const fullHands = [assertSeatProjection(stagedRoom, cutRoom.id, 0, 13)];
+for (let seat = 1; seat < 4; seat++) {
+  const otherSeatClaim = (seat + 1) % 4;
+  const claimed = await request(roomReadPath +
+    `?seat=${otherSeatClaim}&accountId=${identities[otherSeatClaim].accountId}`, tokens[seat]);
+  fullHands.push(assertSeatProjection(claimed, cutRoom.id, seat, 13));
+}
+assert.ok(new Set(fullHands.flat()).size === 52, 'four HTTP final hands are disjoint');
+
+const ws0 = await connectRoom(base, wsPath + `?seat=3&accountId=${identities[3].accountId}`, tokens[0]);
 const firstPush = await ws0.read();
 const ws1 = await connectRoom(base, wsPath, tokens[1]);
 const partnerPush = await ws1.read();
@@ -115,10 +244,17 @@ assert.equal(firstPush.state.yourSeat, 0);
 assert.equal(partnerPush.state.yourSeat, 1);
 assert.equal(partnerPush.stateVersion, firstPush.stateVersion);
 assert.equal(partnerPush.state.hand.filter(card => firstPush.state.hand.includes(card)).length, 0);
+const wsOwn = assertSeatProjection(firstPush, cutRoom.id, 0, 13, true);
+const wsPartner = assertSeatProjection(partnerPush, cutRoom.id, 1, 13, true);
+assert.ok(wsOwn.every(card => fullHands[0].includes(card)) &&
+  wsPartner.every(card => fullHands[1].includes(card)),
+  'WebSocket hand agrees with authenticated HTTP hand');
 assert.equal(JSON.stringify(firstPush).toLowerCase().includes('seed'), false);
 ws0.send({ type: 'ack', stateVersion: firstPush.stateVersion });
-ws0.send({ type: 'ping' });
-assert.equal((await ws0.read()).type, 'pong');
+ws0.send({ type: 'ping', seat: 3, accountId: identities[3].accountId });
+const spoofedPong = await ws0.read();
+onlyWireKeys(spoofedPong, ['type'], 'WebSocket control response');
+assert.equal(spoofedPong.type, 'pong');
 const versionedPlayPath = `/api/v2/rooms/${cutRoom.id}/play`;
 const versionBeforePlay = stagedRoom.stateVersion;
 const lead = { card: stagedRoom.game.hand[0], actionId: randomUUID(), stateVersion: versionBeforePlay };
@@ -151,6 +287,31 @@ assert.equal(resumedState.state.yourSeat, 0);
 assert.equal(resumedState.stateVersion, versionBeforePlay + 1);
 assert.equal(resumedState.state.hand.length, 12);
 resumedWs.close();
+assertSeatProjection(resumedState, cutRoom.id, 0, 12, true);
+// Use a separate synthetic guest with a private practice hand. This permits
+// cross-room tests in both directions and a revoked bearer that once owned
+// the requested room, rather than revoking an already unauthorized identity.
+const foreign = await request('/api/v1/identity/guest', null, 'POST');
+const foreignRoom = (await request('/api/v1/rooms', foreign.accessToken, 'POST', { mode: 'practice' })).room;
+const foreignRead = `/api/v1/rooms/${foreignRoom.id}`;
+const foreignWs = `/ws/rooms/${foreignRoom.id}`;
+assertSeatProjection(await request(foreignRead, foreign.accessToken), foreignRoom.id, 0, 5);
+const forgedBearer = '0'.repeat(43);
+for (const badToken of [null, forgedBearer]) {
+  await assertRoomRefusal(roomReadPath, badToken, 401);
+  await assertWsRefusal(wsPath, badToken, 401);
+}
+await assertRoomRefusal(roomReadPath, foreign.accessToken, 400);
+await assertWsRefusal(wsPath, foreign.accessToken, 403);
+await assertRoomRefusal(foreignRead, tokens[0], 400);
+await assertWsRefusal(foreignWs, tokens[0], 403);
+const foreignLogout = await fetch(base + '/api/v1/identity/logout', {
+  method: 'POST', headers: { authorization: `Bearer ${foreign.accessToken}` }
+});
+assert.equal(foreignLogout.status, 204, 'synthetic room owner logged out');
+await assertRoomRefusal(foreignRead, foreign.accessToken, 401);
+await assertWsRefusal(foreignWs, foreign.accessToken, 401);
+console.log('PASS: S02-W07-T04 wire privacy rejects absent, forged, foreign and revoked fresh room access; seat spoof ignored; private hands and secret fields isolated');
 // Model a process stop between participant registration and checkpoint update.
 // The inconsistent roster must not be advertised as an available room after restart.
 const interruptedJoin = (await request('/api/v1/rooms', tokens[0], 'POST', { mode: 'free' })).room;

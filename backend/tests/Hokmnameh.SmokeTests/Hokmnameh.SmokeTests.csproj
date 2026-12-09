@@ -39,6 +39,7 @@
     <Compile Include="../../src/Hokmnameh.Api/RoundEventEnvelope.cs" Link="Api/RoundEventEnvelope.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoundDealProjection.cs" Link="Api/RoundDealProjection.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoundEventHashChain.cs" Link="Api/RoundEventHashChain.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/AuditRevealEligibility.cs" Link="Api/AuditRevealEligibility.cs" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Npgsql" Version="10.0.3" />
   </ItemGroup>

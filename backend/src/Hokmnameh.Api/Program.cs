@@ -207,8 +207,9 @@ api.MapPost("/api/v1/identity/logout", async (HttpRequest req, AuthService auth,
 api.MapGet("/api/v1/identity/sessions", async (HttpRequest req, AuthService auth, CancellationToken ct) =>
 {
     var identity = await auth.ValidateAsync(req, ct);
-    return identity == null ? Results.Unauthorized() :
-        Results.Ok(await auth.ListSessionsAsync(identity.AccountId, req, ct));
+    if (identity == null) return Results.Unauthorized();
+    var sessions = await auth.ListSessionsAsync(identity.AccountId, req, ct);
+    return sessions == null ? Results.Unauthorized() : Results.Ok(sessions);
 }).RequireRateLimiting("authenticated-command");
 
 api.MapDelete("/api/v1/identity/sessions/{sessionId:guid}", async (Guid sessionId,
@@ -216,8 +217,12 @@ api.MapDelete("/api/v1/identity/sessions/{sessionId:guid}", async (Guid sessionI
 {
     var identity = await auth.ValidateAsync(req, ct);
     if (identity == null) return Results.Unauthorized();
-    return await auth.RevokeSessionAsync(identity.AccountId, sessionId, ct) ?
-        Results.NoContent() : Results.NotFound();
+    return (await auth.RevokeSessionAsync(identity.AccountId, sessionId, req, ct)) switch
+    {
+        SessionRevokeResult.Revoked => Results.NoContent(),
+        SessionRevokeResult.NotFound => Results.NotFound(),
+        _ => Results.Unauthorized()
+    };
 }).RequireRateLimiting("authenticated-command");
 
 api.MapGet("/api/v1/catalog/cosmetics", () =>
