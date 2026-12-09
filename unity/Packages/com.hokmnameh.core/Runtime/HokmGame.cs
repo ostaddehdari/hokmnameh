@@ -33,6 +33,9 @@ namespace Hokmnameh.Core
         public int[] matchPoints = new int[2];
         public CardPlayed[] trick = new CardPlayed[0];
         public CardPlayed[] lastTrick = new CardPlayed[0];
+        // Public follow-suit observations for this round: bit (1 << suit) means
+        // this seat visibly failed to follow that suit in an earlier trick.
+        public int[] observedVoidSuits = new int[4];
         public int lastTrickWinner = -1;
         public int winnerTeam = -1;
         public int ledSuit = -1;
@@ -98,6 +101,7 @@ namespace Hokmnameh.Core
         private readonly int[] tricksWon = { 0, 0 };
         private readonly int[] points = { 0, 0 };
         private readonly HashSet<int> played = new HashSet<int>();
+        private readonly int[] observedVoidSuits = new int[4];
         private readonly Guid matchId;
         public string ShuffleCommitment { get; private set; } = "";
         public string ShuffleAlgorithmId { get { return E04Shuffle.AlgorithmId; } }
@@ -143,6 +147,7 @@ namespace Hokmnameh.Core
             Round++; trick.Clear(); lastTrick.Clear(); undealt.Clear(); played.Clear();
             dealCursors.Clear();
             tricksWon[0] = tricksWon[1] = 0;
+            Array.Clear(observedVoidSuits, 0, observedVoidSuits.Length);
             foreach (var h in hands) h.Clear();
             // The commitment is fixed before any seat receives a card. No seed enters a snapshot.
             ShuffleCommitment = shuffle.CommitmentHex; CutIndex = shuffle.CutIndex;
@@ -204,6 +209,10 @@ namespace Hokmnameh.Core
             if (!legal) throw new GameRuleException("Must follow led suit");
             hands[seat].Remove(card);
             if (!played.Add(card)) throw new InvalidOperationException("Duplicate played card");
+            // This is public information at the moment the card is played.
+            // The rules have already proved the seat had no led-suit card.
+            if (trick.Count > 0 && SuitOf(card) != SuitOf(trick[0].card))
+                observedVoidSuits[seat] |= 1 << SuitOf(trick[0].card);
             trick.Add(new CardPlayed(seat, card));
             if (trick.Count < 4) { Turn = (seat + 1) % 4; AssertInvariant(); return; }
             var winner = DetermineTrickWinner(trick, Trump);
@@ -257,6 +266,7 @@ namespace Hokmnameh.Core
             for (int i = 0; i < 4; i++) v.handCounts[i] = hands[i].Count;
             v.tricksWon = (int[])tricksWon.Clone(); v.matchPoints = (int[])points.Clone();
             v.trick = trick.ToArray(); v.lastTrick = lastTrick.ToArray();
+            v.observedVoidSuits = (int[])observedVoidSuits.Clone();
             v.ledSuit = trick.Count == 0 ? -1 : SuitOf(trick[0].card);
             return v;
         }

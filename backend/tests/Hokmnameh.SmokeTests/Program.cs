@@ -525,6 +525,41 @@ var botRuffRisk = new GameSnapshot
 Assert(HokmBot.ChooseCard(botRuffRisk, HokmBot.Hard) == 25,
     "hard bot prefers controlled lead without observed opponent void");
 
+// A public failure to follow remains usable after that trick is no longer
+// lastTrick, without retaining or reading another seat's private cards.
+var olderVoid = new GameSnapshot
+{
+    phase = (int)GamePhase.Playing, yourSeat = 0, turn = 0, trump = 3, ledSuit = -1,
+    hand = new[] { 12, 25, 26 },
+    observedVoidSuits = new[] { 0, 1 << 0, 0, 0 },
+    lastTrick = new[] { new CardPlayed(2, 13), new CardPlayed(3, 14),
+        new CardPlayed(0, 15), new CardPlayed(1, 16) }
+};
+Assert(HokmBot.ChooseCard(olderVoid, HokmBot.Hard) == 25,
+    "hard bot uses a previously observed void after a newer public trick");
+
+var voidMatch = Guid.Parse("8e331687-80d1-43a7-917c-f5698d2c0044");
+var voidGame = new HokmGame(voidMatch);
+using (var preparedVoid = E04Shuffle.Create(voidMatch, 1, ClassicRules.ImmutableId,
+    Enumerable.Range(0, 32).Select(i => (byte)i).ToArray(),
+    Enumerable.Range(0, 16).Select(i => (byte)i).ToArray(), 19))
+    voidGame.StartRound(0, preparedVoid);
+voidGame.ChooseTrump(0, HokmBot.PickTrump(voidGame, 0));
+int observedFailures = 0;
+for (int move = 0; move < 52 && voidGame.Phase == GamePhase.Playing; move++)
+{
+    int seat = voidGame.Turn;
+    var before = voidGame.Snapshot(seat);
+    int card = HokmBot.ChooseCard(voidGame, seat, HokmBot.Beginner);
+    voidGame.Play(seat, card);
+    if (before.ledSuit < 0 || HokmGame.SuitOf(card) == before.ledSuit) continue;
+    observedFailures++;
+    foreach (int viewer in Enumerable.Range(0, 4))
+        Assert((voidGame.Snapshot(viewer).observedVoidSuits[seat] & (1 << before.ledSuit)) != 0,
+            "public void observation reaches every seat view after legal off-suit play");
+}
+Assert(observedFailures > 0, "deterministic round exposes a public off-suit observation");
+
 // Our partner leads a winning spade. We are void and can preserve the
 // controlled heart K (our own A is known) by discarding unprotected diamond K.
 var botDiscardControl = new GameSnapshot

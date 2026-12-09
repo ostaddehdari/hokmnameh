@@ -40,14 +40,68 @@ namespace Hokmnameh.Unity
                 view.cutIndex < 1 || view.cutIndex > 51 || view.hand == null || view.handCounts == null ||
                 view.handCounts.Length != 4 || view.hand.Length != view.handCounts[seat] ||
                 view.hand.Length > ClassicRules.CardsPerSeat) return false;
+            // The LAN client consumes the same shared-core 5+4+4 snapshots as
+            // the online room. Intermediate packet states are never sent by the
+            // LAN host; a wrong phase/cursor must fail before UI or input uses it.
+            bool choosing = view.phase == (int)GamePhase.ChoosingTrump;
+            bool dealt = view.phase == (int)GamePhase.Playing ||
+                view.phase == (int)GamePhase.Waiting || view.phase == (int)GamePhase.Finished;
+            if ((!choosing && !dealt) || view.hakem < 0 || view.hakem > 3 ||
+                view.turn < 0 || view.turn > 3 || view.trump < (choosing ? -1 : 0) ||
+                view.trump > (choosing ? -1 : 3) ||
+                view.dealCursor != E04DealPlan.Cursor(choosing ? 0 : 2) ||
+                view.tricksWon == null || view.tricksWon.Length != 2 ||
+                view.matchPoints == null || view.matchPoints.Length != 2 ||
+                view.observedVoidSuits == null || view.observedVoidSuits.Length != 4 ||
+                view.trick == null || view.lastTrick == null ||
+                view.trick.Length > 3 || (view.lastTrick.Length != 0 && view.lastTrick.Length != 4) ||
+                view.ledSuit < -1 || view.ledSuit > 3) return false;
+            int completed = view.tricksWon[0] + view.tricksWon[1];
+            if (view.tricksWon[0] < 0 || view.tricksWon[1] < 0 || completed > 13 ||
+                view.matchPoints[0] < 0 || view.matchPoints[1] < 0 ||
+                (choosing && (completed != 0 || view.trick.Length != 0)) ||
+                (view.phase != (int)GamePhase.Playing && view.trick.Length != 0) ||
+                (view.lastTrick.Length == 0 ? view.lastTrickWinner != -1 :
+                    view.lastTrickWinner < 0 || view.lastTrickWinner > 3) ||
+                (view.phase == (int)GamePhase.Finished ? view.winnerTeam < 0 || view.winnerTeam > 1 :
+                    view.winnerTeam != -1)) return false;
             ulong seen = 0;
             foreach (int card in view.hand)
             {
                 if (card < 0 || card > 51 || (seen & (1UL << card)) != 0) return false;
                 seen |= 1UL << card;
             }
+            int remaining = 0;
+            foreach (int mask in view.observedVoidSuits)
+                if (mask < 0 || mask > 0x0f) return false;
             foreach (int count in view.handCounts)
-                if (count < 0 || count > ClassicRules.CardsPerSeat) return false;
+            {
+                if (count < 0 || count > ClassicRules.CardsPerSeat ||
+                    (choosing && count != ClassicRules.PreliminaryCardsPerSeat)) return false;
+                remaining += count;
+            }
+            // Current trick cards are public, distinct from the private hand.
+            // The last trick may be included again as presentation history.
+            int seats = 0;
+            foreach (var played in view.trick)
+            {
+                if (played == null || played.seat < 0 || played.seat > 3 ||
+                    played.card < 0 || played.card > 51 ||
+                    (seats & (1 << played.seat)) != 0 || (seen & (1UL << played.card)) != 0)
+                    return false;
+                seats |= 1 << played.seat;
+                seen |= 1UL << played.card;
+            }
+            if (view.ledSuit != (view.trick.Length == 0 ? -1 : HokmGame.SuitOf(view.trick[0].card)) ||
+                remaining != view.dealCursor - 4 * completed - view.trick.Length) return false;
+            seats = 0;
+            foreach (var played in view.lastTrick)
+            {
+                if (played == null || played.seat < 0 || played.seat > 3 ||
+                    played.card < 0 || played.card > 51 || (seats & (1 << played.seat)) != 0 ||
+                    (seen & (1UL << played.card)) != 0) return false;
+                seats |= 1 << played.seat;
+            }
             return true;
         }
 

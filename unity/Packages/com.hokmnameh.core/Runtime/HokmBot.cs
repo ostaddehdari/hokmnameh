@@ -126,14 +126,13 @@ namespace Hokmnameh.Core
             return legal[0];
         }
 
-        // Failure to follow suit in the last completed public trick is evidence
-        // of a void for this round. It is a risk signal, not a guess that a
-        // particular opponent holds any trump. Other completed tricks and
-        // opponents' private cards are never needed by this heuristic.
+        // Failure to follow suit is public evidence of a void for this round.
+        // The host tracks this from its public plays across the round; the last
+        // trick remains a fallback for an older seat snapshot lacking the field.
+        // A void is a ruff risk, never proof that the opponent holds a trump.
         private static bool ObservedRuffRisk(GameSnapshot view, int suit, ulong known)
         {
-            if (view.trump < 0 || view.trump > 3 || suit == view.trump || view.lastTrick.Length != 4 ||
-                HokmGame.SuitOf(view.lastTrick[0].card) != suit) return false;
+            if (view.trump < 0 || view.trump > 3 || suit == view.trump) return false;
 
             const ulong suitMask = (1UL << 13) - 1;
             ulong trumpMask = suitMask << (view.trump * 13);
@@ -144,6 +143,10 @@ namespace Hokmnameh.Core
             {
                 int seat = (view.yourSeat + offset) % 4;
                 if (HokmGame.TeamOf(seat) == HokmGame.TeamOf(view.yourSeat)) continue;
+                if (view.observedVoidSuits is { Length: 4 } &&
+                    (view.observedVoidSuits[seat] & (1 << suit)) != 0) return true;
+                if (view.lastTrick.Length != 4 ||
+                    HokmGame.SuitOf(view.lastTrick[0].card) != suit) continue;
                 foreach (var play in view.lastTrick)
                     if (play.seat == seat && HokmGame.SuitOf(play.card) != suit) return true;
             }

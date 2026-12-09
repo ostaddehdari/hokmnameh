@@ -72,6 +72,8 @@ namespace Hokmnameh.Unity
         // Read on the Unity main thread, like Register and Disconnect. A closing
         // peer holds its slot until Disconnect removes it from the table.
         internal bool IsGuestSeatPaired(int seat) => _peers.ContainsKey(seat);
+        internal bool IsGuestSeatReclaimable(int seat) => seat is >= 1 and <= 3 &&
+            _lostSeats.Contains(seat) && !_peers.ContainsKey(seat);
 
         public void Start()
         {
@@ -126,14 +128,27 @@ namespace Hokmnameh.Unity
         private void Register(Peer peer)
         {
             // The HMAC proof established a specific seat; no packet may claim another seat.
-            if (_disposed || _peers.ContainsKey(peer.Seat) || Game.Round > 0 || _pendingCut != null)
+            // A lost seat may be reclaimed using the SAME private pairing code.
+            // The old socket is already removed before it enters _lostSeats; the
+            // live peer map prevents two controllers from owning one seat.
+            bool reclaim = _lostSeats.Contains(peer.Seat);
+            if (_disposed || _peers.ContainsKey(peer.Seat) ||
+                (!reclaim && (Game.Round > 0 || _pendingCut != null)))
             { peer.Close(); _connections.TryRemove(peer.Client, out _); return; }
             _peers[peer.Seat] = peer;
+            if (reclaim)
+            {
+                _lostSeats.Remove(peer.Seat);
+                // Fence every command from the former connection and publish
+                // the new control mask before the next timer decision.
+                _version++;
+            }
             peer.Send(new LanPacket { type = "welcome", seat = peer.Seat, version = _version, message = "Paired LAN seat" });
             Task.Run(() => WriteLoop(peer));
             Task.Run(() => ReadLoop(peer));
-            Status = "Players: " + ConnectedPlayers + "/4";
-            if (_peers.Count == 3) BeginCut(0);
+            Status = reclaim ? "Seat " + peer.Seat + " returned" : "Players: " + ConnectedPlayers + "/4";
+            if (reclaim) Publish();
+            else if (_peers.Count == 3) BeginCut(0);
         }
         private void WriteLoop(Peer peer)
         {

@@ -271,7 +271,7 @@ namespace Hokmnameh.Unity
             {
                 LanLine("connection-ended", "Local table connection ended", _title, 58);
                 LanLine("no-host-transfer", "This session cannot move to another host.", _body);
-                LanLine("new-table", "To play again, start or join a new local table.", _body);
+                LanLine("rejoin-seat", "Ask the host for your seat's private invitation to rejoin this table.", _body);
             }
             else
             {
@@ -469,6 +469,13 @@ namespace Hokmnameh.Unity
                         DrawLanHostAddresses();
                         DrawLanPrivateInvitations();
                     }
+                    else if (_host != null && _host.ReplacementMask != 0)
+                    {
+                        LanLine("rejoin-invite", "A disconnected player can rejoin with the same seat's private invitation.",
+                            _body, atlas: _lanInviteFa);
+                        DrawLanHostAddresses();
+                        DrawLanPrivateInvitations();
+                    }
                 }
                 if (_mode == Mode.Host || _mode == Mode.Client)
                 {
@@ -638,6 +645,10 @@ namespace Hokmnameh.Unity
             LanLine("choose-first", "Select a host address above to copy a complete invitation.", _body, atlas: _lanInviteFa);
             for (int seat = 1; seat <= 3; seat++)
             {
+                // Once play starts, never issue an invitation for a seat that
+                // has not actually been surrendered to a replacement bot.
+                if ((_host.Game.Round > 0 || _host.CutSeat >= 0) && !_host.IsGuestSeatReclaimable(seat))
+                    continue;
                 int tableSeat = seat + 1; // Seat zero is the host, displayed as table seat one.
                 bool paired = _host.IsGuestSeatPaired(seat);
                 LanLine((paired ? "paired-" : "waiting-") + seat,

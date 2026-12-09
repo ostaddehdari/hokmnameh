@@ -197,9 +197,19 @@ internal sealed class RankedReadyCheck
     public RankedReadyCandidate? ToAllocatorCandidate(Guid reservationId, long fence, int expectedRevision,
         DateTimeOffset utcNow)
     {
+        var candidate = ToAllocatorReplayCandidate(reservationId, fence, expectedRevision, utcNow);
+        return utcNow >= Deadline ? null : candidate;
+    }
+
+    // An identical allocation retry needs the frozen four answers after the
+    // deadline to recover its original MatchId. The allocator first compares
+    // the durable fingerprint, then refuses a new allocation after expiry.
+    internal RankedReadyCandidate? ToAllocatorReplayCandidate(Guid reservationId, long fence,
+        int expectedRevision, DateTimeOffset utcNow)
+    {
         CheckFence(reservationId, fence, utcNow);
         CheckRevision(expectedRevision);
-        if (Status != RankedReadyStatus.AllReady || utcNow >= Deadline) return null;
+        if (Status != RankedReadyStatus.AllReady) return null;
         var roster = _seats.Select((s, i) => new RankedReadyMember(s.Member.AccountId, s.Member.TicketId,
             _answers[i]!.ReceiptId, s.Member.Team, _answers[i]!.At)).ToArray();
         return new RankedReadyCandidate(_candidateId, ReservationId, _serverId, _opened, Deadline,
