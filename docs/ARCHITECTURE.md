@@ -864,3 +864,53 @@ restoration and Editor/device acceptance remain deferred.
 The 200 starter-credit receipt, XP eligibility/caps, server transaction,
 reward policy, currency separation, match rules and protocol are unchanged.
 No new issuance, automatic claim, or repeatable practice coin source was added.
+
+## Transactional event-chain and consistent recovery (S04-W01-T02/T03, S02-W08-T02)
+
+Additive migration 016 installs a per-match local hash head and incremental
+public-event links keyed by match/sequence. The recorded match row serializes
+event, link/head, proof, XP and checkpoint writes in the same transaction.
+The hash uses the timestamp returned by PostgreSQL, not pre-write precision.
+A legacy prefix is derived locally on first append (no bulk rewrite or claim
+of external attestation); its origin sequence and digest are retained. On
+replay, any existing head is checked against the canonical full history and
+stored suffix links. Missing/mismatched links or a stale head fail closed.
+An entirely legacy match without a head still uses legal replay. The database
+head is not an independently trusted checkpoint; external anchor custody and
+reveal authorization remain open. An older image that appends events after
+chain initialization will produce a stale head on re-upgrade; affected rooms
+fail closed rather than silently rewriting integrity history.
+
+Standalone checkpoint writes now lock the match version; participant records
+also lock the canonical match identity. Startup reads current checkpoint,
+roster, event/proof history and sealed pending Cut in one RepeatableRead
+transaction, verifies matching version and resumes the same prepared round.
+The directory inventory is only a hint. The restored checkpoint's cut policy
+must agree with committed round-start transitions; duplicate/premature round
+closures are rejected. No plaintext seed is added to any wire response or
+new table. No shuffle/award rules change.
+
+## Authenticated room resume cursor (S04-W02-T02)
+
+An optional afterStateVersion query on the existing authenticated room read
+rejects an older snapshot (409) without disclosing historical private cards.
+The current bearer and server-resolved membership remain the resume
+credential; the cursor is not a credential. The Unity client remembers
+the expected seat and highest observed version, sends the cursor on
+fresh reads, fences callbacks by room and identity generation and clears
+private state before opening a replacement bearer-bound WebSocket. It
+requires fresh authorized state before enabling commands. Authoritative
+401 stops the session, and missing/foreign room stops the retry loop;
+ordinary network interruptions remain retryable. No separate long-lived
+resume secret, external storage, or client-selected seat is introduced.
+
+## Own-account behavior evidence context (S04-W03-T02)
+
+The existing consistent review query now reports whether an automatic
+move followed an explicit persisted seat handover, a subsequent exact
+control-epoch reclaim for an explicit departure, and the account's own
+stored appeal reason and request time. Automatic moves without handover
+evidence remain unclassified; a timeout or disconnected transport is not
+treated as proof of intent. Existing review counts, policy thresholds,
+rank, awards and sanctions are unchanged. No new punishment or resolution
+route is enabled.

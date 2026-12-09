@@ -471,11 +471,27 @@ api.MapPost("/api/v1/rooms/join/{code}", async (string code, HttpRequest req, Au
     return Results.Ok(joined);
 }).RequireRateLimiting("authenticated-command");
 
-api.MapGet("/api/v1/rooms/{roomId:guid}", async (Guid roomId, HttpRequest req, AuthService auth,
-    RoomDirectory rooms, CancellationToken ct) =>
+// The original authenticated read is also the resume endpoint. The optional
+// cursor is not a credential or a request for historical private cards; it only
+// rejects a snapshot older than the last version observed by this member.
+api.MapGet("/api/v1/rooms/{roomId:guid}", async (Guid roomId, long? afterStateVersion,
+    HttpRequest req, AuthService auth, RoomDirectory rooms, CancellationToken ct) =>
 {
+    req.HttpContext.Response.Headers.CacheControl = "no-store";
     var identity = await auth.ValidateAsync(req, ct);
-    return identity == null ? Results.Unauthorized() : Results.Ok(rooms.Get(roomId).State(identity.AccountId));
+    if (identity == null) return Results.Unauthorized();
+    if (afterStateVersion is < -1) return Results.BadRequest(new { code = "invalid_resume_cursor" });
+    var room = rooms.Get(roomId);
+    if (afterStateVersion.HasValue && !room.SeatOf(identity.AccountId).HasValue)
+        return Results.StatusCode(403);
+    var state = room.State(identity.AccountId);
+    if (!afterStateVersion.HasValue) return Results.Ok(state);
+    // Read the cursor from the same locked snapshot that is returned, not
+    // a later room read. No cursor/header supplies or changes the seat.
+    var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(state, JsonOptions.Default);
+    if (snapshot.GetProperty("stateVersion").GetInt64() < afterStateVersion.Value)
+        return Results.Conflict(new { code = "resume_cursor_ahead" });
+    return Results.Ok(snapshot);
 }).RequireRateLimiting("authenticated-command");
 
 // Explicit departure is a game command, not inferred from a socket disconnect.

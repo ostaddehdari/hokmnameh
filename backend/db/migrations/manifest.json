@@ -76,6 +76,11 @@
       "version": "015_practice_difficulty",
       "file": "015_practice_difficulty.sql",
       "sha256": "80808030d174888c2856c3bc08dc392701bf8bfcf45be2de882dcbcdc50091cc"
+    },
+    {
+      "version": "016_durable_event_chain",
+      "file": "016_durable_event_chain.sql",
+      "sha256": "dd0b1be7623e0e08f0a18edaf29eadad349fb5d033cea89a08776a05c062e98c"
     }
   ]
 }

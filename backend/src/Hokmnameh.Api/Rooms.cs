@@ -106,9 +106,31 @@ public sealed class GameRoom
     {
         if (checkpoint.MatchId != bundle.MatchId)
             throw new GameRuleException("Checkpoint and replay match IDs differ");
-        var replay = MatchReplay.Rebuild(bundle);
         E04Round? pending = store is PostgresMatchStore durable ? durable.LoadPendingCut(checkpoint, bundle.Ruleset) : null;
-        try { return new GameRoom(checkpoint, replay, bundle.Events, store, turnSeconds, timeProvider, pending); }
+        return RestoreConsistent(checkpoint, bundle, store, turnSeconds, pending, timeProvider);
+    }
+
+    // The production startup path supplies all inputs from one DB snapshot.
+    internal static GameRoom RestoreConsistent(RoomCheckpointV1 checkpoint, ReplayBundleV1 bundle,
+        IMatchEventStore store, int turnSeconds, E04Round? pending, TimeProvider? timeProvider = null)
+    {
+        try
+        {
+            if (checkpoint.MatchId != bundle.MatchId)
+                throw new GameRuleException("Checkpoint and replay match IDs differ");
+            for (int i = 0; i < bundle.Events.Count; i++)
+            {
+                var e = bundle.Events[i];
+                if (!checkpoint.RequiresCut && (e.Kind is "cut-selected" or "cut-fallback" or
+                    "deal-initial" or "deal-second" or "deal-final" or "trump-staged" or "trump-staged-fallback"))
+                    throw new GameRuleException("Checkpoint cut protocol mismatch");
+                if (checkpoint.RequiresCut && e.Kind == "round-started" &&
+                    (i == 0 || bundle.Events[i - 1].Kind is not ("cut-selected" or "cut-fallback")))
+                    throw new GameRuleException("Checkpoint is missing committed cut");
+            }
+            var replay = MatchReplay.Rebuild(bundle);
+            return new GameRoom(checkpoint, replay, bundle.Events, store, turnSeconds, timeProvider, pending);
+        }
         catch { pending?.Dispose(); throw; }
     }
 
@@ -665,13 +687,20 @@ public sealed class RoomDirectory
             {
                 try
                 {
-                    using var bundle = store.LoadReplay(checkpoint.MatchId);
-                    if (bundle.AuditSequence != checkpoint.StateVersion)
-                        throw new GameRuleException("Checkpoint is behind the event ledger");
-                    var room = GameRoom.Restore(checkpoint, bundle, store, _turnSeconds);
-                    if (!_rooms.TryAdd(room.Id, room) || !_codes.TryAdd(room.Code, room.Id))
+                    var recovered = store.LoadRecovery(checkpoint.MatchId);
+                    if (!recovered.HasValue) continue;
+                    var (current, loadedBundle, pending) = recovered.Value;
+                    using var bundle = loadedBundle;
+                    var room = GameRoom.RestoreConsistent(current, bundle, store, _turnSeconds, pending);
+                    if (!_rooms.TryAdd(room.Id, room))
+                    {
+                        pending?.Dispose();
+                        throw new GameRuleException("Duplicate recovered room");
+                    }
+                    if (!_codes.TryAdd(room.Code, room.Id))
                     {
                         _rooms.TryRemove(room.Id, out _);
+                        pending?.Dispose();
                         throw new GameRuleException("Duplicate recovered room code");
                     }
                 }

@@ -106,6 +106,9 @@ namespace Hokmnameh.Unity
         private string _token = "";
         private string _accountId = "";
         private string _roomId = "";
+        private int _roomSeat = -1;
+        private long _lastAcceptedRoomVersion = -1;
+        private bool _roomJoinPending;
         private DevPhoneChallenge _phoneChallenge;
         private Coroutine _poller;
         private int _roomGeneration;
@@ -301,11 +304,16 @@ namespace Hokmnameh.Unity
             AcademyHistory = null; AcademyHistoryPending = false; AcademyHistoryUnavailable = false;
             _accountId = identity.accountId;
             _token = identity.accessToken;
+            // An existing room is bound to the old bearer and generation, not
+            // merely the same account ID. Preserve its cursor/seat, but discard
+            // old private state and reopen only through the new bearer.
+            ResetRoomRequestsForBearerChange();
             _restoringIdentity = SessionRejected = false;
             _sessionMemory?.Remember(_baseUrl, _accountId, _token);
             Status = status;
             RefreshProfile();
             RefreshHud();
+            if (!string.IsNullOrEmpty(_roomId)) Refresh();
         }
         public void CreateGuest(Action onReady = null)
         {
@@ -367,6 +375,65 @@ namespace Hokmnameh.Unity
                 },
                 null, onFailure, isCurrent: () => _hudRefresh.IsCurrentIdentity(identity),
                 onUnauthorized: RejectRestoredIdentity));
+        }
+
+        private void ResetRoomRequestsForBearerChange()
+        {
+            _roomGeneration++;
+            if (_roomJoinPending) _onboarding.EndPractice();
+            _roomJoinPending = false;
+            PracticeRematchPending = PracticeRematchFailed = false;
+            _refreshPending = _commandPending = false;
+            _commandRecoveryEpoch++;
+            if (string.IsNullOrEmpty(_roomId)) return;
+            _requiresPostCommandRefresh = true;
+            InvalidateDealPresentation();
+            _lastHttpSnapshotAt = float.NegativeInfinity;
+            _phaseDeadlineUtc = null;
+            State = null; // Never show the last private state under a new bearer.
+            _realtime?.Dispose();
+            _realtime = new OnlineRealtime(_baseUrl, _roomId, _token);
+            _observedConnectionEpoch = CurrentConnectionEpoch;
+        }
+
+        private void ClearLocalRoom()
+        {
+            _roomGeneration++;
+            _roomJoinPending = false;
+            PracticeRematchPending = PracticeRematchFailed = false;
+            _refreshPending = _commandPending = _requiresPostCommandRefresh = false;
+            _roomId = InviteCode = "";
+            _roomSeat = -1;
+            _lastAcceptedRoomVersion = -1;
+            State = null;
+            _phaseDeadlineUtc = null;
+            _lastHttpSnapshotAt = float.NegativeInfinity;
+            InvalidateDealPresentation();
+            _realtime?.Dispose();
+            _realtime = null;
+            _observedConnectionEpoch = 0;
+            if (_poller != null) _runner.StopCoroutine(_poller);
+            _poller = null;
+        }
+
+        private void RejectRoomSession()
+        {
+            // An authoritative HTTP 401 is not a transient reconnect failure.
+            // Stop sending the old bearer and require explicit account recovery.
+            _sessionMemory?.Reject(_baseUrl, _accountId, _token);
+            _token = _accountId = "";
+            _restoringIdentity = false;
+            SessionRejected = true;
+            _hudRefresh.Reset();
+            _onboarding.CompleteGuest(false);
+            _onboarding.EndPractice();
+            _practiceProfilePending = false;
+            Profile = null; Progress = null; Reputation = null;
+            ResetAcademy();
+            _academyHistoryGeneration++;
+            AcademyHistory = null; AcademyHistoryPending = AcademyHistoryUnavailable = false;
+            ClearLocalRoom();
+            Status = "Session unavailable. Recover by phone or explicitly start a new guest.";
         }
 
         private void RejectRestoredIdentity()
@@ -606,13 +673,23 @@ namespace Hokmnameh.Unity
         }
         public void CreateRoom(bool practice, bool requireCut = false, int practiceDifficulty = HokmBot.Intermediate)
         {
+            if (_stopped || _roomJoinPending || !string.IsNullOrEmpty(_roomId)) return;
             if (string.IsNullOrEmpty(_token)) { CreateGuest(() => CreateRoom(practice, requireCut, practiceDifficulty)); return; }
+            int generation = _roomGeneration;
+            long identity = _hudRefresh.CaptureIdentity();
+            _roomJoinPending = true;
             _runner.StartCoroutine(Request("POST", requireCut ? "/api/v2/rooms" : "/api/v1/rooms",
             practice ? "{\"mode\":\"practice\",\"practiceDifficulty\":" + practiceDifficulty.ToString(CultureInfo.InvariantCulture) + "}" : "{\"mode\":\"free\"}", data =>
             {
                 SetRoom(JsonUtility.FromJson<OnlineJoin>(data));
                 if (practice) _onboarding.EndPractice();
-            }, null, () => { if (practice) _onboarding.EndPractice(); }));
+            }, null, () =>
+            {
+                if (generation != _roomGeneration) return;
+                _roomJoinPending = false;
+                if (practice) _onboarding.EndPractice();
+            }, isCurrent: () => generation == _roomGeneration && _hudRefresh.IsCurrentIdentity(identity),
+                onUnauthorized: RejectRoomSession));
         }
         internal bool PracticeRematchPending { get; private set; }
         internal bool PracticeRematchFailed { get; private set; }
@@ -626,6 +703,7 @@ namespace Hokmnameh.Unity
         {
             if (!CanRematchPractice) return;
             int generation = _roomGeneration;
+            long identity = _hudRefresh.CaptureIdentity();
             int difficulty = State.room.practiceDifficulty;
             PracticeRematchPending = true;
             PracticeRematchFailed = false;
@@ -646,13 +724,21 @@ namespace Hokmnameh.Unity
                 if (generation != _roomGeneration) return;
                 PracticeRematchPending = false;
                 PracticeRematchFailed = true;
-            }, quiet: true));
+            }, quiet: true, isCurrent: () => generation == _roomGeneration &&
+                _hudRefresh.IsCurrentIdentity(identity), onUnauthorized: RejectRoomSession));
         }
         public void Join(string code)
         {
+            if (_stopped || _roomJoinPending || !string.IsNullOrEmpty(_roomId)) return;
             if (string.IsNullOrEmpty(_token)) { CreateGuest(() => Join(code)); return; }
+            int generation = _roomGeneration;
+            long identity = _hudRefresh.CaptureIdentity();
+            _roomJoinPending = true;
             _runner.StartCoroutine(Request("POST", "/api/v1/rooms/join/" + Uri.EscapeDataString(code.ToUpperInvariant()),
-                null, data => SetRoom(JsonUtility.FromJson<OnlineJoin>(data))));
+                null, data => SetRoom(JsonUtility.FromJson<OnlineJoin>(data)),
+                onFailure: () => { if (generation == _roomGeneration) _roomJoinPending = false; },
+                isCurrent: () => generation == _roomGeneration && _hudRefresh.IsCurrentIdentity(identity),
+                onUnauthorized: RejectRoomSession));
         }
         public void ChooseTrump(int suit) => Command("/trump", JsonUtility.ToJson(new VersionedTrump
             { suit = suit, actionId = Guid.NewGuid().ToString(), stateVersion = State?.stateVersion ?? -1 }));
@@ -690,6 +776,7 @@ namespace Hokmnameh.Unity
                 return;
             }
             int generation = _roomGeneration;
+            long identity = _hudRefresh.CaptureIdentity();
             _commandPending = true;
             _runner.StartCoroutine(Request("POST", "/api/v2/rooms/" + _roomId + suffix, body, data =>
             {
@@ -701,7 +788,8 @@ namespace Hokmnameh.Unity
                 if (generation != _roomGeneration) return;
                 _commandPending = false;
                 RecoverRoomCommand();
-            }));
+            }, isCurrent: () => generation == _roomGeneration && _hudRefresh.IsCurrentIdentity(identity),
+                onUnauthorized: RejectRoomSession));
         }
 
         private void RecoverRoomCommand()
@@ -717,15 +805,21 @@ namespace Hokmnameh.Unity
 
         private void SetRoom(OnlineJoin joined)
         {
+            if (joined?.room == null || !Guid.TryParse(joined.room.id, out var roomId) ||
+                roomId == Guid.Empty || joined.seat < 0 || joined.seat > 3 || string.IsNullOrEmpty(_token))
+                throw new FormatException("Incomplete room membership");
             _roomGeneration++;
+            _roomJoinPending = false;
             PracticeRematchPending = false;
             PracticeRematchFailed = false;
             _refreshPending = false;
             _commandPending = false;
-            _requiresPostCommandRefresh = false;
+            _requiresPostCommandRefresh = true;
             InvalidateDealPresentation();
             _lastHttpSnapshotAt = float.NegativeInfinity;
             _roomId = joined.room.id;
+            _roomSeat = joined.seat;
+            _lastAcceptedRoomVersion = -1;
             InviteCode = joined.room.code;
             Status = "Room " + InviteCode + " | seat " + joined.seat;
             State = null;
@@ -745,6 +839,7 @@ namespace Hokmnameh.Unity
             // Even a reconnect between two Unity polls invalidates old freshness
             // and the presentation baseline, independent of the new snapshot.
             InvalidateDealPresentation();
+            _requiresPostCommandRefresh = true;
             _lastHttpSnapshotAt = float.NegativeInfinity;
             return true;
         }
@@ -783,13 +878,19 @@ namespace Hokmnameh.Unity
         }
         public void Refresh()
         {
-            if (_stopped || _refreshPending || string.IsNullOrEmpty(_roomId)) return;
+            if (_stopped || _refreshPending || string.IsNullOrEmpty(_roomId) || string.IsNullOrEmpty(_token)) return;
             ObserveTransport();
             int generation = _roomGeneration;
+            long identity = _hudRefresh.CaptureIdentity();
             long epoch = _observedConnectionEpoch;
             long recoveryEpoch = _commandRecoveryEpoch;
+            // The active bearer and authority-resolved room membership are the
+            // resume credential. Never put a bearer in a query. An explicit
+            // last-accepted cursor fences rollback and never asks for hidden history.
+            string path = "/api/v1/rooms/" + _roomId + "?afterStateVersion=" +
+                _lastAcceptedRoomVersion.ToString(CultureInfo.InvariantCulture);
             _refreshPending = true;
-            _runner.StartCoroutine(Request("GET", "/api/v1/rooms/" + _roomId, null, data =>
+            _runner.StartCoroutine(Request("GET", path, null, data =>
             {
                 if (generation != _roomGeneration) return;
                 _refreshPending = false;
@@ -809,15 +910,45 @@ namespace Hokmnameh.Unity
             }, null, () =>
             {
                 if (generation == _roomGeneration) _refreshPending = false;
-            }));
+            }, isCurrent: () => generation == _roomGeneration && _hudRefresh.IsCurrentIdentity(identity),
+                onUnauthorized: RejectRoomSession, onHttpFailure: code =>
+                {
+                    if (code == 403 || code == 404)
+                    {
+                        // Do not silently join, claim a seat or create a room.
+                        ClearLocalRoom();
+                        Status = "Room unavailable for this account. Join a room explicitly.";
+                    }
+                    else if (code == 409)
+                    {
+                        // The authority is behind the retained cursor. Keep the
+                        // high-watermark and require a newer authorized read.
+                        State = null;
+                        _requiresPostCommandRefresh = true;
+                        _lastHttpSnapshotAt = float.NegativeInfinity;
+                        InvalidateDealPresentation();
+                        Status = "Room recovery paused: waiting for a current snapshot.";
+                    }
+                }));
+        }
+        private static bool HasSignatureShape(string signature)
+        {
+            if (signature == null || signature.Length != 64) return false;
+            foreach (char c in signature)
+                if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+            return true;
         }
         private bool ApplyState(OnlineState incoming)
         {
-            if (incoming?.room?.id != _roomId || incoming.stateVersion < 0 ||
-                (incoming.snapshotProof != null && incoming.snapshotProof.stateVersion != incoming.stateVersion) ||
-                (State != null && incoming.stateVersion < State.stateVersion)) return false;
+            if (incoming?.room?.id != _roomId || _roomSeat < 0 || _roomSeat > 3 ||
+                incoming.stateVersion < 0 || incoming.stateVersion < _lastAcceptedRoomVersion ||
+                (incoming.game == null ? incoming.snapshotProof != null :
+                    incoming.game.yourSeat != _roomSeat || incoming.game.round <= 0 ||
+                    incoming.snapshotProof == null || incoming.snapshotProof.stateVersion != incoming.stateVersion ||
+                    !HasSignatureShape(incoming.snapshotProof.signature))) return false;
             var previousGame = State?.game;
             State = incoming;
+            _lastAcceptedRoomVersion = incoming.stateVersion;
             bool timedTurn = incoming.game != null && (incoming.game.phase == (int)GamePhase.ChoosingTrump ||
                 incoming.game.phase == (int)GamePhase.Playing);
             string rawDeadline = IsCutPending ? incoming.room.cutDeadline : timedTurn ? incoming.turnDeadline : null;
@@ -831,7 +962,7 @@ namespace Hokmnameh.Unity
         }
         private IEnumerator Request(string method, string path, string json, Action<string> onSuccess,
             string ifMatch = null, Action onFailure = null, bool quiet = false, Func<bool> isCurrent = null,
-            Action onUnauthorized = null)
+            Action onUnauthorized = null, Action<long> onHttpFailure = null)
         {
             if (_stopped || (isCurrent != null && !isCurrent())) yield break;
             using (var request = new UnityWebRequest(_baseUrl + path, method))
@@ -854,6 +985,7 @@ namespace Hokmnameh.Unity
                 {
                     if (!quiet) Status = "HTTP " + request.responseCode + " " + request.error;
                     if (request.responseCode == 401) onUnauthorized?.Invoke();
+                    else onHttpFailure?.Invoke(request.responseCode);
                     onFailure?.Invoke();
                 }
                 else
@@ -876,11 +1008,7 @@ namespace Hokmnameh.Unity
             _onboarding.CompleteGuest(false);
             _practiceProfilePending = false;
             _onboarding.EndPractice();
-            _roomId = "";
-            _realtime?.Dispose();
-            _realtime = null;
-            if (_poller != null) _runner.StopCoroutine(_poller);
-            _poller = null;
+            ClearLocalRoom();
         }
     }
 }

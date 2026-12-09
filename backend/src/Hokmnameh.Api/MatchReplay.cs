@@ -148,7 +148,7 @@ internal static class MatchReplay
                     pendingCutFallback = e.Kind == "cut-fallback";
                     break;
                 case "round-started":
-                    if (e.ActorSeat != -1 || e.PublicValue != game.Round + 1)
+                    if (e.ActorSeat != -1 || e.PublicValue != game.Round + 1 || closed != game.Round)
                         throw new GameRuleException("Invalid round start");
                     verification?.At(AuditReplayFailureV1.MissingProof, i + 1L, game.Round + 1, closed);
                     if (roundIndex >= bundle.Rounds.Count)
@@ -251,7 +251,7 @@ internal static class MatchReplay
                     collector?.CardRevealed(e.ActorSeat, e.PublicValue.Value);
                     break;
                 case "round-closed":
-                    if (e.ActorSeat != -1 || e.PublicValue != game.Round ||
+                    if (e.ActorSeat != -1 || e.PublicValue != game.Round || game.Round != closed + 1 ||
                         game.Phase is not (GamePhase.Waiting or GamePhase.Finished))
                         throw new GameRuleException("Invalid round closure");
                     closed++;
