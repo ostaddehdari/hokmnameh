@@ -1041,3 +1041,18 @@ write, and does not approve any contents, publish, mutate old Focus,
 activate a reward, or grant inventory. The future transactional
 registry must enforce the same insert-only uniqueness and immutable
 referenced story/reward revisions in storage.
+
+## Royal Focus selection and match snapshot (S08-W04-T03/T04)
+
+The internal transition requires the account's expected revision before
+changing its one selection. Unknown or paused versions cannot become
+new Focus. A same-version repeat of the same selection does not write
+another revision; a stale selection is rejected before mutation.
+
+The match-start projection binds the exact Focus version to each of four
+fixed accounts, including an explicit absence of Focus. A repeat uses
+the committed match snapshot, not newer selections. The future caller
+must verify ranked authority and persist the snapshot atomically with
+MatchStarted. This code exposes no route, persistence, rank activation,
+or grant. Resolving a paused historical revision is not approval to
+award anything.
