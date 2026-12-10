@@ -71,7 +71,7 @@ internal sealed class RankedSessionAllocator
         var members = candidate.Members.ToArray();
         if (members.Length != 4 || members.Any(m => m == null || m.AccountId == Guid.Empty ||
             m.QueueTicketId == Guid.Empty || m.ReadyReceiptId == Guid.Empty || m.Team is < 0 or > 1 ||
-            m.ReadyAt.Offset != TimeSpan.Zero || m.ReadyAt < candidate.ReadyOpenedAt || m.ReadyAt > candidate.ReadyDeadline) ||
+            m.ReadyAt.Offset != TimeSpan.Zero || m.ReadyAt < candidate.ReadyOpenedAt || m.ReadyAt >= candidate.ReadyDeadline) ||
             members.Select(m => m.AccountId).Distinct().Count() != 4 ||
             members.Select(m => m.ReadyReceiptId).Distinct().Count() != 4 ||
             members.Count(m => m.Team == 0) != 2 || members.Count(m => m.Team == 1) != 2)
@@ -370,8 +370,17 @@ internal sealed class RankedSessionAllocator
         var seats = new List<RankedAllocatedSeat>(4);
         while (rows.Read()) seats.Add(new RankedAllocatedSeat(rows.GetInt16(0), rows.GetGuid(1),
             rows.GetGuid(2), rows.GetGuid(3), rows.GetFieldValue<DateTimeOffset>(4)));
-        if (seats.Count != 4 || seats.Where((s, i) => s.Seat != i).Any())
-            throw new GameRuleException("Stored ranked allocation roster is incomplete");
+        var rosterAccounts = new HashSet<Guid>();
+        var rosterReceipts = new HashSet<Guid>();
+        if (deadline == default || deadline.Offset != TimeSpan.Zero || seats.Count != 4 ||
+            seats.Where((s, i) => s.Seat != i).Any() ||
+            seats.Any(s => s.AccountId == Guid.Empty || s.QueueTicketId == Guid.Empty ||
+                s.ReadyReceiptId == Guid.Empty || s.ReadyAt == default ||
+                s.ReadyAt.Offset != TimeSpan.Zero || s.ReadyAt >= deadline ||
+                !rosterAccounts.Add(s.AccountId) || !rosterReceipts.Add(s.ReadyReceiptId)) ||
+            seats.GroupBy(s => s.QueueTicketId).Any(g => g.Count() > 2 ||
+                g.Select(s => s.Seat % 2).Distinct().Count() != 1))
+            throw new GameRuleException("Stored ranked allocation roster is invalid");
         return new StoredAllocation(new RankedAllocation(candidateId, reservationId, matchId, serverId,
             ruleset, deadline, state, returnReason, seats.AsReadOnly()), fingerprint, queueReceipt);
     }
