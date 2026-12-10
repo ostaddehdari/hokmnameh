@@ -21,6 +21,7 @@ namespace Hokmnameh.Unity
         private Button _rulesEntry, _rulesEntryFa, _rulesBack, _rulesBackFa;
         private CanvasGroup _homeInput, _homeInputFa, _academyInput, _academyInputFa;
         private LobbyOverlay _overlay;
+        private Action _openOnlineProfile;
         private Texture2D _faAtlas;
         private readonly Dictionary<string, RectInt> _faRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
         private bool _persian, _buildingPersian, _academyOpen;
@@ -110,6 +111,7 @@ namespace Hokmnameh.Unity
 
         private void Build(Action<int> practice, Action<int> onlinePractice, Action freePlay, Action tools)
         {
+            _openOnlineProfile = freePlay;
             var canvas = GetComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             var scaler = GetComponent<CanvasScaler>();
@@ -146,15 +148,6 @@ namespace Hokmnameh.Unity
                 });
                 _persian = PlayerPrefs.GetInt(LanguagePreference, 1) != 0;
             }
-            _dashboard = BuildDashboard(false, freePlay, out _dashboardClose, out _legacyEntry);
-            _legacy = BuildLegacy(false, out _legacyBack);
-            _rules = BuildRules(false, out _rulesBack);
-            if (_homeFa != null)
-            {
-                _dashboardFa = BuildDashboard(true, freePlay, out _dashboardCloseFa, out _legacyEntryFa);
-                _legacyFa = BuildLegacy(true, out _legacyBackFa);
-                _rulesFa = BuildRules(true, out _rulesBackFa);
-            }
             _buildingPersian = false;
             OpenHome();
             ApplySafeArea();
@@ -181,8 +174,45 @@ namespace Hokmnameh.Unity
             return _faRects.Count > 0;
         }
 
+        // Build only the opened modal and language variant. Keep it inactive
+        // until ShowPage applies the route and input barrier in one pass.
+        private void EnsureActiveOverlay()
+        {
+            if (_overlay == LobbyOverlay.None) return;
+            bool previous = _buildingPersian;
+            try
+            {
+                switch (_overlay)
+                {
+                    case LobbyOverlay.Dashboard:
+                        if (_persian)
+                            _dashboardFa ??= BuildDashboard(true, _openOnlineProfile, out _dashboardCloseFa, out _legacyEntryFa);
+                        else
+                            _dashboard ??= BuildDashboard(false, _openOnlineProfile, out _dashboardClose, out _legacyEntry);
+                        break;
+                    case LobbyOverlay.Legacy:
+                        if (_persian)
+                            _legacyFa ??= BuildLegacy(true, out _legacyBackFa);
+                        else
+                            _legacy ??= BuildLegacy(false, out _legacyBack);
+                        break;
+                    case LobbyOverlay.Rules:
+                        if (_persian)
+                            _rulesFa ??= BuildRules(true, out _rulesBackFa);
+                        else
+                            _rules ??= BuildRules(false, out _rulesBack);
+                        break;
+                }
+            }
+            finally
+            {
+                _buildingPersian = previous;
+            }
+        }
+
         private void ShowPage()
         {
+            EnsureActiveOverlay();
             _home.gameObject.SetActive(!_persian && !_academyOpen);
             _academy.gameObject.SetActive(!_persian && _academyOpen);
             if (_homeFa != null) _homeFa.gameObject.SetActive(_persian && !_academyOpen);

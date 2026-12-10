@@ -83,6 +83,11 @@ version, revalidate eligibility at reservation time, and enforce exclusive accou
 
 ## Lobby dashboard slice (S06-W02-T02)
 
+The dashboard, legacy preview and rules modal are created on first open, in the
+active language only. The lobby retains each created view for reuse and keeps the
+same single active overlay, input barrier and return focus. This defers UI object
+allocation; it does not add a package, change asset import or measure frame/GPU cost.
+
 The Unity lobby has a separate Persian/English dashboard layer. While open it blocks
 underlying pointer and navigation input and keeps the selected game table untouched.
 Online profile and Academy navigate to the existing flows; the dashboard never shows
