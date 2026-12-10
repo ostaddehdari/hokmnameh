@@ -1010,3 +1010,18 @@ not limit entry or the number of matches.
 This has no route, wallet write, or economy activation. The future
 adapter must lock both budget and match keys, read both committed
 snapshots, and persist the budget and wallet posting atomically.
+
+## Lucky Card temporary cosmetic claim (S08-W02-T02)
+
+The internal claim preflight uses one already charged cycle and an
+approved daily cosmetic pool. A valid proposal binds the account, cycle
+and pool and expires exactly 24 hours after claim; a full or closed
+pool cannot propose another grant. An exact durable retry returns the
+original claim with its original expiry. A foreign claim, duplicate
+cycle or disagreement between the two committed snapshots fails closed.
+
+The plan does not choose a prize, consume a charge, expose a route or
+activate rewards. A future adapter must bind the policy and hold the
+cycle and pool locks through an atomic claim plus inventory grant
+with unique cycle identity. A replay is not a new equip right; the
+inventory adapter still checks the saved expiry at use time.
