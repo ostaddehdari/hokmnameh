@@ -60,6 +60,16 @@ Classic 4-player Hokm is frozen as `iranian-hokm-classic-v1`: seats (0,2) vs (1,
 
 Use .NET SDK APIs where possible, Npgsql only for DB, Unity built-in UI/socket networking for the prototype. Do not integrate a paid networking asset or an AI inference API before functional LAN/online smoke tests.
 
+## Ranked Unity queue and Ready display values (S06-W05-T02/T03)
+
+`RankedLobbyPresentation` prepares display values from authorized server samples,
+not candidates or allocations. Queue age stays unknown without a current server
+sample. A Ready countdown uses the sample's actual deadline plus monotonic elapsed
+time, with no inference of success, failure, requeue or admission. A locally elapsed
+deadline disables the response affordance while the view waits for the server.
+The projection needs no opponent identity, account ID, ticket or MMR. It does not
+wire the public lobby, add endpoints, show any mixed lineup, or enable Ranked.
+
 ## Internal ranked Ready transition (S07-W06-T02/T03)
 
 The immutable Ready model freezes the admitted ticket/seat mapping and takes a server-provided
