@@ -76,6 +76,7 @@ namespace Hokmnameh.Unity
         private long _seenProfileVersion;
         private long _seenNicknameVersion;
         private long _seenOnlineDealEpoch;
+        private bool _presentationWasPaused, _cancelResumedCutDrag;
         private GUIStyle _title;
         private GUIStyle _body;
         private readonly PlayerHeader _playerHeader = new PlayerHeader();
@@ -415,8 +416,30 @@ namespace Hokmnameh.Unity
             ClearLanAddressQr();
             Screen.sleepTimeout = SleepTimeout.SystemSetting;
         }
+        // Only presentation resets on OS suspension. The host/server still
+        // controls cards, deadlines, reconnect, and all legal commands.
+        private void OnApplicationPause(bool paused)
+        {
+            if (paused)
+            {
+                _presentationWasPaused = true;
+                _matchTable.SuppressMotion();
+                return;
+            }
+            if (!_presentationWasPaused) return;
+            _presentationWasPaused = false;
+            _matchTable.RequireFreshDealBaseline();
+            _matchTable.ClearSelection();
+            _cancelResumedCutDrag = true;
+        }
+
         private void OnGUI()
         {
+            if (_cancelResumedCutDrag)
+            {
+                _cancelResumedCutDrag = false;
+                _cutView.CancelDrag();
+            }
             if (LobbyVisible)
             {
                 _cutView.CancelDrag();
