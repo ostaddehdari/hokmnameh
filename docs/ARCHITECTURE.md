@@ -985,3 +985,13 @@ A store, account authorization, policy windows and thresholds, public
 appeal or recovery routes, and admission changes are not enabled by
 this projection. Counts alone never authorize restrictions or their
 removal.
+
+The separate internal recovery projection counts only independently
+adjudicated completions for an existing account, decision and policy
+version. Completion must be after the decision, before its expiry,
+and no later than the consistent snapshot time. Duplicate matches,
+foreign evidence and a missing snapshot do not produce progress.
+An expired window is distinct from meeting its completion requirement.
+No policy values, purchases, appeal resolution or admission changes
+are introduced; a trusted caller and durable evidence adapter still
+need to be wired.
