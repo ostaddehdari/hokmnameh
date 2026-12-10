@@ -969,3 +969,19 @@ evidence remain unclassified; a timeout or disconnected transport is not
 treated as proof of intent. Existing review counts, policy thresholds,
 rank, awards and sanctions are unchanged. No new punishment or resolution
 route is enabled.
+
+## Ranked behavior history projection (S07-W03-T01/T02 foundation)
+
+The internal account projection reads a complete, already authorized
+snapshot of committed ranked behavior origins and corrections. Duplicate
+origins, duplicate or unmatched corrections, and evidence for another
+account make the projection unavailable. A missing snapshot is not an
+empty clean record. A correction excludes the exact bound origin from
+the active totals without deleting the origin or counting it as a new
+completion. The projection preserves interruptions separately from
+confirmed leaves and returns counts only, without case/reviewer IDs.
+
+A store, account authorization, policy windows and thresholds, public
+appeal or recovery routes, and admission changes are not enabled by
+this projection. Counts alone never authorize restrictions or their
+removal.

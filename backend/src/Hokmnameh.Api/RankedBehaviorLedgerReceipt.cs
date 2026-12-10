@@ -26,6 +26,9 @@ internal sealed record RankedBehaviorOrigin(RankedBehaviorLedgerKey Key, Guid Ma
 internal sealed record RankedBehaviorCorrection(RankedBehaviorOrigin Original, Guid ReviewerId,
     Guid DecisionId, RankedBehaviorCorrectionReason Reason);
 
+internal sealed record RankedBehaviorAccountSummary(int ExplicitLeaves, int HumanCompletions,
+    int Interruptions, int VerifiedReports, int CorrectedOrigins);
+
 // Internal reference contract only: trusted evidence from a separately verified
 // ranked match or authorized human adjudication. Nothing here authorizes the
 // reviewer, applies sanctions, changes cups/credits or stores any data.
@@ -106,6 +109,51 @@ internal sealed class RankedBehaviorLedgerReceipt
                 ? RankedBehaviorWriteDecision.AlreadyRecorded : RankedBehaviorWriteDecision.Conflict;
         }
         return Correction is null ? RankedBehaviorWriteDecision.AlreadyRecorded : RankedBehaviorWriteDecision.AppendCorrection;
+    }
+
+    // Internal projection for a caller that has already authorized the account
+    // and read complete committed history in one consistent snapshot. Missing
+    // input or inconsistent/cross-account evidence is unknown, never a clean
+    // record. This view does not authorize or change admission, penalties or rank.
+    public static RankedBehaviorAccountSummary? ProjectCommittedAccount(Guid authorizedAccountId,
+        IReadOnlyCollection<RankedBehaviorOrigin>? origins,
+        IReadOnlyCollection<RankedBehaviorCorrection>? corrections)
+    {
+        if (authorizedAccountId == Guid.Empty || origins is null || corrections is null)
+            return null;
+
+        var byKey = new Dictionary<RankedBehaviorLedgerKey, RankedBehaviorOrigin>();
+        foreach (var origin in origins)
+        {
+            if (origin is null || origin.AccountId != authorizedAccountId || !ValidOrigin(origin) ||
+                !byKey.TryAdd(origin.Key, origin))
+                return null;
+        }
+
+        var voided = new HashSet<RankedBehaviorLedgerKey>();
+        foreach (var correction in corrections)
+        {
+            if (correction is null || !ValidCorrection(correction) ||
+                !byKey.TryGetValue(correction.Original.Key, out var original) ||
+                original != correction.Original || !voided.Add(original.Key))
+                return null;
+        }
+
+        int leaves = 0, completions = 0, interruptions = 0, reports = 0;
+        foreach (var (key, origin) in byKey)
+        {
+            if (voided.Contains(key)) continue;
+            switch (origin.Fact)
+            {
+                case RankedBehaviorFact.ExplicitLeave: leaves++; break;
+                case RankedBehaviorFact.HumanCompletion: completions++; break;
+                case RankedBehaviorFact.Interrupted: interruptions++; break;
+                case RankedBehaviorFact.VerifiedReport: reports++; break;
+                default: return null;
+            }
+        }
+
+        return new(leaves, completions, interruptions, reports, voided.Count);
     }
 
     private static void RequireRanked(string mode)
