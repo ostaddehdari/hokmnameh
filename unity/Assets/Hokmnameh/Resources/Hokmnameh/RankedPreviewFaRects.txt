@@ -1,0 +1,8 @@
+FORMAT PREVIEW|4|508|369|48
+Solo|4|438|136|48
+Duo|4|368|123|48
+SOLO SELECTED|4|301|299|45
+DUO SELECTED|4|231|288|45
+Choose Solo to queue on your own|4|166|584|40
+A partner must accept your invitation|4|88|488|48
+Ranked queue is not active|4|20|419|46

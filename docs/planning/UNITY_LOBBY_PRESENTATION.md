@@ -16,3 +16,12 @@ the Back button have no reward effects; closing restores focus to the
 Dashboard card. No balances, timer, progress count, purchase, draw,
 claim, or network request is implemented by this preview. It states
 that charging and rewards are not active.
+
+### Ranked Solo/Duo format preview (S06-W05-T01)
+
+The Ranked tile opens a bilingual format preview. Solo and Duo can be
+selected locally; Duo explains that a partner must accept an invitation.
+Selection is clearly named and resets to Solo each time. Arrow navigation
+mirrors the Persian layout; Back and Escape return focus to the Ranked tile.
+No account choices, invitations, identity data, queue action, Ready timer,
+or mixed match are simulated or activated. The queue stays closed.
