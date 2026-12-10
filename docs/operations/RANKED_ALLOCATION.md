@@ -55,3 +55,16 @@ holding one row does not block the rest of the scan. Skipped rows stay
 pending. The scan does not deliver, acknowledge, release claims or lease
 a return; callers still require the existing durable, exact-retry receipt
 after restoring original tickets. No public Ranked queue is enabled.
+
+### Revalidate a restored allocation (S04-W05-T01/T04)
+
+Before replaying a stored allocation to the caller, the allocator checks
+the four fixed seat positions, distinct human-account and Ready-receipt
+identifiers, and Ready timestamps strictly before the stored deadline.
+Each queue ticket must be one Solo or an intact two-seat Duo on the
+same parity team. A corrupted or incomplete durable handoff is rejected
+instead of being returned to a worker.
+
+This does not prove a live Ready session, approve Mixed, start E-04,
+or add a Ranked route. A future worker still needs trusted committed
+queue authority and ranked-capable persistence and recovery.
