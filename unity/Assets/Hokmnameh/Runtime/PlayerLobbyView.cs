@@ -23,12 +23,16 @@ namespace Hokmnameh.Unity
         private bool _previewDuo;
         private Button _legacyEntry, _legacyEntryFa, _luckyEntry, _luckyEntryFa, _luckyBack, _luckyBackFa;
         private Button _crownEntry, _crownEntryFa, _hallEntry, _hallEntryFa;
-        private Button _crownBack, _crownBackFa, _hallBack, _hallBackFa;
+        private Button _crownBack, _crownBackFa, _hallBack, _hallBackFa, _crownPlay, _crownPlayFa;
+        private RectTransform[] _crownPieces, _crownPiecesFa;
+        private double _crownPreviewStarted = -1d;
+        private float _crownPreviewFraction;
         private Button _rulesEntry, _rulesEntryFa, _rulesBack, _rulesBackFa;
         private CanvasGroup _homeInput, _homeInputFa, _academyInput, _academyInputFa;
         private LobbyOverlay _overlay;
         private Action _openOnlineProfile;
-        private Texture2D _faAtlas, _luckyFaAtlas, _rankedFaAtlas;
+        private Texture2D _faAtlas, _luckyFaAtlas, _rankedFaAtlas, _crownMotionFaAtlas;
+        private readonly Dictionary<string, RectInt> _crownMotionFaRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
         private readonly Dictionary<string, RectInt> _rankedFaRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
         private readonly Dictionary<string, RectInt> _luckyFaRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
         private readonly Dictionary<string, RectInt> _faRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
@@ -99,6 +103,7 @@ namespace Hokmnameh.Unity
                 else ReturnFromAcademy();
             }
 #endif
+            AdvanceCrownPreview();
             RestoreFocusIfMissing();
         }
 
@@ -115,7 +120,7 @@ namespace Hokmnameh.Unity
             }
             Focus(_overlay == LobbyOverlay.Dashboard ? (_persian ? _dashboardCloseFa : _dashboardClose) :
                 _overlay == LobbyOverlay.Legacy ? (_persian ? _crownEntryFa : _crownEntry) :
-                _overlay == LobbyOverlay.CrownPreview ? (_persian ? _crownBackFa : _crownBack) :
+                _overlay == LobbyOverlay.CrownPreview ? (_persian ? _crownPlayFa : _crownPlay) :
                 _overlay == LobbyOverlay.HallPreview ? (_persian ? _hallBackFa : _hallBack) :
                 _overlay == LobbyOverlay.RankedPreview ? (_persian ? _rankedSoloFa : _rankedSolo) :
                 _overlay == LobbyOverlay.LuckyCard ? (_persian ? _luckyBackFa : _luckyBack) :
@@ -179,6 +184,9 @@ namespace Hokmnameh.Unity
             _rankedFaAtlas = Resources.Load<Texture2D>("Hokmnameh/RankedPreviewFa");
             if (!TryReadLabels(_rankedFaAtlas, Resources.Load<TextAsset>("Hokmnameh/RankedPreviewFaRects"), _rankedFaRects))
                 _rankedFaRects.Clear();
+            _crownMotionFaAtlas = Resources.Load<Texture2D>("Hokmnameh/CrownMotionFa");
+            if (!TryReadLabels(_crownMotionFaAtlas, Resources.Load<TextAsset>("Hokmnameh/CrownMotionFaRects"), _crownMotionFaRects))
+                _crownMotionFaRects.Clear();
             return true;
         }
 
@@ -265,6 +273,8 @@ namespace Hokmnameh.Unity
         private void ShowPage()
         {
             EnsureActiveOverlay();
+            if (_overlay != LobbyOverlay.CrownPreview) ResetCrownPreview();
+            else DrawCrownPreview();
             _home.gameObject.SetActive(!_persian && !_academyOpen);
             _academy.gameObject.SetActive(!_persian && _academyOpen);
             if (_homeFa != null) _homeFa.gameObject.SetActive(_persian && !_academyOpen);
@@ -322,7 +332,7 @@ namespace Hokmnameh.Unity
             if (_overlay != LobbyOverlay.Legacy) return;
             _overlay = hall ? LobbyOverlay.HallPreview : LobbyOverlay.CrownPreview;
             ShowPage();
-            Focus(hall ? (_persian ? _hallBackFa : _hallBack) : (_persian ? _crownBackFa : _crownBack));
+            Focus(hall ? (_persian ? _hallBackFa : _hallBack) : (_persian ? _crownPlayFa : _crownPlay));
         }
 
         private void BackToLegacy()
@@ -524,6 +534,53 @@ namespace Hokmnameh.Unity
             return root;
         }
 
+        // Decorative only: no piece IDs, progress, claims or match data enter this animation.
+        private void PlayCrownPreview()
+        {
+            if (_overlay != LobbyOverlay.CrownPreview) return;
+            _crownPreviewStarted = Time.unscaledTimeAsDouble;
+            _crownPreviewFraction = 0f;
+            DrawCrownPreview();
+        }
+
+        private void SkipCrownPreview()
+        {
+            if (_overlay != LobbyOverlay.CrownPreview) return;
+            _crownPreviewStarted = -1d;
+            _crownPreviewFraction = 1f;
+            DrawCrownPreview();
+        }
+
+        private void ResetCrownPreview()
+        {
+            _crownPreviewStarted = -1d;
+            _crownPreviewFraction = 0f;
+        }
+
+        private void AdvanceCrownPreview()
+        {
+            if (_overlay != LobbyOverlay.CrownPreview || _crownPreviewStarted < 0d) return;
+            _crownPreviewFraction = Mathf.Clamp01((float)((Time.unscaledTimeAsDouble - _crownPreviewStarted) / 0.9d));
+            if (_crownPreviewFraction >= 1f) _crownPreviewStarted = -1d;
+            DrawCrownPreview();
+        }
+
+        private void DrawCrownPreview()
+        {
+            var pieces = _persian ? _crownPiecesFa : _crownPieces;
+            if (pieces == null) return;
+            float t = Mathf.SmoothStep(0f, 1f, _crownPreviewFraction);
+            for (int i = 0; i < pieces.Length; i++)
+            {
+                float offset = i - 1f;
+                float x = Mathf.Lerp(.5f + offset * .28f, .5f + offset * .12f, t);
+                float y = Mathf.Lerp(i == 1 ? .75f : .45f, .55f, t);
+                pieces[i].anchorMin = new Vector2(x - .057f, y - .20f);
+                pieces[i].anchorMax = new Vector2(x + .057f, y + .20f);
+                pieces[i].localRotation = Quaternion.Euler(0f, 0f, offset * (1f - t) * 26f);
+            }
+        }
+
         private RectTransform BuildLegacyDetail(bool persian, bool hall, out Button back)
         {
             string title = hall ? "Hall of Forgotten Kings" : "The Broken Crown";
@@ -545,12 +602,39 @@ namespace Hokmnameh.Unity
                     if (ornament != null) AddRosette(Place(bay, "Emblem", .15f, .22f, .85f, .78f), ornament);
                 }
             }
-            else if (ornament != null)
-                AddRosette(Place(art, "Crown story emblem", .23f, .1f, .77f, .90f), ornament);
+            else
+            {
+                // Three anonymous decorative fragments, not the canonical collection size.
+                var pieces = new RectTransform[3];
+                for (int i = 0; i < pieces.Length; i++)
+                {
+                    pieces[i] = Place(art, "Decorative crown fragment", 0f, 0f, 0f, 0f);
+                    Paint(pieces[i], Brass);
+                    Paint(Place(pieces[i], "Inlay", .08f, .06f, .92f, .94f), Panel);
+                    if (ornament != null)
+                        AddRosette(Place(pieces[i], "Fragment mark", .22f, .20f, .78f, .80f), ornament);
+                }
+                if (persian) _crownPiecesFa = pieces;
+                else _crownPieces = pieces;
+                DrawCrownPreview();
+            }
             Label(Place(pane, "Story note", .08f, .29f, .92f, .35f), caption, Paper, 25);
-            Label(Place(pane, "Availability", .07f, .17f, .93f, .265f), "Progress and rewards are not live", Brass, 22);
-            back = Card(pane, "Royal Legacy", null, .14f, .04f, .86f, .15f, BackToLegacy);
-            LinkVertical(back);
+            Label(Place(pane, "Availability", .07f, hall ? .17f : .23f, .93f, hall ? .265f : .286f),
+                "Progress and rewards are not live", Brass, 22);
+            back = Card(pane, "Royal Legacy", null, .14f, .04f, .86f, hall ? .15f : .11f, BackToLegacy);
+            if (hall) LinkVertical(back);
+            else
+            {
+                var play = Card(pane, "Play assembly preview", null, .07f, .126f, .49f, .218f, PlayCrownPreview);
+                var skip = Card(pane, "Skip animation", null, .51f, .126f, .93f, .218f, SkipCrownPreview);
+                if (persian) _crownPlayFa = play;
+                else _crownPlay = play;
+                play.navigation = new Navigation { mode = Navigation.Mode.Explicit,
+                    selectOnLeft = persian ? skip : null, selectOnRight = persian ? null : skip, selectOnDown = back };
+                skip.navigation = new Navigation { mode = Navigation.Mode.Explicit,
+                    selectOnLeft = persian ? null : play, selectOnRight = persian ? play : null, selectOnDown = back };
+                back.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnUp = play };
+            }
             return root;
         }
 
@@ -709,6 +793,7 @@ namespace Hokmnameh.Unity
                 if (_faRects.TryGetValue(value, out crop)) atlas = _faAtlas;
                 else if (_luckyFaRects.TryGetValue(value, out crop)) atlas = _luckyFaAtlas;
                 else if (_rankedFaRects.TryGetValue(value, out crop)) atlas = _rankedFaAtlas;
+                else if (_crownMotionFaRects.TryGetValue(value, out crop)) atlas = _crownMotionFaAtlas;
             }
             if (atlas != null)
             {
