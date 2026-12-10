@@ -12,12 +12,15 @@ namespace Hokmnameh.Unity
     public sealed class PlayerLobbyView : MonoBehaviour
     {
         private const string LanguagePreference = "Hokmnameh.Lobby.Persian";
-        private enum LobbyOverlay { None, Dashboard, Legacy, CrownPreview, HallPreview, Rules, LuckyCard }
+        private enum LobbyOverlay { None, Dashboard, Legacy, CrownPreview, HallPreview, Rules, LuckyCard, RankedPreview }
         private RectTransform _safe, _home, _academy, _homeFa, _academyFa, _dashboard, _dashboardFa;
         private RectTransform _legacy, _legacyFa, _rules, _rulesFa;
         private RectTransform _crown, _crownFa, _hall, _hallFa, _lucky, _luckyFa;
         private Button _language, _dashboardEntry, _dashboardEntryFa, _dashboardClose, _dashboardCloseFa;
         private Button _homeAcademy, _homeAcademyFa, _academyFirst, _academyFirstFa;
+        private RectTransform _ranked, _rankedFa, _rankedSoloNote, _rankedDuoNote, _rankedSoloNoteFa, _rankedDuoNoteFa;
+        private Button _rankedEntry, _rankedEntryFa, _rankedSolo, _rankedSoloFa;
+        private bool _previewDuo;
         private Button _legacyEntry, _legacyEntryFa, _luckyEntry, _luckyEntryFa, _luckyBack, _luckyBackFa;
         private Button _crownEntry, _crownEntryFa, _hallEntry, _hallEntryFa;
         private Button _crownBack, _crownBackFa, _hallBack, _hallBackFa;
@@ -25,7 +28,8 @@ namespace Hokmnameh.Unity
         private CanvasGroup _homeInput, _homeInputFa, _academyInput, _academyInputFa;
         private LobbyOverlay _overlay;
         private Action _openOnlineProfile;
-        private Texture2D _faAtlas, _luckyFaAtlas;
+        private Texture2D _faAtlas, _luckyFaAtlas, _rankedFaAtlas;
+        private readonly Dictionary<string, RectInt> _rankedFaRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
         private readonly Dictionary<string, RectInt> _luckyFaRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
         private readonly Dictionary<string, RectInt> _faRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
         private bool _persian, _buildingPersian, _academyOpen;
@@ -88,6 +92,7 @@ namespace Hokmnameh.Unity
             {
                 if (_overlay == LobbyOverlay.CrownPreview || _overlay == LobbyOverlay.HallPreview) BackToLegacy();
                 else if (_overlay == LobbyOverlay.LuckyCard) BackFromLuckyCard();
+                else if (_overlay == LobbyOverlay.RankedPreview) BackFromRankedPreview();
                 else if (_overlay == LobbyOverlay.Legacy) BackToDashboard();
                 else if (_overlay == LobbyOverlay.Rules) BackToAcademy();
                 else if (_overlay == LobbyOverlay.Dashboard) CloseDashboard(true);
@@ -112,6 +117,7 @@ namespace Hokmnameh.Unity
                 _overlay == LobbyOverlay.Legacy ? (_persian ? _crownEntryFa : _crownEntry) :
                 _overlay == LobbyOverlay.CrownPreview ? (_persian ? _crownBackFa : _crownBack) :
                 _overlay == LobbyOverlay.HallPreview ? (_persian ? _hallBackFa : _hallBack) :
+                _overlay == LobbyOverlay.RankedPreview ? (_persian ? _rankedSoloFa : _rankedSolo) :
                 _overlay == LobbyOverlay.LuckyCard ? (_persian ? _luckyBackFa : _luckyBack) :
                 _overlay == LobbyOverlay.Rules ? (_persian ? _rulesBackFa : _rulesBack) :
                 _academyOpen ? (_persian ? _academyFirstFa : _academyFirst) :
@@ -170,6 +176,9 @@ namespace Hokmnameh.Unity
             _luckyFaAtlas = Resources.Load<Texture2D>("Hokmnameh/LuckyCardFa");
             if (!TryReadLabels(_luckyFaAtlas, Resources.Load<TextAsset>("Hokmnameh/LuckyCardFaRects"), _luckyFaRects))
                 _luckyFaRects.Clear();
+            _rankedFaAtlas = Resources.Load<Texture2D>("Hokmnameh/RankedPreviewFa");
+            if (!TryReadLabels(_rankedFaAtlas, Resources.Load<TextAsset>("Hokmnameh/RankedPreviewFaRects"), _rankedFaRects))
+                _rankedFaRects.Clear();
             return true;
         }
 
@@ -227,6 +236,12 @@ namespace Hokmnameh.Unity
                         else
                             _hall ??= BuildLegacyDetail(false, true, out _hallBack);
                         break;
+                    case LobbyOverlay.RankedPreview:
+                        if (_persian)
+                            _rankedFa ??= BuildRankedPreview(true, out _rankedSoloFa, out _rankedSoloNoteFa, out _rankedDuoNoteFa);
+                        else
+                            _ranked ??= BuildRankedPreview(false, out _rankedSolo, out _rankedSoloNote, out _rankedDuoNote);
+                        break;
                     case LobbyOverlay.LuckyCard:
                         if (_persian)
                             _luckyFa ??= BuildLuckyCard(true, out _luckyBackFa);
@@ -270,6 +285,9 @@ namespace Hokmnameh.Unity
             if (_crownFa != null) _crownFa.gameObject.SetActive(_overlay == LobbyOverlay.CrownPreview && _persian);
             if (_hall != null) _hall.gameObject.SetActive(_overlay == LobbyOverlay.HallPreview && !_persian);
             if (_hallFa != null) _hallFa.gameObject.SetActive(_overlay == LobbyOverlay.HallPreview && _persian);
+            if (_ranked != null) _ranked.gameObject.SetActive(_overlay == LobbyOverlay.RankedPreview && !_persian);
+            if (_rankedFa != null) _rankedFa.gameObject.SetActive(_overlay == LobbyOverlay.RankedPreview && _persian);
+            UpdateRankedPreview();
             if (_lucky != null) _lucky.gameObject.SetActive(_overlay == LobbyOverlay.LuckyCard && !_persian);
             if (_luckyFa != null) _luckyFa.gameObject.SetActive(_overlay == LobbyOverlay.LuckyCard && _persian);
             if (_rules != null) _rules.gameObject.SetActive(_overlay == LobbyOverlay.Rules && !_persian);
@@ -322,6 +340,38 @@ namespace Hokmnameh.Unity
             _overlay = LobbyOverlay.Dashboard;
             ShowPage();
             Focus(_persian ? _legacyEntryFa : _legacyEntry);
+        }
+
+        private void OpenRankedPreview()
+        {
+            if (_academyOpen || _overlay != LobbyOverlay.None) return;
+            _previewDuo = false;
+            _overlay = LobbyOverlay.RankedPreview;
+            ShowPage();
+            Focus(_persian ? _rankedSoloFa : _rankedSolo);
+        }
+
+        private void BackFromRankedPreview()
+        {
+            if (_overlay != LobbyOverlay.RankedPreview) return;
+            _overlay = LobbyOverlay.None;
+            ShowPage();
+            Focus(_persian ? _rankedEntryFa : _rankedEntry);
+        }
+
+        private void UpdateRankedPreview()
+        {
+            if (_rankedSoloNote != null) _rankedSoloNote.gameObject.SetActive(!_previewDuo);
+            if (_rankedDuoNote != null) _rankedDuoNote.gameObject.SetActive(_previewDuo);
+            if (_rankedSoloNoteFa != null) _rankedSoloNoteFa.gameObject.SetActive(!_previewDuo);
+            if (_rankedDuoNoteFa != null) _rankedDuoNoteFa.gameObject.SetActive(_previewDuo);
+        }
+
+        private void SelectRankedPreview(bool duo)
+        {
+            if (_overlay != LobbyOverlay.RankedPreview) return;
+            _previewDuo = duo;
+            UpdateRankedPreview();
         }
 
         private void OpenLuckyCard()
@@ -398,6 +448,30 @@ namespace Hokmnameh.Unity
             lucky = Card(pane, "Lucky Card", "PREVIEW ONLY", .09f, .091f, .91f, .231f, OpenLuckyCard);
             close = Card(pane, "Close", null, .25f, .016f, .75f, .081f, () => CloseDashboard(true));
             LinkVertical(profile, academy, legacy, lucky, close);
+            return root;
+        }
+
+        private RectTransform BuildRankedPreview(bool persian, out Button solo,
+            out RectTransform soloNote, out RectTransform duoNote)
+        {
+            var root = OverlayFrame("Ranked format preview", persian, out var pane);
+            Label(Place(pane, "Ranked title", .08f, .84f, .92f, .96f), "Ranked", Brass, 46, FontStyle.Bold);
+            Label(Place(pane, "Preview flag", .09f, .76f, .91f, .83f), "FORMAT PREVIEW", Muted, 25);
+            solo = Card(pane, "Solo", null, .08f, .55f, .48f, .72f, () => SelectRankedPreview(false));
+            var duo = Card(pane, "Duo", null, .52f, .55f, .92f, .72f, () => SelectRankedPreview(true));
+            soloNote = Place(pane, "Solo instructions", .09f, .28f, .91f, .52f);
+            duoNote = Place(pane, "Duo instructions", .09f, .28f, .91f, .52f);
+            Label(Place(soloNote, "Selection", .01f, .57f, .99f, .94f), "SOLO SELECTED", Brass, 26, FontStyle.Bold);
+            Label(Place(soloNote, "Rule", .01f, .17f, .99f, .56f), "Choose Solo to queue on your own", Paper, 24);
+            Label(Place(duoNote, "Selection", .01f, .57f, .99f, .94f), "DUO SELECTED", Brass, 26, FontStyle.Bold);
+            Label(Place(duoNote, "Rule", .01f, .17f, .99f, .56f), "A partner must accept your invitation", Paper, 24);
+            Label(Place(pane, "Open status", .08f, .16f, .92f, .26f), "Ranked queue is not active", Muted, 25);
+            var back = Card(pane, "Back to tables", null, .19f, .04f, .81f, .151f, BackFromRankedPreview);
+            solo.navigation = new Navigation { mode = Navigation.Mode.Explicit,
+                selectOnLeft = persian ? duo : null, selectOnRight = persian ? null : duo, selectOnDown = back };
+            duo.navigation = new Navigation { mode = Navigation.Mode.Explicit,
+                selectOnLeft = persian ? null : solo, selectOnRight = persian ? solo : null, selectOnDown = back };
+            back.navigation = new Navigation { mode = Navigation.Mode.Explicit, selectOnUp = solo };
             return root;
         }
 
@@ -520,7 +594,9 @@ namespace Hokmnameh.Unity
             if (persian) _homeAcademyFa = openAcademy;
             else _homeAcademy = openAcademy;
             Card(home, "Free Play", "CASUAL ONLINE", .52f, .47f, .95f, .71f, freePlay);
-            Card(home, "Ranked", "NOT OPEN YET", .05f, .19f, .48f, .43f, null);
+            var ranked = Card(home, "Ranked", "FORMAT PREVIEW", .05f, .19f, .48f, .43f, OpenRankedPreview);
+            if (persian) _rankedEntryFa = ranked;
+            else _rankedEntry = ranked;
             Card(home, "Sponsored", "NOT OPEN YET", .52f, .19f, .95f, .43f, null);
             var entry = Card(home, "Dashboard", null, .05f, .035f, .48f, .15f, OpenDashboard);
             if (persian) _dashboardEntryFa = entry;
@@ -632,6 +708,7 @@ namespace Hokmnameh.Unity
             {
                 if (_faRects.TryGetValue(value, out crop)) atlas = _faAtlas;
                 else if (_luckyFaRects.TryGetValue(value, out crop)) atlas = _luckyFaAtlas;
+                else if (_rankedFaRects.TryGetValue(value, out crop)) atlas = _rankedFaAtlas;
             }
             if (atlas != null)
             {
