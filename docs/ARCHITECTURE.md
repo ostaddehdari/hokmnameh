@@ -1025,3 +1025,19 @@ activate rewards. A future adapter must bind the policy and hold the
 cycle and pool locks through an atomic claim plus inventory grant
 with unique cycle identity. A replay is not a new equip right; the
 inventory adapter still checks the saved expiry at use time.
+
+## Immutable Royal collection revisions (S08-W04-T02)
+
+The internal publication preflight binds the exact ordered piece IDs,
+story revision and cosmetic reward revision to one collection revision.
+An exact retry is a replay; changing any of those fields at the same
+key conflicts. Availability is separate: paused versions remain
+resolvable for existing progress, but cannot be selected for new
+Focus via this view. No request guesses a newer revision or falls
+back from a paused one.
+
+The view has no default catalog or real names, performs no storage
+write, and does not approve any contents, publish, mutate old Focus,
+activate a reward, or grant inventory. The future transactional
+registry must enforce the same insert-only uniqueness and immutable
+referenced story/reward revisions in storage.
