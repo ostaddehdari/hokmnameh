@@ -108,6 +108,12 @@ missed packets. A fresh pending cut may instead re-arm the existing confirmed-cu
 cue for the next observed deal. Offline and LAN motion are unchanged; no transport,
 command gates, cut index, card contents or deadlines are changed.
 
+After an actual OS pause/resume, the next usable snapshot becomes a presentation
+baseline in online, LAN and practice. Old deal motion is cleared and a pre-pause
+card selection or active cut drag cannot carry over; no action is confirmed or
+sent. A newly observed pending cut can still arm its future animation. This is
+not a network recovery action and does not change host or server deadlines.
+
 ## Royal Legacy award planning (S08-W03-T01)
 
 The internal award planner accepts only an authoritative final ranked outcome and a
