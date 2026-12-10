@@ -25,3 +25,11 @@ Selection is clearly named and resets to Solo each time. Arrow navigation
 mirrors the Persian layout; Back and Escape return focus to the Ranked tile.
 No account choices, invitations, identity data, queue action, Ready timer,
 or mixed match are simulated or activated. The queue stays closed.
+
+### Crown reconstruction preview (S06-W06-T03)
+
+The Broken Crown panel has an explicitly started, skippable decorative
+assembly with Persian and English controls. The final pose can be shown
+without motion, and leaving the panel resets the animation. All pieces
+are anonymous decoration, not a catalog, match result, earned inventory,
+progress statistic, or Claim action. No backend command is sent.
