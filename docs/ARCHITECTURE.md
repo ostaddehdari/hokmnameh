@@ -276,6 +276,15 @@ round; subsequent views remain monotonic and a later round still requires a
 new cut announcement. The current turn deadline is not reset by reconnect.
 No host migration or Android device acceptance is implied.
 
+## Ranked season summary contract (S07-W02-T03)
+
+The internal read-only season mapper projects the player's cups and league from an
+already scoped ladder row and its corresponding league policy. When a complete
+committed history is available, it reports result count and net cup movement for
+that account and season. Missing history stays unknown and invalid, duplicate or
+cross-account history is rejected. Cup movement is not treated as a win count.
+The mapper adds no database reader, endpoint, player lookup or ranked activation.
+
 ## Internal ranked rating history contract (S07-W02-T02)
 
 The versioned quarter policy now has a matching, immutable rating receipt
