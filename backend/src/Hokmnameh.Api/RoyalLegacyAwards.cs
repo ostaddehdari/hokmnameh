@@ -21,6 +21,9 @@ internal sealed class RoyalCollectionRevision
         Revision = revision;
     }
 
+    internal bool ContainsPiece(string pieceId) =>
+        Array.IndexOf(_pieces, pieceId) >= 0;
+
     internal string? NextUnowned(IEnumerable<string> ownedPieceIds)
     {
         var owned = new HashSet<string>(ownedPieceIds, StringComparer.Ordinal);
@@ -58,48 +61,53 @@ internal static class RoyalLegacyAwards
     {
         ArgumentNullException.ThrowIfNull(match);
         ArgumentNullException.ThrowIfNull(ownedPieceIds);
-        if (accountId == Guid.Empty || match.MatchId == Guid.Empty || match.ResultId == Guid.Empty)
-            return new(RoyalAwardStatus.NotEligible);
+        RoyalAwardDecision Reject(RoyalAwardStatus status) =>
+            new(previousAwardForMatch is null ? status : RoyalAwardStatus.Conflict);
 
-        if (previousAwardForMatch is { } previous)
-        {
-            // Different decisions cannot silently revoke or replace the original award.
-            // A separately reviewed compensating event handles reversals.
-            return previous.MatchId == match.MatchId && previous.AccountId == accountId &&
-                previous.ResultId == match.ResultId && match.Mode == RoyalMatchMode.Ranked &&
-                match.Status == RoyalAdjudicationStatus.Final
-                ? new(RoyalAwardStatus.Replay, previous)
-                : new(RoyalAwardStatus.Conflict);
-        }
+        if (accountId == Guid.Empty || match.MatchId == Guid.Empty || match.ResultId == Guid.Empty)
+            return Reject(RoyalAwardStatus.NotEligible);
 
         if (match.Mode != RoyalMatchMode.Ranked || match.Status != RoyalAdjudicationStatus.Final ||
             match.StartedAt == default || match.StartedAt.Offset != TimeSpan.Zero ||
             match.AdjudicatedAt.Offset != TimeSpan.Zero || match.AdjudicatedAt <= match.StartedAt ||
             match.WinningTeam is < 0 or > 1 || match.Seats is null || match.Seats.Count != 4)
-            return new(RoyalAwardStatus.NotEligible);
+            return Reject(RoyalAwardStatus.NotEligible);
 
         var seats = match.Seats.ToArray();
         if (seats.Length != 4 || seats.Any(s => s is null || !s.OriginalHuman ||
                 s.AccountId == Guid.Empty || s.Team is < 0 or > 1) ||
             seats.Select(s => s.AccountId).Distinct().Count() != 4 ||
             seats.Count(s => s.Team == 0) != 2)
-            return new(RoyalAwardStatus.NotEligible);
+            return Reject(RoyalAwardStatus.NotEligible);
 
         var winner = seats.FirstOrDefault(s => s.AccountId == accountId);
         if (winner is null || winner.Team != match.WinningTeam ||
             !winner.ParticipationApproved || winner.DeliberateLeave)
-            return new(RoyalAwardStatus.NotEligible);
+            return Reject(RoyalAwardStatus.NotEligible);
 
         if (focus is null || focus.MatchId != match.MatchId || focus.AccountId != accountId ||
             focus.FocusVersion <= 0 || focus.LockedAt != match.StartedAt ||
             focus.LockedAt.Offset != TimeSpan.Zero ||
             string.IsNullOrWhiteSpace(focus.CollectionId) || string.IsNullOrWhiteSpace(focus.CollectionRevision))
-            return new(RoyalAwardStatus.NoFocus);
+            return Reject(RoyalAwardStatus.NoFocus);
 
         if (collection is null ||
             !string.Equals(collection.CollectionId, focus.CollectionId, StringComparison.Ordinal) ||
             !string.Equals(collection.Revision, focus.CollectionRevision, StringComparison.Ordinal))
-            return new(RoyalAwardStatus.CollectionUnavailable);
+            return Reject(RoyalAwardStatus.CollectionUnavailable);
+
+        if (previousAwardForMatch is { } previous)
+        {
+            // Validate the immutable inputs before replaying a receipt. Do not select
+            // another piece from today's ownership or replace a contradicted receipt.
+            return previous.MatchId == match.MatchId && previous.AccountId == accountId &&
+                previous.ResultId == match.ResultId && previous.FocusVersion == focus.FocusVersion &&
+                string.Equals(previous.CollectionId, collection.CollectionId, StringComparison.Ordinal) &&
+                string.Equals(previous.CollectionRevision, collection.Revision, StringComparison.Ordinal) &&
+                collection.ContainsPiece(previous.PieceId)
+                ? new(RoyalAwardStatus.Replay, previous)
+                : new(RoyalAwardStatus.Conflict);
+        }
 
         var piece = collection.NextUnowned(ownedPieceIds);
         if (piece is null) return new(RoyalAwardStatus.AlreadyComplete);
