@@ -995,3 +995,18 @@ An expired window is distinct from meeting its completion requirement.
 No policy values, purchases, appeal resolution or admission changes
 are introduced; a trusted caller and durable evidence adapter still
 need to be wired.
+
+## Match soft-coin budget (S08-W01-T03)
+
+The internal pre-mint check uses only sanctioned server evidence of a
+final free or ranked result with four original human players and no
+bot control. Practice, unknown control, and ineligible participation
+cannot propose a match coin grant. It checks a complete UTC-day budget
+and a separate all-days lookup for that player and match: exact retries
+do not create a second posting; changed or inconsistent evidence fails
+closed. No default amount or cap is defined, and exhausted budgets do
+not limit entry or the number of matches.
+
+This has no route, wallet write, or economy activation. The future
+adapter must lock both budget and match keys, read both committed
+snapshots, and persist the budget and wallet posting atomically.
