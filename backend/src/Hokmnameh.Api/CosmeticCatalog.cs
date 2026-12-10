@@ -17,12 +17,23 @@ internal sealed class CosmeticCatalog
     private readonly Dictionary<string, CosmeticCatalogItem> _entries = new(StringComparer.Ordinal);
     private readonly string _revision;
 
-    public static CosmeticCatalog Starter { get; } = new("starter-cosmetics-v1",
-        Enumerable.Range(1, 8).Select(i =>
+    public static CosmeticCatalog Starter { get; } = new("starter-cosmetics-v2", BundledItems());
+
+    private static IEnumerable<CosmeticCatalogItem> BundledItems()
+    {
+        for (int i = 1; i <= 8; i++)
         {
             string id = "avatar-" + i.ToString("D2", CultureInfo.InvariantCulture);
-            return new CosmeticCatalogItem(id, Avatar, id, true, null, null);
-        }));
+            yield return new CosmeticCatalogItem(id, Avatar, id, true, null, null);
+        }
+
+        // These keys are the choices already bundled into Unity. They are
+        // preview metadata, not selectable server avatars or inventory grants.
+        yield return new CosmeticCatalogItem("card-back-classic", CardBack, "classic", false, null, null);
+        yield return new CosmeticCatalogItem("card-back-lapis", CardBack, "lapis", false, null, null);
+        yield return new CosmeticCatalogItem("table-green", Table, "green", false, null, null);
+        yield return new CosmeticCatalogItem("table-lapis", Table, "lapis", false, null, null);
+    }
 
     internal CosmeticCatalog(string revision, IEnumerable<CosmeticCatalogItem> entries)
     {

@@ -55,11 +55,14 @@ The source contains an IPPanel Edge pattern transport adapter for future real OT
   `revision` and `items` with `id`, `kind`, `assetKey`, `starterSelectable`,
   `availableFrom` and `availableUntil`. Availability starts inclusively and
   ends exclusively in UTC; a null boundary is unbounded.
-- The initial revision lists only the eight existing starter avatars, with the
-  same exact IDs accepted by profile writes. No paid items, prices, user
-  inventory, gameplay effects or purchase operations are exposed. Listing
-  future time-limited card backs or tables will not itself grant ownership or
-  allow the profile API to equip them.
+- Revision `starter-cosmetics-v2` lists the eight existing starter avatars,
+  two bundled card backs (`card-back-classic`, `card-back-lapis`) and two
+  bundled table themes (`table-green`, `table-lapis`). Only the starter
+  avatar IDs are accepted by profile writes. Asset keys are scoped to their
+  kind; table and back choices are still local preferences in Unity.
+- The four previews have no prices, purchase, ownership, or gameplay effect.
+  Availability windows are listing metadata, not ownership or equip rights;
+  this revision sets no deadlines for the bundled options.
 - Unity reads this route once per online client after the profile loads,
   without adding auth or device headers. It only renders known bundled starter
   previews; a legacy/unavailable route keeps the bundled choices, while a
