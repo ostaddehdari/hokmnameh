@@ -137,6 +137,12 @@ reward, keep historical revisions, and handle review reversals as explicit compe
 
 ## Royal Legacy lobby preview (S08-W03-T02)
 
+The read-only Legacy gateway links to distinct Crown and Hall previews, built in
+Persian or English on first open. Returning restores focus to the selected card.
+Hall decoration does not represent named collection entries, progress or locks;
+both views explicitly say progression and rewards are not live. No snapshot read,
+Focus or Claim action, or royal catalog is activated by these views.
+
 The Unity dashboard opens a Persian/English preview for The Broken Crown and Hall
 of Forgotten Kings. This overlay is distinct from the dashboard, blocks background
 input and returns focus to the entry button. It is story-only: no fabricated piece
