@@ -45,3 +45,13 @@ quality evaluation and explicit policy/consent before considering Mixed.
 No values for regions, bucket definitions, widening, wait, or quality are
 chosen here. Durable queue queries, policy publication and public rank remain
 inactive. The selection result is only a proposal, not a held reservation.
+
+### Pending return scan ordering
+
+The internal return scan reads the oldest unlocked pending allocations
+first, with candidate ID as the tie-breaker, and preserves that order in
+the returned batch. A concurrent allocator or return acknowledgement
+holding one row does not block the rest of the scan. Skipped rows stay
+pending. The scan does not deliver, acknowledge, release claims or lease
+a return; callers still require the existing durable, exact-retry receipt
+after restoring original tickets. No public Ranked queue is enabled.

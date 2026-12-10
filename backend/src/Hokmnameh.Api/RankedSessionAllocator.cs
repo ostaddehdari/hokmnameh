@@ -270,6 +270,8 @@ internal sealed class RankedSessionAllocator
 
     // Restart-safe discovery for the future queue adapter. Acknowledgement is always
     // separate and idempotent; reading this list does not consume an event.
+    // Select unlocked rows oldest-first and keep that order. Skipped rows stay
+    // pending for the next scan; these read locks are not a delivery lease.
     public IReadOnlyList<RankedAllocation> PendingQueueReturns(int limit = 64)
     {
         using var connection = new NpgsqlConnection(_connectionString); connection.Open();
@@ -278,6 +280,7 @@ internal sealed class RankedSessionAllocator
         using (var pending = new NpgsqlCommand("""
             SELECT candidate_id FROM ranked_session_allocations_v1
             WHERE state='return_pending' ORDER BY return_requested_at,candidate_id LIMIT @limit
+            FOR UPDATE SKIP LOCKED
             """, connection, tx))
         {
             pending.Parameters.AddWithValue("limit", Math.Clamp(limit, 1, 256));
@@ -285,7 +288,7 @@ internal sealed class RankedSessionAllocator
             while (rows.Read()) candidateIds.Add(rows.GetGuid(0));
         }
         var result = new List<RankedAllocation>(candidateIds.Count);
-        foreach (var candidateId in candidateIds.OrderBy(id => id))
+        foreach (var candidateId in candidateIds)
         {
             var allocation = Read(connection, tx, candidateId)?.Allocation;
             if (allocation?.State == "return_pending") result.Add(allocation);
