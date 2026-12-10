@@ -7,3 +7,12 @@
 - To regenerate, obtain the pinned upstream font and run **python tooling/ui/build_lobby_fa.py /path/to/Vazirmatn-Bold.ttf unity/Assets/Hokmnameh/Resources/Hokmnameh** with Pillow/libraqm installed. The generator verifies the font hash and atlas bounds. See the [Pillow ImageDraw text documentation](https://pillow.readthedocs.io/en/stable/reference/ImageDraw.html) for the shaping options.
 - Dynamic names and other screens still need a native Persian text path, and TMP/Addressables and player-economy widgets are not included. Atlas labels are visual only; full screen-reader semantics remain open.
 - Unity Editor and device acceptance, including cutouts/orientation, text fit, frame time and accessibility, is deferred. No backend deployment is required.
+
+### Lucky Card lobby preview (S08-W02-T03)
+
+The Dashboard opens a bilingual, read-only Lucky Card preview with a
+bundled shaped Persian atlas. Touch, keyboard navigation, Escape, and
+the Back button have no reward effects; closing restores focus to the
+Dashboard card. No balances, timer, progress count, purchase, draw,
+claim, or network request is implemented by this preview. It states
+that charging and rewards are not active.

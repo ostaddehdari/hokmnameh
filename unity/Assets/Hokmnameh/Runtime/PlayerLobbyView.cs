@@ -12,20 +12,21 @@ namespace Hokmnameh.Unity
     public sealed class PlayerLobbyView : MonoBehaviour
     {
         private const string LanguagePreference = "Hokmnameh.Lobby.Persian";
-        private enum LobbyOverlay { None, Dashboard, Legacy, CrownPreview, HallPreview, Rules }
+        private enum LobbyOverlay { None, Dashboard, Legacy, CrownPreview, HallPreview, Rules, LuckyCard }
         private RectTransform _safe, _home, _academy, _homeFa, _academyFa, _dashboard, _dashboardFa;
         private RectTransform _legacy, _legacyFa, _rules, _rulesFa;
-        private RectTransform _crown, _crownFa, _hall, _hallFa;
+        private RectTransform _crown, _crownFa, _hall, _hallFa, _lucky, _luckyFa;
         private Button _language, _dashboardEntry, _dashboardEntryFa, _dashboardClose, _dashboardCloseFa;
         private Button _homeAcademy, _homeAcademyFa, _academyFirst, _academyFirstFa;
-        private Button _legacyEntry, _legacyEntryFa;
+        private Button _legacyEntry, _legacyEntryFa, _luckyEntry, _luckyEntryFa, _luckyBack, _luckyBackFa;
         private Button _crownEntry, _crownEntryFa, _hallEntry, _hallEntryFa;
         private Button _crownBack, _crownBackFa, _hallBack, _hallBackFa;
         private Button _rulesEntry, _rulesEntryFa, _rulesBack, _rulesBackFa;
         private CanvasGroup _homeInput, _homeInputFa, _academyInput, _academyInputFa;
         private LobbyOverlay _overlay;
         private Action _openOnlineProfile;
-        private Texture2D _faAtlas;
+        private Texture2D _faAtlas, _luckyFaAtlas;
+        private readonly Dictionary<string, RectInt> _luckyFaRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
         private readonly Dictionary<string, RectInt> _faRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
         private bool _persian, _buildingPersian, _academyOpen;
         private Font _font;
@@ -86,6 +87,7 @@ namespace Hokmnameh.Unity
             if ((_overlay != LobbyOverlay.None || _academyOpen) && Input.GetKeyDown(KeyCode.Escape))
             {
                 if (_overlay == LobbyOverlay.CrownPreview || _overlay == LobbyOverlay.HallPreview) BackToLegacy();
+                else if (_overlay == LobbyOverlay.LuckyCard) BackFromLuckyCard();
                 else if (_overlay == LobbyOverlay.Legacy) BackToDashboard();
                 else if (_overlay == LobbyOverlay.Rules) BackToAcademy();
                 else if (_overlay == LobbyOverlay.Dashboard) CloseDashboard(true);
@@ -110,6 +112,7 @@ namespace Hokmnameh.Unity
                 _overlay == LobbyOverlay.Legacy ? (_persian ? _crownEntryFa : _crownEntry) :
                 _overlay == LobbyOverlay.CrownPreview ? (_persian ? _crownBackFa : _crownBack) :
                 _overlay == LobbyOverlay.HallPreview ? (_persian ? _hallBackFa : _hallBack) :
+                _overlay == LobbyOverlay.LuckyCard ? (_persian ? _luckyBackFa : _luckyBack) :
                 _overlay == LobbyOverlay.Rules ? (_persian ? _rulesBackFa : _rulesBack) :
                 _academyOpen ? (_persian ? _academyFirstFa : _academyFirst) :
                 (_persian ? _homeAcademyFa : _homeAcademy));
@@ -163,7 +166,16 @@ namespace Hokmnameh.Unity
         {
             _faAtlas = Resources.Load<Texture2D>("Hokmnameh/LobbyFa");
             var list = Resources.Load<TextAsset>("Hokmnameh/LobbyFaRects");
-            if (_faAtlas == null || list == null) return false;
+            if (!TryReadLabels(_faAtlas, list, _faRects)) return false;
+            _luckyFaAtlas = Resources.Load<Texture2D>("Hokmnameh/LuckyCardFa");
+            if (!TryReadLabels(_luckyFaAtlas, Resources.Load<TextAsset>("Hokmnameh/LuckyCardFaRects"), _luckyFaRects))
+                _luckyFaRects.Clear();
+            return true;
+        }
+
+        private static bool TryReadLabels(Texture2D atlas, TextAsset list, Dictionary<string, RectInt> labels)
+        {
+            if (atlas == null || list == null) return false;
             foreach (var line in list.text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 var fields = line.Split('|');
@@ -172,12 +184,13 @@ namespace Hokmnameh.Unity
                     !int.TryParse(fields[2], NumberStyles.None, CultureInfo.InvariantCulture, out var y) ||
                     !int.TryParse(fields[3], NumberStyles.None, CultureInfo.InvariantCulture, out var w) ||
                     !int.TryParse(fields[4], NumberStyles.None, CultureInfo.InvariantCulture, out var h) ||
-                    w <= 0 || h <= 0 || w > _faAtlas.width || h > _faAtlas.height ||
-                    x > _faAtlas.width - w || y > _faAtlas.height - h)
+                    w <= 0 || h <= 0 || w > atlas.width || h > atlas.height ||
+                    x > atlas.width - w || y > atlas.height - h)
                     return false;
-                _faRects[fields[0]] = new RectInt(x, y, w, h);
+                if (labels.ContainsKey(fields[0])) return false;
+                labels.Add(fields[0], new RectInt(x, y, w, h));
             }
-            return _faRects.Count > 0;
+            return labels.Count > 0;
         }
 
         // Build only the opened modal and language variant. Keep it inactive
@@ -192,9 +205,9 @@ namespace Hokmnameh.Unity
                 {
                     case LobbyOverlay.Dashboard:
                         if (_persian)
-                            _dashboardFa ??= BuildDashboard(true, _openOnlineProfile, out _dashboardCloseFa, out _legacyEntryFa);
+                            _dashboardFa ??= BuildDashboard(true, _openOnlineProfile, out _dashboardCloseFa, out _legacyEntryFa, out _luckyEntryFa);
                         else
-                            _dashboard ??= BuildDashboard(false, _openOnlineProfile, out _dashboardClose, out _legacyEntry);
+                            _dashboard ??= BuildDashboard(false, _openOnlineProfile, out _dashboardClose, out _legacyEntry, out _luckyEntry);
                         break;
                     case LobbyOverlay.Legacy:
                         if (_persian)
@@ -213,6 +226,12 @@ namespace Hokmnameh.Unity
                             _hallFa ??= BuildLegacyDetail(true, true, out _hallBackFa);
                         else
                             _hall ??= BuildLegacyDetail(false, true, out _hallBack);
+                        break;
+                    case LobbyOverlay.LuckyCard:
+                        if (_persian)
+                            _luckyFa ??= BuildLuckyCard(true, out _luckyBackFa);
+                        else
+                            _lucky ??= BuildLuckyCard(false, out _luckyBack);
                         break;
                     case LobbyOverlay.Rules:
                         if (_persian)
@@ -251,6 +270,8 @@ namespace Hokmnameh.Unity
             if (_crownFa != null) _crownFa.gameObject.SetActive(_overlay == LobbyOverlay.CrownPreview && _persian);
             if (_hall != null) _hall.gameObject.SetActive(_overlay == LobbyOverlay.HallPreview && !_persian);
             if (_hallFa != null) _hallFa.gameObject.SetActive(_overlay == LobbyOverlay.HallPreview && _persian);
+            if (_lucky != null) _lucky.gameObject.SetActive(_overlay == LobbyOverlay.LuckyCard && !_persian);
+            if (_luckyFa != null) _luckyFa.gameObject.SetActive(_overlay == LobbyOverlay.LuckyCard && _persian);
             if (_rules != null) _rules.gameObject.SetActive(_overlay == LobbyOverlay.Rules && !_persian);
             if (_rulesFa != null) _rulesFa.gameObject.SetActive(_overlay == LobbyOverlay.Rules && _persian);
         }
@@ -303,6 +324,22 @@ namespace Hokmnameh.Unity
             Focus(_persian ? _legacyEntryFa : _legacyEntry);
         }
 
+        private void OpenLuckyCard()
+        {
+            if (_overlay != LobbyOverlay.Dashboard) return;
+            _overlay = LobbyOverlay.LuckyCard;
+            ShowPage();
+            Focus(_persian ? _luckyBackFa : _luckyBack);
+        }
+
+        private void BackFromLuckyCard()
+        {
+            if (_overlay != LobbyOverlay.LuckyCard) return;
+            _overlay = LobbyOverlay.Dashboard;
+            ShowPage();
+            Focus(_persian ? _luckyEntryFa : _luckyEntry);
+        }
+
         private void OpenRules()
         {
             if (!_academyOpen || _overlay != LobbyOverlay.None) return;
@@ -342,24 +379,45 @@ namespace Hokmnameh.Unity
             return root;
         }
 
-        private RectTransform BuildDashboard(bool persian, Action onlineProfile, out Button close, out Button legacy)
+        private RectTransform BuildDashboard(bool persian, Action onlineProfile, out Button close, out Button legacy, out Button lucky)
         {
             var root = OverlayFrame("Dashboard", persian, out var pane);
             Label(Place(pane, "Dashboard title", .08f, .80f, .92f, .95f), "Dashboard", Brass, 53, FontStyle.Bold);
             Label(Place(pane, "Entry note", .09f, .71f, .91f, .79f), "No coin entry fee", Muted, 25);
-            var profile = Card(pane, "Online profile", "VIEW ACCOUNT ONLINE", .09f, .535f, .91f, .70f, () =>
+            var profile = Card(pane, "Online profile", "VIEW ACCOUNT ONLINE", .09f, .547f, .91f, .691f, () =>
             {
                 CloseDashboard(false);
                 onlineProfile();
             });
-            var academy = Card(pane, "Academy", "PRACTICE WITH BOTS", .09f, .355f, .91f, .52f, () =>
+            var academy = Card(pane, "Academy", "PRACTICE WITH BOTS", .09f, .395f, .91f, .535f, () =>
             {
                 _overlay = LobbyOverlay.None;
                 OpenAcademy();
             });
-            legacy = Card(pane, "Royal Legacy", "STORY PREVIEW", .09f, .175f, .91f, .34f, OpenLegacy);
-            close = Card(pane, "Close", null, .25f, .042f, .75f, .146f, () => CloseDashboard(true));
-            LinkVertical(profile, academy, legacy, close);
+            legacy = Card(pane, "Royal Legacy", "STORY PREVIEW", .09f, .243f, .91f, .383f, OpenLegacy);
+            lucky = Card(pane, "Lucky Card", "PREVIEW ONLY", .09f, .091f, .91f, .231f, OpenLuckyCard);
+            close = Card(pane, "Close", null, .25f, .016f, .75f, .081f, () => CloseDashboard(true));
+            LinkVertical(profile, academy, legacy, lucky, close);
+            return root;
+        }
+
+        private RectTransform BuildLuckyCard(bool persian, out Button back)
+        {
+            var root = OverlayFrame("Lucky Card preview", persian, out var pane);
+            Label(Place(pane, "Lucky Card title", .08f, .84f, .92f, .96f), "Lucky Card", Brass, 46, FontStyle.Bold);
+            Label(Place(pane, "Preview flag", .09f, .76f, .91f, .83f), "PREVIEW ONLY", Muted, 25);
+            var border = Place(pane, "Decorative card", .32f, .42f, .68f, .73f);
+            Paint(border, Brass);
+            var face = Place(border, "Card face", .025f, .02f, .975f, .98f);
+            Paint(face, Panel);
+            var ornament = HokmOrnament.Rosette;
+            if (ornament != null) AddRosette(Place(face, "Decorative emblem", .18f, .16f, .82f, .84f), ornament);
+            Label(Place(pane, "Eligibility", .09f, .30f, .91f, .38f),
+                "Eligible online matches charge the card", Paper, 25);
+            Label(Place(pane, "Disabled rewards", .09f, .19f, .91f, .29f),
+                "Charge and rewards aren't active", Muted, 24);
+            back = Card(pane, "Back to dashboard", null, .19f, .04f, .81f, .151f, BackFromLuckyCard);
+            LinkVertical(back);
             return root;
         }
 
@@ -568,13 +626,20 @@ namespace Hokmnameh.Unity
 
         private void Label(RectTransform node, string value, Color tint, int size, FontStyle style = FontStyle.Normal)
         {
-            if (_buildingPersian && _faRects.TryGetValue(value, out var crop))
+            RectInt crop = default;
+            Texture2D atlas = null;
+            if (_buildingPersian)
+            {
+                if (_faRects.TryGetValue(value, out crop)) atlas = _faAtlas;
+                else if (_luckyFaRects.TryGetValue(value, out crop)) atlas = _luckyFaAtlas;
+            }
+            if (atlas != null)
             {
                 var label = Place(node, "Shaped Persian label", 0, 0, 1, 1);
                 var graphic = label.gameObject.AddComponent<RawImage>();
-                graphic.texture = _faAtlas;
-                graphic.uvRect = new Rect((float)crop.x / _faAtlas.width, (float)crop.y / _faAtlas.height,
-                    (float)crop.width / _faAtlas.width, (float)crop.height / _faAtlas.height);
+                graphic.texture = atlas;
+                graphic.uvRect = new Rect((float)crop.x / atlas.width, (float)crop.y / atlas.height,
+                    (float)crop.width / atlas.width, (float)crop.height / atlas.height);
                 graphic.color = tint;
                 graphic.raycastTarget = false;
                 var fit = label.gameObject.AddComponent<AspectRatioFitter>();

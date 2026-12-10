@@ -1,0 +1,5 @@
+Lucky Card|4|300|273|56
+PREVIEW ONLY|4|237|260|47
+Eligible online matches charge the card|4|154|519|58
+Charge and rewards aren't active|4|96|459|44
+Back to dashboard|4|13|351|55
