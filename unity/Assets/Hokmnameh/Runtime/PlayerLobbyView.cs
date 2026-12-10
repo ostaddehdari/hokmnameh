@@ -12,12 +12,15 @@ namespace Hokmnameh.Unity
     public sealed class PlayerLobbyView : MonoBehaviour
     {
         private const string LanguagePreference = "Hokmnameh.Lobby.Persian";
-        private enum LobbyOverlay { None, Dashboard, Legacy, Rules }
+        private enum LobbyOverlay { None, Dashboard, Legacy, CrownPreview, HallPreview, Rules }
         private RectTransform _safe, _home, _academy, _homeFa, _academyFa, _dashboard, _dashboardFa;
         private RectTransform _legacy, _legacyFa, _rules, _rulesFa;
+        private RectTransform _crown, _crownFa, _hall, _hallFa;
         private Button _language, _dashboardEntry, _dashboardEntryFa, _dashboardClose, _dashboardCloseFa;
         private Button _homeAcademy, _homeAcademyFa, _academyFirst, _academyFirstFa;
-        private Button _legacyEntry, _legacyEntryFa, _legacyBack, _legacyBackFa;
+        private Button _legacyEntry, _legacyEntryFa;
+        private Button _crownEntry, _crownEntryFa, _hallEntry, _hallEntryFa;
+        private Button _crownBack, _crownBackFa, _hallBack, _hallBackFa;
         private Button _rulesEntry, _rulesEntryFa, _rulesBack, _rulesBackFa;
         private CanvasGroup _homeInput, _homeInputFa, _academyInput, _academyInputFa;
         private LobbyOverlay _overlay;
@@ -82,7 +85,8 @@ namespace Hokmnameh.Unity
 #if ENABLE_LEGACY_INPUT_MANAGER
             if ((_overlay != LobbyOverlay.None || _academyOpen) && Input.GetKeyDown(KeyCode.Escape))
             {
-                if (_overlay == LobbyOverlay.Legacy) BackToDashboard();
+                if (_overlay == LobbyOverlay.CrownPreview || _overlay == LobbyOverlay.HallPreview) BackToLegacy();
+                else if (_overlay == LobbyOverlay.Legacy) BackToDashboard();
                 else if (_overlay == LobbyOverlay.Rules) BackToAcademy();
                 else if (_overlay == LobbyOverlay.Dashboard) CloseDashboard(true);
                 else ReturnFromAcademy();
@@ -103,7 +107,9 @@ namespace Hokmnameh.Unity
                 if (selected.TryGetComponent<Button>(out var active) && active.IsInteractable()) return;
             }
             Focus(_overlay == LobbyOverlay.Dashboard ? (_persian ? _dashboardCloseFa : _dashboardClose) :
-                _overlay == LobbyOverlay.Legacy ? (_persian ? _legacyBackFa : _legacyBack) :
+                _overlay == LobbyOverlay.Legacy ? (_persian ? _crownEntryFa : _crownEntry) :
+                _overlay == LobbyOverlay.CrownPreview ? (_persian ? _crownBackFa : _crownBack) :
+                _overlay == LobbyOverlay.HallPreview ? (_persian ? _hallBackFa : _hallBack) :
                 _overlay == LobbyOverlay.Rules ? (_persian ? _rulesBackFa : _rulesBack) :
                 _academyOpen ? (_persian ? _academyFirstFa : _academyFirst) :
                 (_persian ? _homeAcademyFa : _homeAcademy));
@@ -192,9 +198,21 @@ namespace Hokmnameh.Unity
                         break;
                     case LobbyOverlay.Legacy:
                         if (_persian)
-                            _legacyFa ??= BuildLegacy(true, out _legacyBackFa);
+                            _legacyFa ??= BuildLegacy(true, out _crownEntryFa, out _hallEntryFa);
                         else
-                            _legacy ??= BuildLegacy(false, out _legacyBack);
+                            _legacy ??= BuildLegacy(false, out _crownEntry, out _hallEntry);
+                        break;
+                    case LobbyOverlay.CrownPreview:
+                        if (_persian)
+                            _crownFa ??= BuildLegacyDetail(true, false, out _crownBackFa);
+                        else
+                            _crown ??= BuildLegacyDetail(false, false, out _crownBack);
+                        break;
+                    case LobbyOverlay.HallPreview:
+                        if (_persian)
+                            _hallFa ??= BuildLegacyDetail(true, true, out _hallBackFa);
+                        else
+                            _hall ??= BuildLegacyDetail(false, true, out _hallBack);
                         break;
                     case LobbyOverlay.Rules:
                         if (_persian)
@@ -229,6 +247,10 @@ namespace Hokmnameh.Unity
             if (_dashboardFa != null) _dashboardFa.gameObject.SetActive(_overlay == LobbyOverlay.Dashboard && _persian);
             if (_legacy != null) _legacy.gameObject.SetActive(_overlay == LobbyOverlay.Legacy && !_persian);
             if (_legacyFa != null) _legacyFa.gameObject.SetActive(_overlay == LobbyOverlay.Legacy && _persian);
+            if (_crown != null) _crown.gameObject.SetActive(_overlay == LobbyOverlay.CrownPreview && !_persian);
+            if (_crownFa != null) _crownFa.gameObject.SetActive(_overlay == LobbyOverlay.CrownPreview && _persian);
+            if (_hall != null) _hall.gameObject.SetActive(_overlay == LobbyOverlay.HallPreview && !_persian);
+            if (_hallFa != null) _hallFa.gameObject.SetActive(_overlay == LobbyOverlay.HallPreview && _persian);
             if (_rules != null) _rules.gameObject.SetActive(_overlay == LobbyOverlay.Rules && !_persian);
             if (_rulesFa != null) _rulesFa.gameObject.SetActive(_overlay == LobbyOverlay.Rules && _persian);
         }
@@ -253,7 +275,24 @@ namespace Hokmnameh.Unity
             if (_overlay != LobbyOverlay.Dashboard) return;
             _overlay = LobbyOverlay.Legacy;
             ShowPage();
-            Focus(_persian ? _legacyBackFa : _legacyBack);
+            Focus(_persian ? _crownEntryFa : _crownEntry);
+        }
+
+        private void OpenLegacyDetail(bool hall)
+        {
+            if (_overlay != LobbyOverlay.Legacy) return;
+            _overlay = hall ? LobbyOverlay.HallPreview : LobbyOverlay.CrownPreview;
+            ShowPage();
+            Focus(hall ? (_persian ? _hallBackFa : _hallBack) : (_persian ? _crownBackFa : _crownBack));
+        }
+
+        private void BackToLegacy()
+        {
+            bool hall = _overlay == LobbyOverlay.HallPreview;
+            if (!hall && _overlay != LobbyOverlay.CrownPreview) return;
+            _overlay = LobbyOverlay.Legacy;
+            ShowPage();
+            Focus(hall ? (_persian ? _hallEntryFa : _hallEntry) : (_persian ? _crownEntryFa : _crownEntry));
         }
 
         private void BackToDashboard()
@@ -337,26 +376,49 @@ namespace Hokmnameh.Unity
             }
         }
 
-        private RectTransform BuildLegacy(bool persian, out Button back)
+        private RectTransform BuildLegacy(bool persian, out Button crown, out Button hall)
         {
             var root = OverlayFrame("Royal Legacy", persian, out var pane);
             Label(Place(pane, "Section", .08f, .88f, .92f, .97f), "Royal Legacy", Brass, 41, FontStyle.Bold);
             Label(Place(pane, "Preview flag", .11f, .807f, .89f, .875f), "STORY PREVIEW", Muted, 21);
 
-            var crown = Place(pane, "Crown story", .08f, .55f, .92f, .80f);
-            Paint(crown, Panel);
-            Paint(Place(crown, "Gold inset", .12f, .83f, .88f, .86f), Brass);
-            Label(Place(crown, "Crown title", .06f, .40f, .94f, .82f), "The Broken Crown", Paper, 38, FontStyle.Bold);
-            Label(Place(crown, "Crown caption", .06f, .10f, .94f, .43f), "A crown scattered in pieces", Muted, 25);
-
-            var gallery = Place(pane, "Kings story", .08f, .29f, .92f, .54f);
-            Paint(gallery, Panel);
-            Paint(Place(gallery, "Gold inset", .12f, .83f, .88f, .86f), Brass);
-            Label(Place(gallery, "Kings title", .06f, .40f, .94f, .82f), "Hall of Forgotten Kings", Paper, 35, FontStyle.Bold);
-            Label(Place(gallery, "Kings caption", .06f, .10f, .94f, .43f), "Portraits hide another clue", Muted, 25);
-
+            crown = Card(pane, "The Broken Crown", "A crown scattered in pieces",
+                .08f, .55f, .92f, .80f, () => OpenLegacyDetail(false));
+            hall = Card(pane, "Hall of Forgotten Kings", "Portraits hide another clue",
+                .08f, .29f, .92f, .54f, () => OpenLegacyDetail(true));
             Label(Place(pane, "Availability", .07f, .17f, .93f, .265f), "Progress and rewards are not live", Brass, 22);
-            back = Card(pane, "Back to dashboard", null, .14f, .04f, .86f, .15f, BackToDashboard);
+            var back = Card(pane, "Back to dashboard", null, .14f, .04f, .86f, .15f, BackToDashboard);
+            LinkVertical(crown, hall, back);
+            return root;
+        }
+
+        private RectTransform BuildLegacyDetail(bool persian, bool hall, out Button back)
+        {
+            string title = hall ? "Hall of Forgotten Kings" : "The Broken Crown";
+            string caption = hall ? "Portraits hide another clue" : "A crown scattered in pieces";
+            var root = OverlayFrame(title, persian, out var pane);
+            Label(Place(pane, "Section", .08f, .85f, .92f, .97f), title, Brass, 41, FontStyle.Bold);
+            Label(Place(pane, "Preview flag", .11f, .78f, .89f, .85f), "STORY PREVIEW", Muted, 21);
+            var art = Place(pane, "Decorative story frame", .10f, .35f, .90f, .74f);
+            Paint(art, Ink);
+            var ornament = HokmOrnament.Rosette;
+            if (hall)
+            {
+                // Three anonymous decorative bays, not collection slots or unlock states.
+                for (int i = 0; i < 3; ++i)
+                {
+                    float left = .055f + i * .30f;
+                    var bay = Place(art, "Hall decoration", left, .16f, left + .29f, .84f);
+                    Paint(bay, Panel);
+                    if (ornament != null) AddRosette(Place(bay, "Emblem", .15f, .22f, .85f, .78f), ornament);
+                }
+            }
+            else if (ornament != null)
+                AddRosette(Place(art, "Crown story emblem", .23f, .1f, .77f, .90f), ornament);
+            Label(Place(pane, "Story note", .08f, .29f, .92f, .35f), caption, Paper, 25);
+            Label(Place(pane, "Availability", .07f, .17f, .93f, .265f), "Progress and rewards are not live", Brass, 22);
+            back = Card(pane, "Royal Legacy", null, .14f, .04f, .86f, .15f, BackToLegacy);
+            LinkVertical(back);
             return root;
         }
 
