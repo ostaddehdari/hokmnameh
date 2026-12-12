@@ -121,6 +121,45 @@ for seat, digit in enumerate("۱۲۳۴"):
     INVITATION_LABELS[f"cut-seat-{seat}"] = f"بازیکن صندلی {digit} کارت‌ها را می‌بُرد."
     INVITATION_LABELS[f"players-{seat + 1}"] = f"بازیکنان متصل: {digit} از ۴"
 
+DECISION_COACH_LABELS = {
+    "open": "مرور تصمیم‌های من",
+    "close": "بستن مرور تصمیم‌ها",
+    "requesting": "درخواست گزارش خصوصی…",
+    "pending": "در حال بررسی مسابقه پایان‌یافته…",
+    "retry-later": "گزارش آماده نیست. چند ثانیه دیگر بررسی کنید.",
+    "retry": "بررسی دوباره",
+    "unavailable": "گزارش این مسابقه در دسترس نیست.",
+    "observed": "تصمیم‌های دستی",
+    "inspected": "تصمیم‌های نمونه‌گیری‌شده",
+    "evaluated": "تصمیم‌های ارزیابی‌شده",
+    "simulation": "برآوردها بر اساس موقعیت‌ها و روش‌های بازی فرضی هستند.",
+    "uncertainty": "بازه آماری معیار سنجش مهارت بازیکن نیست.",
+    "no-decisions": "تصمیم قابل‌ارزیابی برای مدل وجود نداشت.",
+    "prev": "تصمیم قبل",
+    "next": "تصمیم بعد",
+    "trump-round": "انتخاب حکم، دور",
+    "card-round": "انتخاب کارت، دور",
+    "match-horizon": "برآورد برد مسابقه",
+    "round-horizon": "برآورد برد این دور",
+    "chosen-card": "انتخاب شما",
+    "best-card": "بالاترین برآورد مدل",
+    "tip-forced": "تنها یک کارت مجاز بود و گزینه دیگری وجود نداشت.",
+    "tip-lead": "برای شروع دست، خال‌های ممکن را مقایسه کنید.",
+    "tip-follow": "خال شروع را دنبال کنید و رتبه‌های مجاز را بسنجید.",
+    "tip-void": "اگر خال شروع را ندارید، رد کردن و بریدن را بسنجید.",
+    "tip-trump": "خال حکم را با توجه به پنج کارت اول مقایسه کنید.",
+    "chosen-estimate": "برآورد انتخاب شما",
+    "best-estimate": "برآورد گزینه برتر مدل",
+    "chosen-range": "بازه نمونه‌گیری ۹۵٪ انتخاب شما",
+    "gap": "اختلاف برآورد، واحد درصد",
+    "gap-range": "بازه اختلاف، واحد درصد",
+    "overlap": "مدل تفاوت این گزینه‌ها را با اطمینان تشخیص نمی‌دهد.",
+    "early-gap": "میانگین اختلاف نمونه‌های ابتدایی",
+    "late-gap": "میانگین اختلاف نمونه‌های پایانی",
+    "small-sample": "این نمونه کوچک، روند بلندمدت را نشان نمی‌دهد.",
+}
+
+
 def build(font_path: Path, output: Path, labels=LABELS, basename="MatchStatusFa", font_size=40, dense=False) -> None:
     if not features.check("raqm"):
         raise SystemExit("Pillow libraqm is required for Persian shaping")
@@ -176,7 +215,7 @@ if __name__ == "__main__":
     parser.add_argument("--font", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path(
         "unity/Assets/Hokmnameh/Resources/Hokmnameh"))
-    parser.add_argument("--atlas", choices=("match", "lan", "discovery", "invitation", "practice-keyboard", "practice-turn-rule", "table-felt", "lan-join-progress", "academy-starter"), default="match")
+    parser.add_argument("--atlas", choices=("match", "lan", "discovery", "invitation", "practice-keyboard", "practice-turn-rule", "table-felt", "lan-join-progress", "academy-starter", "decision-coach"), default="match")
     args = parser.parse_args()
     if args.atlas == "lan":
         build(args.font, args.output, LAN_LABELS, "LanExitFa", font_size=32, dense=True)
@@ -194,5 +233,7 @@ if __name__ == "__main__":
         build(args.font, args.output, LAN_JOIN_PROGRESS_LABELS, "LanJoinProgressFa", font_size=32, dense=True)
     elif args.atlas == "academy-starter":
         build(args.font, args.output, ACADEMY_STARTER_LABELS, "AcademyStarterFa", font_size=32, dense=True)
+    elif args.atlas == "decision-coach":
+        build(args.font, args.output, DECISION_COACH_LABELS, "DecisionCoachFa", font_size=32, dense=True)
     else:
         build(args.font, args.output)

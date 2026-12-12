@@ -32,6 +32,13 @@ if (args is ["--decision-goldens"])
     Assert(DecisionGoldenScenarios.Run() == 25, "25 AI-01 golden scenarios");
     return;
 }
+if (args is ["--s12-local-scenarios", var tier])
+{
+    if (!int.TryParse(tier, out int clients) || clients is not (100 or 500 or 1000 or 4000))
+        throw new ArgumentException("Select one synthetic client tier: 100, 500, 1000, or 4000.");
+    await ScalabilityScenarios.RunAsync(clients);
+    return;
+}
 var patternHandler = new PatternCaptureHandler();
 using (var http = new HttpClient(patternHandler))
 {

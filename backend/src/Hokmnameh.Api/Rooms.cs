@@ -432,6 +432,34 @@ public sealed class GameRoom
     private void EnsureHealthy()
     {
         if (_faulted) throw new InvalidOperationException("Match authority is quarantined after audit failure");
+        if (_checkpointStore is PostgresMatchStore { ActorFence: { CanServe: false } })
+            throw new CutCommandException("match_actor_unavailable", 503);
+    }
+
+    internal bool MaintainActorLease()
+    {
+        lock (_lock)
+        {
+            if (_checkpointStore is not PostgresMatchStore { ActorFence: { } fence }) return true;
+            if (_faulted || !fence.RenewIfDue()) return false;
+            if (_game.Phase == GamePhase.Finished) fence.Complete();
+            return true;
+        }
+    }
+
+    internal void DisconnectActorSockets()
+    {
+        lock (_lock)
+        {
+            _faulted = true;
+            _pendingCutRound?.Dispose();
+            _pendingCutRound = null;
+            _audit.Dispose();
+            foreach (var socket in _clients.Values)
+                try { socket.Socket.Abort(); }
+                catch (ObjectDisposedException) { }
+            _clients.Clear();
+        }
     }
     private void Checkpoint()
     {
@@ -672,6 +700,12 @@ public sealed class RoomDirectory
     private readonly string _rulesetVersion;
     private readonly string? _connectionString;
     private readonly string? _auditKey;
+    private readonly MatchActorOwnership? _actors;
+    private readonly MatchActorValkeyHints? _hints;
+    private readonly object _actorAdmission = new();
+
+    internal int TickConcurrency => _actors?.TickConcurrency ?? 1;
+    internal bool UsesFencedActors => _actors != null;
 
     public RoomDirectory(IConfiguration config, ILogger<RoomDirectory>? logger = null)
     {
@@ -679,6 +713,11 @@ public sealed class RoomDirectory
         _rulesetVersion = ResolveRulesetVersion(config);
         _connectionString = config.GetConnectionString("Postgres");
         _auditKey = config.GetValue<string>("Hokm:AuditKeyBase64");
+        _actors = MatchActorOwnership.Configure(config, _connectionString);
+        _hints = _actors == null ? null : MatchActorValkeyHints.Configure(config);
+        if (_actors != null && string.IsNullOrWhiteSpace(_auditKey))
+            throw new InvalidOperationException("Match actor audit key is required.");
+        if (_actors != null) return; // Startup recovery runs off the request path.
         if (string.IsNullOrEmpty(_connectionString) || string.IsNullOrEmpty(_auditKey)) return;
         foreach (var mode in new[] { "free", "practice" })
         {
@@ -707,8 +746,7 @@ public sealed class RoomDirectory
                 catch (Exception e)
                 {
                     // Fail closed per room. Never reveal proof/hand/seed in diagnostics.
-                    logger?.LogWarning("Room recovery quarantined {RoomId}: {ErrorType}",
-                        checkpoint.MatchId, e.GetType().Name);
+                    logger?.LogWarning("Room recovery quarantined {ErrorType}", e.GetType().Name);
                 }
             }
         }
@@ -725,6 +763,16 @@ public sealed class RoomDirectory
     public GameRoom Create(Guid owner, string mode, bool requireCut = false, int? practiceDifficulty = null)
     {
         GameRoom.ResolvePracticeDifficulty(mode, practiceDifficulty);
+        if (_actors == null) return CreateLocal(owner, mode, requireCut, practiceDifficulty);
+        lock (_actorAdmission)
+        {
+            if (_rooms.Count >= _actors.MaxRooms) throw new CutCommandException("match_actor_capacity", 503);
+            return CreateLocal(owner, mode, requireCut, practiceDifficulty);
+        }
+    }
+
+    private GameRoom CreateLocal(Guid owner, string mode, bool requireCut, int? practiceDifficulty)
+    {
         if (string.IsNullOrEmpty(_connectionString) || string.IsNullOrEmpty(_auditKey))
             throw new InvalidOperationException("Room creation requires PostgreSQL and Hokm:AuditKeyBase64");
         var id = Guid.NewGuid();
@@ -732,12 +780,79 @@ public sealed class RoomDirectory
         var code = id.ToString("N")[..8].ToUpperInvariant();
         // Capture once at match creation. Later configuration/default changes cannot alter an active match.
         var room = new GameRoom(id, code, mode, owner, _turnSeconds, _rulesetVersion,
-            eventStore: new PostgresMatchStore(_connectionString, _auditKey, mode), requireCut: requireCut,
+            eventStore: new PostgresMatchStore(_actors?.Database ?? _connectionString, _auditKey, mode,
+                _actors?.Bind(id, allowNew: true)), requireCut: requireCut,
             practiceDifficulty: practiceDifficulty);
         if (!_rooms.TryAdd(id, room)) throw new InvalidOperationException("Failed to register room");
-        _codes[code] = id;
+        if (_actors != null && !_codes.TryAdd(code, id))
+        {
+            _rooms.TryRemove(id, out _);
+            room.DisconnectActorSockets();
+            throw new CutCommandException("match_actor_invite_conflict", 503);
+        }
+        if (_actors == null) _codes[code] = id;
         return room;
     }
+
+    internal async Task RecoverActorBatchAsync(ILogger logger, CancellationToken ct)
+    {
+        if (_actors == null || _auditKey == null) return;
+        Guid? hint = _hints == null ? null : await _hints.PollAsync(_actors.WorkerId, ct);
+        foreach (var candidate in await _actors.CandidatesAsync(hint, ct))
+        {
+            ct.ThrowIfCancellationRequested();
+            lock (_actorAdmission)
+            {
+                if (_rooms.Count >= _actors.MaxRooms) break;
+                if (_rooms.ContainsKey(candidate.MatchId)) continue;
+                var fence = _actors.Bind(candidate.MatchId, allowNew: false);
+                if (!fence.TryClaimExisting(candidate.Mode)) continue;
+                var store = new PostgresMatchStore(_actors.Database, _auditKey, candidate.Mode, fence);
+                try
+                {
+                    var recovered = store.LoadRecovery(candidate.MatchId);
+                    if (!recovered.HasValue) { fence.DeferRecovery(); continue; }
+                    var (current, loadedBundle, pending) = recovered.Value;
+                    using var bundle = loadedBundle;
+                    var room = GameRoom.RestoreConsistent(current, bundle, store, _turnSeconds, pending);
+                    if (!fence.CanServe || _codes.ContainsKey(room.Code))
+                    {
+                        room.DisconnectActorSockets();
+                        fence.DeferRecovery();
+                        continue;
+                    }
+                    _rooms[room.Id] = room;
+                    _codes[room.Code] = room.Id;
+                }
+                catch (GameRuleException)
+                {
+                    fence.DeferRecovery();
+                    logger.LogWarning("Match actor recovery rejected replay or checkpoint");
+                }
+                catch (System.Security.Cryptography.CryptographicException)
+                {
+                    fence.DeferRecovery();
+                    logger.LogWarning("Match actor recovery rejected sealed proof");
+                }
+            }
+        }
+    }
+
+    internal async Task RetireLocalActorAsync(GameRoom room, CancellationToken ct)
+    {
+        if (_actors == null) return;
+        lock (_actorAdmission)
+        {
+            if (!_rooms.TryRemove(new KeyValuePair<Guid, GameRoom>(room.Id, room))) return;
+            _codes.TryRemove(new KeyValuePair<string, Guid>(room.Code, room.Id));
+            room.DisconnectActorSockets();
+        }
+        if (_hints != null) await _hints.HintAsync(room.Id, ct);
+    }
+
+    internal Task PruneActorHistoryAsync(CancellationToken ct) =>
+        _actors?.PruneHistoryAsync(ct) ?? Task.CompletedTask;
+
     public GameRoom Get(Guid id) => _rooms.TryGetValue(id, out var value) ? value : throw new KeyNotFoundException("Room missing");
     public GameRoom GetByCode(string code) => _codes.TryGetValue(code, out var id) ? Get(id) : throw new KeyNotFoundException("Room code missing");
     public IEnumerable<GameRoom> ActiveRooms() => _rooms.Values;
@@ -745,12 +860,55 @@ public sealed class RoomDirectory
 
 public sealed class MatchTicker(RoomDirectory directory, ILogger<MatchTicker> logger) : BackgroundService
 {
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) => directory.UsesFencedActors
+        ? Task.WhenAll(RunTicksAsync(stoppingToken), RecoverActorsAsync(stoppingToken))
+        : RunTicksAsync(stoppingToken);
+
+    private async Task RunTicksAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(300));
         while (await timer.WaitForNextTickAsync(stoppingToken))
-            foreach (var room in directory.ActiveRooms())
-                try { if (room.Tick()) await room.BroadcastAsync(stoppingToken); }
-                catch (Exception e) { logger.LogError(e, "Room tick failed: {RoomId}", room.Id); }
+        {
+            if (!directory.UsesFencedActors)
+                foreach (var room in directory.ActiveRooms()) await TickOneAsync(room, stoppingToken);
+            else
+                await Parallel.ForEachAsync(directory.ActiveRooms(), new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = directory.TickConcurrency,
+                    CancellationToken = stoppingToken
+                }, TickOneAsync);
+        }
+    }
+
+    private async ValueTask TickOneAsync(GameRoom room, CancellationToken ct)
+    {
+        try
+        {
+            if (!room.MaintainActorLease()) { await directory.RetireLocalActorAsync(room, ct); return; }
+            if (room.Tick()) await room.BroadcastAsync(ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception e) { logger.LogWarning("Room tick failed {ErrorType}", e.GetType().Name); }
+    }
+
+    private async Task RecoverActorsAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+        long lastPrune = 0;
+        do
+        {
+            try
+            {
+                await directory.RecoverActorBatchAsync(logger, ct);
+                if (lastPrune == 0 || System.Diagnostics.Stopwatch.GetElapsedTime(lastPrune) >= TimeSpan.FromMinutes(1))
+                {
+                    await directory.PruneActorHistoryAsync(ct);
+                    lastPrune = System.Diagnostics.Stopwatch.GetTimestamp();
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception e) { logger.LogWarning("Match actor maintenance failed {ErrorType}", e.GetType().Name); }
+        }
+        while (await timer.WaitForNextTickAsync(ct));
     }
 }

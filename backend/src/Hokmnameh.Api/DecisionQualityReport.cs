@@ -1,19 +1,24 @@
 using System.Security.Cryptography;
+using System.Text.Json.Serialization;
 using Hokmnameh.Core;
 
 namespace Hokmnameh.Api;
 
 internal enum DecisionQualityHorizon { Round, Match }
+internal enum DecisionCoachTip { OnlyLegalCard = 1, OpeningLead, FollowSuit, VoidInSuit, ChooseTrump }
 internal readonly record struct DecisionOptionQuality(int Ordinal, bool Chosen, bool Best, DecisionInterval WinRate);
+internal sealed record DecisionCoachChoice(int SelectedValue, int ModelBestValue, DecisionCoachTip Tip);
 
 internal sealed record DecisionQualityEntry(long BeforeSequence, int Round, DecisionKindV1 Kind,
     DecisionQualityHorizon Horizon, string Model, int Samples, IReadOnlyList<DecisionOptionQuality> Options,
-    DecisionInterval Headroom, DecisionPolicyEvidence Sensitivity);
+    DecisionInterval Headroom, DecisionPolicyEvidence Sensitivity,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DecisionCoachChoice? Coach = null);
 internal sealed record DecisionQualityMatchReport(string Model, long FinalSequence,
     int Observed, int Inspected, IReadOnlyList<DecisionQualityEntry> Decisions);
 
 // For the finished-match worker, after its account/seat and pinned-replay
-// checks. Only estimates and local option ordinals cross this boundary.
+// checks. Only estimates and local option ordinals cross this boundary by
+// default. Coach v3 additionally labels two validated own-seat choices.
 internal static class DecisionQualityReport
 {
     internal const string Version = "decision-quality-paired-v1";
@@ -21,7 +26,7 @@ internal static class DecisionQualityReport
     // The durable worker obtains its lease through the original-seat ACL.
     // It passes only the sealed replay for that exact match and event cursor.
     internal static DecisionQualityMatchReport? EvaluateFinished(DecisionReviewKey authorizedKey,
-        Func<Guid, long, ReplayBundleV1> loadPinned, CancellationToken cancellation = default)
+        Func<Guid, long, ReplayBundleV1> loadPinned, CancellationToken cancellation = default, bool includeCoach = false)
     {
         ArgumentNullException.ThrowIfNull(loadPinned);
         cancellation.ThrowIfCancellationRequested();
@@ -49,7 +54,7 @@ internal static class DecisionQualityReport
             .OrderBy(decision => decision.Observation.BeforeSequence).ToArray();
         var entries = new List<DecisionQualityEntry>(selected.Length);
         foreach (var decision in selected)
-            if (Evaluate(decision, cancellation) is { } entry) entries.Add(entry);
+            if (Evaluate(decision, cancellation, includeCoach) is { } entry) entries.Add(entry);
         cancellation.ThrowIfCancellationRequested();
         return new(Version, authorizedKey.FinalSequence, decisions.Count, selected.Length, entries.AsReadOnly());
     }
@@ -61,7 +66,8 @@ internal static class DecisionQualityReport
         for (int i = 0; i < inspect; i++) yield return sameKind[i * sameKind.Length / inspect];
     }
 
-    internal static DecisionQualityEntry? Evaluate(ReviewedDecisionV2 decision, CancellationToken cancellation = default)
+    internal static DecisionQualityEntry? Evaluate(ReviewedDecisionV2 decision, CancellationToken cancellation = default,
+        bool includeCoach = false)
     {
         cancellation.ThrowIfCancellationRequested();
         var view = decision.Observation;
@@ -72,8 +78,12 @@ internal static class DecisionQualityReport
         {
             var options = card.Options.Select((option, i) => new DecisionOptionQuality(i, option.Card == card.ChosenCard,
                 option.Card == card.BestCard, new(option.Estimate, option.Lower, option.Upper))).ToArray();
+            DecisionCoachChoice? coach = includeCoach
+                ? new(card.ChosenCard, card.BestCard, CardTip(view))
+                : null;
             return new(view.BeforeSequence, view.Round, view.Kind, DecisionQualityHorizon.Round, card.Model,
-                card.Samples, Array.AsReadOnly(options), new(card.EstimatedRegret, card.RegretLower, card.RegretUpper), cardEvidence);
+                card.Samples, Array.AsReadOnly(options), new(card.EstimatedRegret, card.RegretLower, card.RegretUpper),
+                cardEvidence, coach);
         }
 
         if (view.Kind == DecisionKindV1.SelectTrump &&
@@ -81,10 +91,24 @@ internal static class DecisionQualityReport
         {
             var options = trump.Options.Select((option, i) => new DecisionOptionQuality(i, option.Trump == trump.ChosenTrump,
                 option.Trump == trump.BestTrump, new(option.Estimate, option.Lower, option.Upper))).ToArray();
+            DecisionCoachChoice? coach = includeCoach
+                ? new(trump.ChosenTrump, trump.BestTrump, DecisionCoachTip.ChooseTrump)
+                : null;
             return new(view.BeforeSequence, view.Round, view.Kind, DecisionQualityHorizon.Match, trump.Model,
-                trump.Samples, Array.AsReadOnly(options), trump.Headroom, trumpEvidence);
+                trump.Samples, Array.AsReadOnly(options), trump.Headroom, trumpEvidence, coach);
         }
 
         return null;
+    }
+
+    private static DecisionCoachTip CardTip(DecisionObservationV2 view)
+    {
+        if (view.LegalChoices.Count == 1) return DecisionCoachTip.OnlyLegalCard;
+        int partialTrickSize = view.EarlierRoundPlays.Count % 4;
+        if (partialTrickSize == 0) return DecisionCoachTip.OpeningLead;
+        var led = view.EarlierRoundPlays[view.EarlierRoundPlays.Count - partialTrickSize].Card;
+        int suit = HokmGame.SuitOf(led);
+        return view.Hand.Any(card => HokmGame.SuitOf(card) == suit)
+            ? DecisionCoachTip.FollowSuit : DecisionCoachTip.VoidInSuit;
     }
 }

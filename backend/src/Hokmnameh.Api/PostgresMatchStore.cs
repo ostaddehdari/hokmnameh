@@ -14,8 +14,12 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
     private readonly string _connectionString;
     private readonly byte[] _key;
     private readonly string _mode;
+    internal MatchActorFence? ActorFence { get; }
 
     public PostgresMatchStore(string connectionString, string keyBase64, string mode)
+        : this(connectionString, keyBase64, mode, null) { }
+
+    internal PostgresMatchStore(string connectionString, string keyBase64, string mode, MatchActorFence? actorFence)
     {
         if (string.IsNullOrWhiteSpace(connectionString)) throw new ArgumentException("PostgreSQL required");
         byte[] key;
@@ -24,6 +28,7 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
         if (key.Length != 32) throw new ArgumentException("Audit encryption key must be 32 bytes");
         if (mode != "free" && mode != "practice") throw new ArgumentException("Invalid mode");
         _connectionString = connectionString; _key = key; _mode = mode;
+        ActorFence = actorFence;
     }
 
     // Validate the V1 envelope before opening an encrypted record. Keep the
@@ -60,6 +65,7 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
         using var c = new NpgsqlConnection(_connectionString);
         c.Open();
         using var tx = c.BeginTransaction();
+        bool created;
         using (var match = new NpgsqlCommand("""
             INSERT INTO recorded_matches(id,ruleset_version,game_mode,started_at)
             VALUES (@match,@ruleset,@mode,now()) ON CONFLICT(id) DO NOTHING
@@ -68,7 +74,7 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
             match.Parameters.AddWithValue("match", roomId);
             match.Parameters.AddWithValue("ruleset", rulesetVersion);
             match.Parameters.AddWithValue("mode", _mode);
-            match.ExecuteNonQuery();
+            created = match.ExecuteNonQuery() == 1;
         }
         using (var guard = new NpgsqlCommand("""
             SELECT id FROM recorded_matches WHERE id=@match AND game_mode=@mode AND ruleset_version=@ruleset FOR UPDATE
@@ -79,6 +85,7 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
             guard.Parameters.AddWithValue("ruleset", rulesetVersion);
             if (guard.ExecuteScalar() == null) throw new GameRuleException("Invalid durable match identity");
         }
+        ActorFence?.AuthorizeWrite(c, tx, roomId, initializing: created && seat == 0);
         using (var participant = new NpgsqlCommand("""
             INSERT INTO match_participants(match_id,account_id,seat) VALUES (@match,@account,@seat)
             ON CONFLICT(match_id,seat) DO UPDATE SET account_id=EXCLUDED.account_id
@@ -117,6 +124,7 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
             if (guard.ExecuteScalar() is not long version || version != checkpoint.StateVersion)
                 throw new GameRuleException("Stale durable room checkpoint");
         }
+        ActorFence?.AuthorizeWrite(c, tx, checkpoint.MatchId);
         SaveCheckpoint(c, tx, checkpoint, pendingCut);
         tx.Commit();
     }
@@ -362,6 +370,7 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
                 command.Sequence != command.StateVersion + 1)
                 throw new GameRuleException("Stale or missing durable match version");
         }
+        ActorFence?.AuthorizeWrite(connection, tx, roomId);
         var chainState = PrepareChain(connection, tx, roomId, command.StateVersion);
         DateTimeOffset committedTimestamp;
         using (var insert = new NpgsqlCommand("""

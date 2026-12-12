@@ -149,6 +149,7 @@ builder.Services.AddDecisionReports(builder.Configuration);
 var app = builder.Build();
 app.Services.GetRequiredService<AdminPortal>().Map(app);
 app.UseForwardedHeaders();
+app.UseHokmOperationalTelemetry();
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });
 app.UseRateLimiter();
 if (app.Configuration.GetValue<bool>("Hokm:EnableSwagger"))

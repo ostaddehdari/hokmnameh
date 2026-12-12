@@ -11,8 +11,8 @@ internal readonly record struct DecisionReportCandidate(DecisionReviewKey Key, G
 internal readonly record struct DecisionReportLease(Guid Id, Guid Token, DecisionReviewKey Key, string Mode);
 internal enum DecisionReportAdmission { Accepted, Exists, Unavailable, Busy }
 
-// The report shape is allowlisted. Raw observations are only created in the
-// existing authority replay, and never enter a job, result, response or log.
+// The report shape is allowlisted. Full observations exist only during the
+// authority replay. Coach v3 persists only the member's two validated choices.
 internal sealed record SeatDecisionReport(string ModelVersion, string ObservationVersion, string Status,
     DateTimeOffset ExpiresAt, int? Observed, int? Inspected, IReadOnlyList<DecisionReviewSummary>? Summaries);
 
@@ -20,6 +20,7 @@ internal sealed class DecisionReportStore(string connectionString, string modelV
 {
     internal const string Model = "classic-seat-baseline-report-v1";
     internal const string QualityModel = "classic-seat-quality-report-v2";
+    internal const string CoachModel = "classic-seat-coach-report-v3";
     internal const int SequenceBudget = 2048;
     internal const int DecisionBudget = 8;
     private const int Capacity = 32;
@@ -294,14 +295,14 @@ internal sealed class DecisionReportStore(string connectionString, string modelV
                 !Probability(row.ChosenLower) || !Probability(row.ChosenUpper) ||
                 row.ChosenLower > row.ChosenEstimate || row.ChosenUpper < row.ChosenEstimate ||
                 row.BestEstimate < row.ChosenEstimate ||
-                (modelVersion == QualityModel ? !ValidQuality(row) : row.Quality is not null))
+                (modelVersion is QualityModel or CoachModel ? !ValidQuality(row) : row.Quality is not null))
                 return false;
             previous = row.BeforeSequence;
         }
         return true;
     }
 
-    private static bool ValidQuality(DecisionReviewSummary row)
+    private bool ValidQuality(DecisionReviewSummary row)
     {
         var item = row.Quality;
         if (item is null || item.BeforeSequence != row.BeforeSequence || item.Round != row.Round ||
@@ -313,7 +314,7 @@ internal sealed class DecisionReportStore(string connectionString, string modelV
                 : item.Horizon != DecisionQualityHorizon.Round)
             return false;
 
-        int chosenCount = 0, bestCount = 0;
+        int chosenOrdinal = -1, bestOrdinal = -1;
         for (int i = 0; i < item.Options.Count; i++)
         {
             var option = item.Options[i];
@@ -322,21 +323,46 @@ internal sealed class DecisionReportStore(string connectionString, string modelV
                 return false;
             if (option.Chosen)
             {
-                chosenCount++;
+                if (chosenOrdinal >= 0) return false;
+                chosenOrdinal = option.Ordinal;
                 if (option.WinRate != new DecisionInterval(row.ChosenEstimate, row.ChosenLower, row.ChosenUpper))
                     return false;
             }
             if (option.Best)
             {
-                bestCount++;
+                if (bestOrdinal >= 0) return false;
+                bestOrdinal = option.Ordinal;
                 if (option.WinRate.Estimate != row.BestEstimate) return false;
             }
         }
-        return chosenCount == 1 && bestCount == 1 && InRange(item.Headroom, 0, 1) &&
+        return chosenOrdinal >= 0 && bestOrdinal >= 0 &&
+            (modelVersion == CoachModel
+                ? ValidCoach(item, chosenOrdinal, bestOrdinal)
+                : item.Coach is null) &&
+            InRange(item.Headroom, 0, 1) &&
             Math.Abs(item.Headroom.Estimate - (row.BestEstimate - row.ChosenEstimate)) <= 1e-12 &&
             InRange(item.Sensitivity.HiddenDealVariation, 0, 0.5) &&
             InRange(item.Sensitivity.OwnContinuationDelta, -1, 1) &&
             InRange(item.Sensitivity.PartnerContinuationDelta, -1, 1);
+    }
+
+    private static bool ValidCoach(DecisionQualityEntry item, int chosenOrdinal, int bestOrdinal)
+    {
+        if (item.Coach is not { } coach) return false;
+        if (item.Kind == DecisionKindV1.SelectTrump)
+            return coach.Tip == DecisionCoachTip.ChooseTrump &&
+                coach.SelectedValue == chosenOrdinal && coach.ModelBestValue == bestOrdinal;
+        if (coach.SelectedValue is < 0 or >= 52 || coach.ModelBestValue is < 0 or >= 52 ||
+            coach.SelectedValue.CompareTo(coach.ModelBestValue) != chosenOrdinal.CompareTo(bestOrdinal))
+            return false;
+        return coach.Tip switch
+        {
+            DecisionCoachTip.OnlyLegalCard => item.Options.Count == 1,
+            DecisionCoachTip.OpeningLead or DecisionCoachTip.VoidInSuit => item.Options.Count > 1,
+            DecisionCoachTip.FollowSuit => item.Options.Count > 1 &&
+                HokmGame.SuitOf(coach.SelectedValue) == HokmGame.SuitOf(coach.ModelBestValue),
+            _ => false
+        };
     }
 
     private static bool InRange(DecisionInterval interval, double min, double max) =>

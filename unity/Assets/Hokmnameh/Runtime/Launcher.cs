@@ -414,6 +414,7 @@ namespace Hokmnameh.Unity
         {
             _host?.Dispose(); _client?.Dispose(); _online?.Stop();
             _matchTable.ReleasePresentation();
+            _coachCardFace.Release();
             ClearLanAddressQr();
             Screen.sleepTimeout = SleepTimeout.SystemSetting;
         }
@@ -425,6 +426,7 @@ namespace Hokmnameh.Unity
             {
                 _presentationWasPaused = true;
                 _matchTable.SuppressMotion();
+                _online?.ResetDecisionCoach();
                 return;
             }
             if (!_presentationWasPaused) return;
@@ -584,6 +586,7 @@ namespace Hokmnameh.Unity
                     if (snapshot.phase == (int)GamePhase.Finished && room?.mode == "free" &&
                         room.phase == (int)GamePhase.Finished && !_online.AwaitingRoomState)
                         DrawFinishedResultReactions(room.id);
+                    if (_online.CanOpenDecisionCoach) DrawFinishedDecisionCoach();
                     DrawOnlineControls(showClock: false);
                 }
                 GUILayout.EndScrollView();
