@@ -166,3 +166,13 @@ An approved feature gate enables participant-only
 the fixed match/seat skin IDs. Only trusted server-side render attestations
 can create exposure receipts. The [work contract](stages/S10_W02_SPONSORED_SKINS.md)
 describes setup, client fallback and accounting.
+
+### Sponsored tournament operations (S10-W03)
+
+After the tournament gate is activated, `/hokmnameh/sponsorship-ops` hosts the
+Persian operator panel. It uses the existing phone OTP and keeps the bearer in
+page memory. The server verifies a disjoint operator, reviewer or attestor
+assignment before returning any operational data. The panel shows calendar,
+budget, allocation, publication and enrollment counts, and only offers the
+actions for the current role. The API, revision rules, free admission and
+prize controls are described in the [work contract](stages/S10_W03_SPONSORED_TOURNAMENTS.md).

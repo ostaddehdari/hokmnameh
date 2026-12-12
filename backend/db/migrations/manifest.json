@@ -126,6 +126,11 @@
       "version": "025_sponsored_skin_receipts",
       "file": "025_sponsored_skin_receipts.sql",
       "sha256": "df7b3de774e4bc076858e0d8c111f0c45f6e8c978f677dfd9a4452601c262ecf"
+    },
+    {
+      "version": "026_sponsored_tournaments",
+      "file": "026_sponsored_tournaments.sql",
+      "sha256": "a2061bdd2faf19f2cb8895ac25b4a46b97e77ef483e4a0f4756c639a38259532"
     }
   ]
 }

@@ -161,6 +161,8 @@ if (app.Configuration.GetValue<bool>("Hokm:EnableSwagger"))
 }
 var api = app.MapGroup("/hokmnameh");
 api.MapSponsoredSkinPresentation(app.Configuration);
+if (api.MapSponsoredTournaments(app.Configuration))
+    api.MapSponsorshipOperatorPage();
 using var landingStream = typeof(AuthService).Assembly.GetManifestResourceStream("Hokmnameh.Api.Landing")
     ?? throw new InvalidOperationException("Landing resource missing from API image");
 using var landingReader = new StreamReader(landingStream);

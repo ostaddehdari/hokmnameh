@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>مدیریت اسپانسرینگ | حکمنامه</title>
+  <link rel="stylesheet" href="/hokmnameh/sponsorship-ops.css">
+  <script src="/hokmnameh/sponsorship-ops.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <p class="product">حکمنامه</p>
+        <h1>مدیریت اسپانسرینگ</h1>
+      </div>
+      <div class="actions" id="session-actions" hidden>
+        <p id="role" class="role"></p>
+        <button id="refresh" type="button" class="secondary">به‌روزرسانی</button>
+        <button id="logout" type="button" class="secondary">خروج</button>
+      </div>
+    </header>
+    <p id="status" role="status" aria-live="polite"></p>
+    <section id="sign-in" class="card narrow">
+      <h2>ورود کارکنان</h2>
+      <form id="request-otp">
+        <label>شماره همراه حساب کاری<input name="phone" type="tel" autocomplete="tel" dir="ltr" required maxlength="20"></label>
+        <button>دریافت کد</button>
+      </form>
+      <form id="verify-otp" hidden>
+        <label>کد پیامک<input name="code" inputmode="numeric" autocomplete="one-time-code" dir="ltr" required maxlength="6"></label>
+        <button>ورود</button>
+      </form>
+    </section>
+    <div id="operator" hidden>
+      <section class="card">
+        <h2>کمپین‌ها</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>کمپین</th><th>نسخه</th><th>بازه</th><th>بودجه</th><th>تخصیص‌یافته</th><th>انتشار</th><th>ثبت‌نام</th></tr></thead>
+            <tbody id="campaigns"></tbody>
+          </table>
+        </div>
+      </section>
+      <section class="card">
+        <h2>تورنمنت‌ها</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>تورنمنت</th><th>نسخه</th><th>حوزهٔ حقوقی</th><th>زمان برگزاری</th><th>ثبت‌نام / ظرفیت</th><th>بودجه</th><th>وضعیت</th></tr></thead>
+            <tbody id="tournaments"></tbody>
+          </table>
+        </div>
+      </section>
+      <section class="card">
+        <h2>عملیات</h2>
+        <form id="operate">
+          <label>عملیات
+            <select id="operation" name="operation">
+              <option value="campaign">ثبت پیش‌نویس کمپین</option>
+              <option value="approve">تأیید کمپین</option>
+              <option value="tournament">ثبت پیش‌نویس تورنمنت</option>
+              <option value="review">ثبت نظر حقوقی</option>
+              <option value="publish">انتشار تورنمنت</option>
+              <option value="withdraw">لغو انتشار تورنمنت</option>
+              <option value="eligibility">ثبت احراز شرایط بازیکن</option>
+            </select>
+          </label>
+          <div id="operation-fields" class="fields"></div>
+          <p class="help">زمان ورودی بر اساس ساعت دستگاه است. مبلغ‌ها را به کوچک‌ترین واحد ارز ثبت کنید.</p>
+          <button type="submit">ثبت عملیات</button>
+        </form>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

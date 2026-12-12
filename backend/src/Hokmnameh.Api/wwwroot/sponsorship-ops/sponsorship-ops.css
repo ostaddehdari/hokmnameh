@@ -1,0 +1,38 @@
+:root {
+  color-scheme: light;
+  font-family: Tahoma, Arial, sans-serif;
+  color: #17273a;
+  background: #edf2f5;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+main { width: min(1120px, 100% - 32px); margin: 28px auto 52px; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+h1 { margin: 0 0 14px; font-size: clamp(1.35rem, 3vw, 2rem); }
+h2 { font-size: 1.04rem; margin: 0 0 16px; }
+.product { color: #285d56; font-weight: bold; margin: 0 0 6px; }
+.card { background: white; border: 1px solid #d6e1e6; border-radius: 12px; padding: 18px; margin: 0 0 16px; }
+.narrow { max-width: 430px; }
+label { display: grid; gap: 7px; color: #30455a; font-size: .88rem; }
+input, select, button { font: inherit; border-radius: 7px; padding: 9px 11px; }
+input, select { width: 100%; background: #fff; color: #17273a; border: 1px solid #9cadb8; }
+button { border: 1px solid #1d5e54; background: #226e62; color: white; cursor: pointer; min-height: 38px; }
+button.secondary { background: white; color: #1d5e54; }
+button:disabled { opacity: .55; cursor: wait; }
+:focus-visible { outline: 3px solid #b87517; outline-offset: 3px; }
+form { display: grid; gap: 14px; }
+form > button { justify-self: start; }
+form + form { margin-top: 16px; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.role { align-self: center; margin: 0 0 0 6px; color: #285d56; font-size: .88rem; }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; text-align: start; font-size: .86rem; }
+th, td { padding: 10px 8px; border-bottom: 1px solid #e4ebee; text-align: start; white-space: nowrap; }
+th { background: #f0f5f6; }
+td small { display: block; margin-top: 5px; font: .74rem monospace; color: #4a6575; direction: ltr; text-align: start; }
+.help { color: #4a6575; font-size: .83rem; margin: 0; }
+#status { min-height: 1.35em; margin: 4px 0 12px; color: #285d56; }
+#status.error { color: #a33324; }
+@media (max-width: 590px) { header { align-items: start; flex-direction: column; } main { margin-top: 18px; } }
