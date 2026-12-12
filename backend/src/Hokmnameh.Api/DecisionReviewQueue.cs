@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using System.Threading.Channels;
 using Hokmnameh.Core;
 
@@ -11,7 +12,8 @@ internal enum ReviewOutcome { Evaluated, NotVerified }
 
 internal readonly record struct DecisionReviewSummary(long BeforeSequence, int Round,
     DecisionKindV1 Kind, string Model, int Samples, double ChosenEstimate, double BestEstimate,
-    double ChosenLower, double ChosenUpper);
+    double ChosenLower, double ChosenUpper,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DecisionQualityEntry? Quality = null);
 
 internal sealed record DecisionReviewResult(DecisionReviewKey Key, ReviewOutcome Outcome,
     int Observed, int Inspected, IReadOnlyList<DecisionReviewSummary> Summaries);
@@ -72,7 +74,7 @@ internal sealed class DecisionReviewQueue
             var key = await _pending.Reader.ReadAsync(cancellation).ConfigureAwait(false);
             try
             {
-                return await Task.Run(() => Evaluate(key, loadPinned, cancellation), cancellation).ConfigureAwait(false);
+                return await Task.Run(() => Evaluate(key, loadPinned, _decisionBudget, cancellation), cancellation).ConfigureAwait(false);
             }
             finally
             {
@@ -82,9 +84,10 @@ internal sealed class DecisionReviewQueue
         finally { _worker.Release(); }
     }
 
-    private DecisionReviewResult Evaluate(DecisionReviewKey key,
-        Func<Guid, long, ReplayBundleV1> loadPinned, CancellationToken cancellation)
+    internal static DecisionReviewResult Evaluate(DecisionReviewKey key,
+        Func<Guid, long, ReplayBundleV1> loadPinned, int decisionBudget, CancellationToken cancellation)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(decisionBudget);
         IReadOnlyList<ReviewedDecisionV2> decisions;
         try
         {
@@ -98,7 +101,7 @@ internal sealed class DecisionReviewQueue
         }
         catch (GameRuleException) { return NotVerified(key); }
 
-        int inspected = Math.Min(decisions.Count, _decisionBudget);
+        int inspected = Math.Min(decisions.Count, decisionBudget);
         var summaries = new List<DecisionReviewSummary>(inspected);
         for (int i = 0; i < inspected; i++)
         {
@@ -110,14 +113,16 @@ internal sealed class DecisionReviewQueue
                 var chosen = cards.Options.First(x => x.Card == cards.ChosenCard);
                 var best = cards.Options.First(x => x.Card == cards.BestCard);
                 summaries.Add(new(view.BeforeSequence, view.Round, view.Kind, cards.Model, cards.Samples,
-                    chosen.Estimate, best.Estimate, chosen.Lower, chosen.Upper));
+                    chosen.Estimate, best.Estimate, Math.Min(chosen.Lower, chosen.Estimate),
+                    Math.Max(chosen.Upper, chosen.Estimate)));
             }
             else if (TrumpDecisionBaseline.Evaluate(decision) is { } trumps)
             {
                 var chosen = trumps.Options.First(x => x.Trump == trumps.ChosenTrump);
                 var best = trumps.Options.First(x => x.Trump == trumps.BestTrump);
                 summaries.Add(new(view.BeforeSequence, view.Round, view.Kind, trumps.Model, trumps.Samples,
-                    chosen.Estimate, best.Estimate, chosen.Lower, chosen.Upper));
+                    chosen.Estimate, best.Estimate, Math.Min(chosen.Lower, chosen.Estimate),
+                    Math.Max(chosen.Upper, chosen.Estimate)));
             }
         }
 

@@ -42,6 +42,7 @@ namespace Hokmnameh.Unity
         private bool _confirmCloseLanTable;
         private bool? _nextLanClosePrompt;
         private OnlineClient _online;
+        [SerializeField] private SponsoredSkinCatalog sponsoredSkinCatalog;
         private readonly OnlineSessionMemory _onlineSession = new OnlineSessionMemory();
         private string _onlineUrl = "https://srun.ir/hokmnameh";
         private bool _phoneDemo;
@@ -1403,8 +1404,11 @@ namespace Hokmnameh.Unity
             }
             bool canAct = online ? _online?.CanTakeTurn == true : _mode != Mode.Client || _client?.CanAct == true;
             if (online) DrawOnlineClock();
+            var sponsor = online && authorityFresh && sponsoredSkinCatalog != null
+                ? _online?.SponsorPresentation(sponsoredSkinCatalog) : null;
             _matchTable.Draw(s, canAct, _mode == Mode.Practice, _lobby?.UsesPersian == true, authorityFresh, _cardSkins.Back, _tableFelt.Current, _title, frame, DoTrump, DoPlay,
-                () => QueuePracticeExit(PracticeExit.Rematch), () => QueuePracticeExit(PracticeExit.Academy));
+                () => QueuePracticeExit(PracticeExit.Rematch), () => QueuePracticeExit(PracticeExit.Academy), sponsor,
+                !_cardSkins.HasCustomBack && _tableFelt.Current == TableFeltTheme.Green);
         }
         private void DoTrump(int suit)
         {

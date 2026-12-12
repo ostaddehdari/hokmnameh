@@ -4,7 +4,8 @@ namespace Hokmnameh.Api;
 
 internal readonly record struct CardRoundEstimate(int Card, double Estimate, double Lower, double Upper);
 internal sealed record CardDecisionBaselineResult(string Model, int Samples, int ChosenCard, int BestCard,
-    IReadOnlyList<CardRoundEstimate> Options, double EstimatedRegret, double RegretLower, double RegretUpper);
+    IReadOnlyList<CardRoundEstimate> Options, double EstimatedRegret, double RegretLower, double RegretUpper,
+    DecisionPolicyEvidence? Sensitivity);
 
 // Internal post-match research model. Guessed hands never leave this class.
 // The model scores a single ROUND with a fixed, seat-local rollout policy; it
@@ -17,8 +18,10 @@ internal static class CardDecisionBaseline
     private const int SampleCount = 128;
     internal const string Version = "classic-round-uniform-low-rank-v1";
 
-    internal static CardDecisionBaselineResult? Evaluate(ReviewedDecisionV2 decision)
+    internal static CardDecisionBaselineResult? Evaluate(ReviewedDecisionV2 decision,
+        CancellationToken cancellation = default, bool includeSensitivity = false)
     {
+        cancellation.ThrowIfCancellationRequested();
         var view = decision.Observation;
         if (view.Kind != DecisionKindV1.PlayCard || view.Trump is not int trump || trump is < 0 or >= Seats ||
             view.Seat is < 0 or >= Seats || view.Hakem is < 0 or >= Seats ||
@@ -71,13 +74,31 @@ internal static class CardDecisionBaseline
         // evidence, without deriving a seed from an actual match.
         var random = new Random(137035);
         var wins = new int[options.Length];
+        var paired = new PairedWinChanges[options.Length];
+        var ownPolicy = new PairedWinChanges();
+        var partnerPolicy = new PairedWinChanges();
+        int team = HokmGame.TeamOf(turn), partner = (turn + 2) % Seats;
         for (int sample = 0; sample < SampleCount; sample++)
         {
+            cancellation.ThrowIfCancellationRequested();
             var hands = deals.Draw(random);
             hands[turn].AddRange(view.Hand);
+            bool chosenWon = BaselineRound.Play(hands, trick, tricksWon, trump, turn, options[chosen]).WinnerTeam == team;
+            if (chosenWon) wins[chosen]++;
             for (int i = 0; i < options.Length; i++)
-                if (BaselineRound.Play(hands, trick, tricksWon, trump, turn, options[i]).WinnerTeam == HokmGame.TeamOf(turn))
-                    wins[i]++;
+            {
+                if (i == chosen) continue;
+                bool won = BaselineRound.Play(hands, trick, tricksWon, trump, turn, options[i]).WinnerTeam == team;
+                if (won) wins[i]++;
+                paired[i].Add(chosenWon, won);
+            }
+            if (includeSensitivity)
+            {
+                ownPolicy.Add(chosenWon,
+                    BaselineRound.Play(hands, trick, tricksWon, trump, turn, options[chosen], turn).WinnerTeam == team);
+                partnerPolicy.Add(chosenWon,
+                    BaselineRound.Play(hands, trick, tricksWon, trump, turn, options[chosen], partner).WinnerTeam == team);
+            }
         }
 
         int best = 0;
@@ -88,13 +109,11 @@ internal static class CardDecisionBaseline
             estimates[i] = Wilson(options[i], wins[i]);
         }
 
-        double regret = (wins[best] - wins[chosen]) / (double)SampleCount;
-        // The paired per-world differences lie in [-1, 1]. A simultaneous
-        // Hoeffding bound accounts for choosing the best after sampling.
-        double width = options.Length == 1 ? 0 :
-            Math.Sqrt(2 * Math.Log(2 * (options.Length - 1) / 0.05) / SampleCount);
-        return new(Version, SampleCount, options[chosen], options[best], Array.AsReadOnly(estimates), regret,
-            Math.Max(0, regret - width), Math.Min(1, regret + width));
+        var headroom = paired[best].Interval(SampleCount, options.Length - 1, nonNegative: true);
+        DecisionPolicyEvidence? evidence = includeSensitivity
+            ? PairedWinChanges.Evidence(wins[chosen], SampleCount, ownPolicy, partnerPolicy) : null;
+        return new(Version, SampleCount, options[chosen], options[best], Array.AsReadOnly(estimates),
+            headroom.Estimate, headroom.Lower, headroom.Upper, evidence);
     }
 
     private static CardRoundEstimate Wilson(int card, int wins)
@@ -161,17 +180,16 @@ internal static class BaselineRound
 {
     private const int Seats = 4;
     internal static (int WinnerTeam, int LosingTricks) Play(List<int>[] sampled, List<CardPlayed> partial,
-        int[] won, int trump, int seat, int? forcedCard = null)
+        int[] won, int trump, int seat, int? forcedCard = null, int? intermediateSeat = null)
     {
         var hands = sampled.Select(hand => new List<int>(hand)).ToArray();
         var trick = new List<CardPlayed>(partial);
         var score = (int[])won.Clone();
         while (true)
         {
-            // The policy only has this seat's hypothetical hand and public lead.
-            int card = forcedCard ?? ClassicRules.LegalCards(hands[seat],
-                trick.Count == 0 ? -1 : HokmGame.SuitOf(trick[0].card))
-                .MinBy(value => (HokmGame.RankOf(value), value));
+            // Both policies have only the acting seat's synthetic hand and
+            // public trick. The selected initial action is always kept fixed.
+            int card = forcedCard ?? Choose(hands[seat], trick, trump, seat, seat == intermediateSeat);
             forcedCard = null;
             hands[seat].Remove(card);
             trick.Add(new CardPlayed(seat, card));
@@ -184,6 +202,18 @@ internal static class BaselineRound
             }
             else seat = (seat + 1) % Seats;
         }
+    }
+
+    private static int Choose(List<int> hand, List<CardPlayed> trick, int trump, int seat, bool intermediate)
+    {
+        int lead = trick.Count == 0 ? -1 : HokmGame.SuitOf(trick[0].card);
+        if (intermediate)
+            return HokmBot.ChooseCard(new GameSnapshot
+            {
+                phase = (int)GamePhase.Playing, yourSeat = seat, trump = trump, ledSuit = lead,
+                hand = hand.ToArray(), trick = trick.ToArray()
+            }, HokmBot.Intermediate);
+        return ClassicRules.LegalCards(hand, lead).MinBy(value => (HokmGame.RankOf(value), value));
     }
 
     internal static (double Estimate, double Lower, double Upper) WinInterval(int wins, int samples)

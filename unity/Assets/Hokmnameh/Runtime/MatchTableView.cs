@@ -121,7 +121,8 @@ namespace Hokmnameh.Unity
 
         public void Draw(GameSnapshot view, bool canAct, bool offlinePractice, bool persian, bool authorityFresh, CardBackPalette back,
             TableFeltTheme feltTheme, GUIStyle heading,
-            SafeAreaFrame frame, Action<int> trump, Action<int> play, Action rematch, Action academy)
+            SafeAreaFrame frame, Action<int> trump, Action<int> play, Action rematch, Action academy,
+            SponsoredSkinPresentation sponsor = null, bool localSponsorAllowed = false)
         {
             InitStyles();
             if (persian && !_faRead) LoadPersianLabels();
@@ -163,7 +164,8 @@ namespace Hokmnameh.Unity
                 _deal.Observe(view.round, view.yourSeat, view.dealCursor, view.cutIndex, phase,
                     view.trick.Length != 0 || view.lastTrick.Length != 0, offlinePractice, visualNow);
             else _deal.SuppressMotion();
-            DrawSeats(GUILayoutUtility.GetRect(0f, 245f, GUILayout.ExpandWidth(true)), view, visualNow, persian, back, feltTheme);
+            DrawSeats(GUILayoutUtility.GetRect(0f, 245f, GUILayout.ExpandWidth(true)), view, visualNow, persian, back, feltTheme,
+                authorityFresh && !offlinePractice ? sponsor : null, localSponsorAllowed);
             DrawTrumpAndTricks(view, persian);
             if (view.trick.Length == 0 && view.lastTrick.Length > 0 && view.lastTrickWinner >= 0 && view.lastTrickWinner < 4)
             {
@@ -607,7 +609,7 @@ namespace Hokmnameh.Unity
         }
 
         private void DrawSeats(Rect table, GameSnapshot s, double visualNow, bool persian, CardBackPalette back,
-            TableFeltTheme feltTheme)
+            TableFeltTheme feltTheme, SponsoredSkinPresentation sponsor, bool localSponsorAllowed)
         {
             if (Event.current.type != EventType.Repaint || table.width < 10) return;
             // Cap the artwork at a readable width instead of stretching it in a landscape window.
@@ -623,11 +625,26 @@ namespace Hokmnameh.Unity
             float surfaceHeight = (table.height - 76f) * TableForeshortening;
             var surface = new Rect(table.x + 10, table.center.y - surfaceHeight * .5f,
                 table.width - 20, surfaceHeight);
-            if (surface.width > 0) GUI.DrawTexture(surface, _felt);
+            var localArtwork = localSponsorAllowed ? sponsor?.ForSeat(s.yourSeat) : null;
+            if (surface.width > 0)
+            {
+                GUI.DrawTexture(surface, _felt);
+                localArtwork?.DrawFeltMark(surface);
+            }
 
-            _deal.Draw(table, s.hakem, s.yourSeat, visualNow, persian, DrawDealLabel, back);
+            _deal.Draw(table, s.hakem, s.yourSeat, visualNow, persian, DrawDealLabel,
+                localArtwork?.WithMark(back) ?? back);
             bool showLast = s.trick.Length == 0 && s.lastTrick.Length > 0;
             var cards = showLast ? s.lastTrick : s.trick;
+            // Draw all branding first. Even where card bounds meet, no
+            // campaign pixels can ever be painted over a card or seat label.
+            if (sponsor != null && table.width >= 340f)
+            {
+                foreach (var played in cards)
+                    if ((!showLast || played.seat != s.lastTrickWinner) &&
+                        (played.seat != s.yourSeat || localSponsorAllowed))
+                        sponsor.ForSeat(played.seat)?.DrawOuterCardTrim(PlayedCardArea(table, played.seat, s.yourSeat));
+            }
             if (showLast)
             {
                 var label = new Rect(table.center.x - 78, table.center.y - 11, 156, 22);
@@ -659,15 +676,21 @@ namespace Hokmnameh.Unity
                 foreach (var played in cards)
                 {
                     if (played.seat != seat) continue;
-                    var place = position == 0 ? new Vector2(.50f, .72f) : position == 1 ? new Vector2(.29f, .50f) :
-                        position == 2 ? new Vector2(.50f, .32f) : new Vector2(.71f, .50f);
-                    Rect card = Centered(ProjectTablePoint(table, place), 66, 39);
+                    Rect card = PlayedCardArea(table, seat, s.yourSeat);
                     if (showLast && played.seat == s.lastTrickWinner)
                         Fill(new Rect(card.x - 3, card.y - 3, card.width + 6, card.height + 6), WinnerOutline);
                     Fill(card, CardPaper);
                     _face.Draw(card, played.card, _paper, _redPaper);
                 }
             }
+        }
+
+        private static Rect PlayedCardArea(Rect table, int seat, int viewer)
+        {
+            int position = (seat - viewer + 4) % 4;
+            var place = position == 0 ? new Vector2(.50f, .72f) : position == 1 ? new Vector2(.29f, .50f) :
+                position == 2 ? new Vector2(.50f, .32f) : new Vector2(.71f, .50f);
+            return Centered(ProjectTablePoint(table, place), 66, 39);
         }
 
         // One small cached texture gives the restrained, perspective felt edge. There is

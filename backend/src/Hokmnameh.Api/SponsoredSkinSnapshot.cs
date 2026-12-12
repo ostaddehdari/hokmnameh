@@ -45,7 +45,7 @@ internal sealed class SponsoredSkinSnapshot
             seen |= 1 << seat.Seat;
 
             if (!seat.IsHuman || seat.HasPersonalSkin || seat.ApprovedSkin is not { } skin) continue;
-            if (skin.CampaignId == Guid.Empty || string.IsNullOrWhiteSpace(skin.SkinId))
+            if (skin.CampaignId == Guid.Empty || !ValidSkinId(skin.SkinId))
                 throw new ArgumentException("A placement requires approved campaign and skin IDs.", nameof(seats));
             slots[seat.Seat] = new SponsoredSeatPlacement(seat.Seat, skin.CampaignId, skin.SkinId);
         }
@@ -61,7 +61,7 @@ internal sealed class SponsoredSkinSnapshot
 
     // Pure accounting decision, not a delivery counter or billable event.
     // The caller must supply every committed receipt for this match and apply
-    // Record atomically with a persistent unique (MatchId, Seat, CampaignId)
+    // Record atomically with a persistent unique (MatchId, Seat)
     // key under a per-match write transaction. No persistence or billing here.
     // Any inconsistent history or observation fails closed with no new receipt.
     internal SponsoredExposureDecision CompareVerifiedExposure(SponsoredVerifiedExposure exposure,
@@ -95,11 +95,14 @@ internal sealed class SponsoredSkinSnapshot
     private bool MatchesPlacement(Guid matchId, int seat, Guid campaignId, string skinId)
     {
         if (matchId != MatchId || seat is < 0 or >= SeatCount || campaignId == Guid.Empty ||
-            string.IsNullOrWhiteSpace(skinId)) return false;
+            !ValidSkinId(skinId)) return false;
 
         foreach (var placement in Placements)
             if (placement.Seat == seat && placement.CampaignId == campaignId &&
                 string.Equals(placement.SkinId, skinId, StringComparison.Ordinal)) return true;
         return false;
     }
+
+    internal static bool ValidSkinId(string? value) => value is { Length: >= 1 and <= 64 } &&
+        value.All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '-' or '_' or '.');
 }
