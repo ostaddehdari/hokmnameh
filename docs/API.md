@@ -192,3 +192,11 @@ option intervals, paired decision headroom and modeled sensitivity to synthetic
 deals and separate actor or teammate policy changes. The card horizon is the
 round and the trump horizon is the match. These are simulation estimates.
 [Model and interpretation](stages/S11_W02_DECISION_QUALITY.md)
+
+The opt-in `classic-seat-coach-report-v3` revision adds a `quality.coach`
+object after the same finished-match and original-seat checks. Its
+`selectedValue` and `modelBestValue` are the member's two own legal choices
+(card ID for play or suit ID for trump). `tip` is a bounded numeric
+educational label. Older configured model versions keep their existing shapes.
+The Unity finished Free/Practice result opens the private report on demand.
+[Coach contract](stages/S11_W03_DECISION_COACH.md)

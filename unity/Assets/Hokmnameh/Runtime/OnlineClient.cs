@@ -381,6 +381,7 @@ namespace Hokmnameh.Unity
 
         private void ResetRoomRequestsForBearerChange()
         {
+            ResetDecisionCoach();
             _roomGeneration++;
             if (_roomJoinPending) _onboarding.EndPractice();
             _roomJoinPending = false;
@@ -400,6 +401,7 @@ namespace Hokmnameh.Unity
 
         private void ClearLocalRoom()
         {
+            ResetDecisionCoach();
             _roomGeneration++;
             _roomJoinPending = false;
             PracticeRematchPending = PracticeRematchFailed = false;
@@ -813,6 +815,7 @@ namespace Hokmnameh.Unity
             if (joined?.room == null || !Guid.TryParse(joined.room.id, out var roomId) ||
                 roomId == Guid.Empty || joined.seat < 0 || joined.seat > 3 || string.IsNullOrEmpty(_token))
                 throw new FormatException("Incomplete room membership");
+            ResetDecisionCoach();
             _roomGeneration++;
             _roomJoinPending = false;
             PracticeRematchPending = false;

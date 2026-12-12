@@ -141,6 +141,11 @@
       "version": "028_decision_quality_model",
       "file": "028_decision_quality_model.sql",
       "sha256": "6f7370d4a3738764eede1ef8cef6f6b3b1704153b617e8e5713db4425b114c6a"
+    },
+    {
+      "version": "029_decision_coach_model",
+      "file": "029_decision_coach_model.sql",
+      "sha256": "0f9888e61b92f1f8495cf7aabc9bf6b1462d36171792c9ecd6223c7dbf068d0b"
     }
   ]
 }

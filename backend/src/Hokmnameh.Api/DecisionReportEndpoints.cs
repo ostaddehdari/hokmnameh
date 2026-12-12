@@ -15,7 +15,7 @@ internal static class DecisionReportEndpoints
         var connectionString = configuration.GetConnectionString("Postgres");
         var auditKey = configuration["Hokm:AuditKeyBase64"];
         if (!bool.TryParse(section["Enabled"], out var enabled) || !enabled ||
-            revision is not (DecisionReportStore.Model or DecisionReportStore.QualityModel) ||
+            revision is not (DecisionReportStore.Model or DecisionReportStore.QualityModel or DecisionReportStore.CoachModel) ||
             string.IsNullOrWhiteSpace(connectionString) || string.IsNullOrWhiteSpace(auditKey))
             return;
 
@@ -115,7 +115,8 @@ internal sealed class DecisionReportReplay(string connectionString, string audit
             if (revision == DecisionReportStore.Model)
                 return DecisionReviewQueue.Evaluate(lease.Key, LoadPinned, DecisionReportStore.DecisionBudget, ct);
 
-            var report = DecisionQualityReport.EvaluateFinished(lease.Key, LoadPinned, ct);
+            var report = DecisionQualityReport.EvaluateFinished(lease.Key, LoadPinned, ct,
+                includeCoach: revision == DecisionReportStore.CoachModel);
             if (report is null) return null;
             var summaries = report.Decisions.Select(quality =>
             {
@@ -159,7 +160,14 @@ internal sealed class DecisionReportWorker(DecisionReportStore store, DecisionRe
 
                 if (await store.ClaimAsync(stoppingToken) is { } lease)
                 {
-                    var value = await Task.Run(() => replay.Evaluate(lease, stoppingToken), stoppingToken);
+                    using var budget = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                    budget.CancelAfter(TimeSpan.FromSeconds(90));
+                    DecisionReviewResult? value = null;
+                    try { value = await Task.Run(() => replay.Evaluate(lease, budget.Token), budget.Token); }
+                    catch (OperationCanceledException) when (budget.IsCancellationRequested && !stoppingToken.IsCancellationRequested)
+                    {
+                        logger.LogWarning("Decision report exceeded its processing budget.");
+                    }
                     await store.FinishAsync(lease, value, stoppingToken);
                     continue;
                 }

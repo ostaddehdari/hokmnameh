@@ -108,7 +108,7 @@ internal sealed class DecisionReviewQueue
             cancellation.ThrowIfCancellationRequested();
             var decision = decisions[(int)((long)i * decisions.Count / inspected)];
             var view = decision.Observation;
-            if (CardDecisionBaseline.Evaluate(decision) is { } cards)
+            if (CardDecisionBaseline.Evaluate(decision, cancellation) is { } cards)
             {
                 var chosen = cards.Options.First(x => x.Card == cards.ChosenCard);
                 var best = cards.Options.First(x => x.Card == cards.BestCard);
@@ -116,7 +116,7 @@ internal sealed class DecisionReviewQueue
                     chosen.Estimate, best.Estimate, Math.Min(chosen.Lower, chosen.Estimate),
                     Math.Max(chosen.Upper, chosen.Estimate)));
             }
-            else if (TrumpDecisionBaseline.Evaluate(decision) is { } trumps)
+            else if (TrumpDecisionBaseline.Evaluate(decision, cancellation) is { } trumps)
             {
                 var chosen = trumps.Options.First(x => x.Trump == trumps.ChosenTrump);
                 var best = trumps.Options.First(x => x.Trump == trumps.BestTrump);
