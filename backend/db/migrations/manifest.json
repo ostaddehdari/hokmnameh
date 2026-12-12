@@ -116,6 +116,11 @@
       "version": "023_royal_profile_showcase",
       "file": "023_royal_profile_showcase.sql",
       "sha256": "4a66b334dcec8c62ca4b049e601cc6f09d19b39ce63ddae75df8c96709aea412"
+    },
+    {
+      "version": "024_ad_inventory",
+      "file": "024_ad_inventory.sql",
+      "sha256": "9b5f8c7c8a9ac65ab414e51b8c41ddcc5d785c18fb2ce814336bdd48d34bb058"
     }
   ]
 }
