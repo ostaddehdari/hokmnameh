@@ -4,7 +4,7 @@ namespace Hokmnameh.Api;
 
 internal readonly record struct TrumpMatchEstimate(int Trump, double Estimate, double Lower, double Upper);
 internal sealed record TrumpDecisionBaselineResult(string Model, int Samples, int ChosenTrump, int BestTrump,
-    IReadOnlyList<TrumpMatchEstimate> Options);
+    IReadOnlyList<TrumpMatchEstimate> Options, DecisionInterval Headroom, DecisionPolicyEvidence? Sensitivity);
 
 // Retrospective only. The public pre-selection score and the actor's first
 // five are the only match-specific inputs to the hypothetical deals.
@@ -15,8 +15,10 @@ internal static class TrumpDecisionBaseline
     private const int Samples = 128;
     internal const string Version = "classic-match-uniform-first-five-low-rank-v1";
 
-    internal static TrumpDecisionBaselineResult? Evaluate(ReviewedDecisionV2 decision)
+    internal static TrumpDecisionBaselineResult? Evaluate(ReviewedDecisionV2 decision,
+        CancellationToken cancellation = default, bool includeSensitivity = false)
     {
+        cancellation.ThrowIfCancellationRequested();
         var view = decision.Observation;
         if (view.Kind != DecisionKindV1.SelectTrump || view.Trump.HasValue ||
             view.Seat is < 0 or >= Seats || view.Hakem != view.Seat ||
@@ -33,15 +35,31 @@ internal static class TrumpDecisionBaseline
         // None of these synthetic seeds is read from the real match.
         var random = new Random(79243);
         var wins = new int[Seats];
-        int team = HokmGame.TeamOf(view.Seat);
+        var paired = new PairedWinChanges[Seats];
+        var ownPolicy = new PairedWinChanges();
+        var partnerPolicy = new PairedWinChanges();
+        int chosen = decision.ChosenValue, team = HokmGame.TeamOf(view.Seat), partner = (view.Seat + 2) % Seats;
         for (int sample = 0; sample < Samples; sample++)
         {
+            cancellation.ThrowIfCancellationRequested();
             var tail = (int[])unknown.Clone();
             random.Shuffle(tail.AsSpan());
             var current = Deal(view.Hand.Concat(tail).ToArray(), view.Hakem);
             int nextRoundSeed = random.Next();
+            bool chosenWon = SimulateMatch(view, current, chosen, nextRoundSeed) == team;
+            if (chosenWon) wins[chosen]++;
             for (int suit = 0; suit < Seats; suit++)
-                if (SimulateMatch(view, current, suit, nextRoundSeed) == team) wins[suit]++;
+            {
+                if (suit == chosen) continue;
+                bool won = SimulateMatch(view, current, suit, nextRoundSeed) == team;
+                if (won) wins[suit]++;
+                paired[suit].Add(chosenWon, won);
+            }
+            if (includeSensitivity)
+            {
+                ownPolicy.Add(chosenWon, SimulateMatch(view, current, chosen, nextRoundSeed, view.Seat) == team);
+                partnerPolicy.Add(chosenWon, SimulateMatch(view, current, chosen, nextRoundSeed, partner) == team);
+            }
         }
 
         int best = 0;
@@ -52,10 +70,14 @@ internal static class TrumpDecisionBaseline
             estimates[suit] = new(suit, p, lower, upper);
             if (wins[suit] > wins[best]) best = suit;
         }
-        return new(Version, Samples, decision.ChosenValue, best, Array.AsReadOnly(estimates));
+        DecisionPolicyEvidence? evidence = includeSensitivity
+            ? PairedWinChanges.Evidence(wins[chosen], Samples, ownPolicy, partnerPolicy) : null;
+        return new(Version, Samples, chosen, best, Array.AsReadOnly(estimates),
+            paired[best].Interval(Samples, Seats - 1, nonNegative: true), evidence);
     }
 
-    private static int SimulateMatch(DecisionObservationV2 view, List<int>[] current, int trump, int futureSeed)
+    private static int SimulateMatch(DecisionObservationV2 view, List<int>[] current, int trump, int futureSeed,
+        int? intermediateSeat = null)
     {
         int hakem = view.Hakem;
         var score = new[] { view.Team0Points, view.Team1Points };
@@ -64,7 +86,8 @@ internal static class TrumpDecisionBaseline
         int roundsRemaining = 2 * ClassicRules.MatchTargetPoints - 1 - score[0] - score[1];
         for (int i = 0; i < roundsRemaining; i++)
         {
-            var result = BaselineRound.Play(current, new List<CardPlayed>(Seats), new[] { 0, 0 }, trump, hakem);
+            var result = BaselineRound.Play(current, new List<CardPlayed>(Seats), new[] { 0, 0 }, trump, hakem,
+                intermediateSeat: intermediateSeat);
             score[result.WinnerTeam] += ClassicRules.RoundPoints(result.WinnerTeam, HokmGame.TeamOf(hakem), result.LosingTricks);
             if (score[result.WinnerTeam] >= ClassicRules.MatchTargetPoints) return result.WinnerTeam;
             if (i + 1 == roundsRemaining) break;

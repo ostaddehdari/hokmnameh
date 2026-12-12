@@ -121,6 +121,26 @@
       "version": "024_ad_inventory",
       "file": "024_ad_inventory.sql",
       "sha256": "9b5f8c7c8a9ac65ab414e51b8c41ddcc5d785c18fb2ce814336bdd48d34bb058"
+    },
+    {
+      "version": "025_sponsored_skin_receipts",
+      "file": "025_sponsored_skin_receipts.sql",
+      "sha256": "df7b3de774e4bc076858e0d8c111f0c45f6e8c978f677dfd9a4452601c262ecf"
+    },
+    {
+      "version": "026_sponsored_tournaments",
+      "file": "026_sponsored_tournaments.sql",
+      "sha256": "a2061bdd2faf19f2cb8895ac25b4a46b97e77ef483e4a0f4756c639a38259532"
+    },
+    {
+      "version": "027_decision_reports",
+      "file": "027_decision_reports.sql",
+      "sha256": "ad1aa1f1e1c753a6c3c15d3853b4c72844a4f9eee55861c19e4983a2cb62843b"
+    },
+    {
+      "version": "028_decision_quality_model",
+      "file": "028_decision_quality_model.sql",
+      "sha256": "6f7370d4a3738764eede1ef8cef6f6b3b1704153b617e8e5713db4425b114c6a"
     }
   ]
 }

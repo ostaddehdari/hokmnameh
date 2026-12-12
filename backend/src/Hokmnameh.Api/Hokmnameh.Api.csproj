@@ -7,6 +7,9 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="wwwroot/landing.html" LogicalName="Hokmnameh.Api.Landing" />
+    <EmbeddedResource Include="wwwroot/sponsorship-ops/index.html" LogicalName="Hokmnameh.Api.SponsorshipOps.Html" />
+    <EmbeddedResource Include="wwwroot/sponsorship-ops/sponsorship-ops.css" LogicalName="Hokmnameh.Api.SponsorshipOps.Css" />
+    <EmbeddedResource Include="wwwroot/sponsorship-ops/sponsorship-ops.js" LogicalName="Hokmnameh.Api.SponsorshipOps.Js" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.1" />
     <PackageReference Include="Microsoft.OpenApi" Version="2.12.2" />
     <PackageReference Include="Npgsql" Version="10.0.3" />

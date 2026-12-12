@@ -158,3 +158,37 @@ determine access. Resume requests for another account's room return 403.
 The existing behavior review response adds controlContext, reclaimedAt,
 appealReason and appealRequestedAt to an incident; these are own-account
 evidence only and do not cause sanctions.
+
+### Sponsored skin presentation (S10-W02)
+
+An approved feature gate enables participant-only
+`GET /api/v1/rooms/{matchId}/sponsor-skins`. The private response contains
+the fixed match/seat skin IDs. Only trusted server-side render attestations
+can create exposure receipts. The [work contract](stages/S10_W02_SPONSORED_SKINS.md)
+describes setup, client fallback and accounting.
+
+### Sponsored tournament operations (S10-W03)
+
+After the tournament gate is activated, `/hokmnameh/sponsorship-ops` hosts the
+Persian operator panel. It uses the existing phone OTP and keeps the bearer in
+page memory. The server verifies a disjoint operator, reviewer or attestor
+assignment before returning any operational data. The panel shows calendar,
+budget, allocation, publication and enrollment counts, and only offers the
+actions for the current role. The API, revision rules, free admission and
+prize controls are described in the [work contract](stages/S10_W03_SPONSORED_TOURNAMENTS.md).
+
+### Private decision reports (S11-W01)
+
+`POST /api/v1/rooms/{matchId}/decision-report` requests or reuses a job.
+`GET` on the same path returns the status and the seat's report. The opt-in
+worker verifies the exact finalized replay, binds it to the original member,
+and expires jobs/results seven days after the terminal event. The wire response
+contains estimates and coverage counts. See the
+[work contract](stages/S11_W01_DECISION_REPORTS.md) for the release gate and status codes.
+
+The optional `classic-seat-quality-report-v2` release uses the same routes and
+adds an ordinal-only `quality` object to evaluated summaries. It includes the
+option intervals, paired decision headroom and modeled sensitivity to synthetic
+deals and separate actor or teammate policy changes. The card horizon is the
+round and the trump horizon is the match. These are simulation estimates.
+[Model and interpretation](stages/S11_W02_DECISION_QUALITY.md)
