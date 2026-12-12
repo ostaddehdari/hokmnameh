@@ -111,6 +111,11 @@
       "version": "022_table_reactions",
       "file": "022_table_reactions.sql",
       "sha256": "ff7524d29cd872139f152f2734e69496382238a950cbd6bc0e9e1d61bcd6e664"
+    },
+    {
+      "version": "023_royal_profile_showcase",
+      "file": "023_royal_profile_showcase.sql",
+      "sha256": "4a66b334dcec8c62ca4b049e601cc6f09d19b39ce63ddae75df8c96709aea412"
     }
   ]
 }
