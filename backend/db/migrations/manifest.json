@@ -146,6 +146,11 @@
       "version": "029_decision_coach_model",
       "file": "029_decision_coach_model.sql",
       "sha256": "0f9888e61b92f1f8495cf7aabc9bf6b1462d36171792c9ecd6223c7dbf068d0b"
+    },
+    {
+      "version": "030_match_actor_ownership",
+      "file": "030_match_actor_ownership.sql",
+      "sha256": "ff094d651934fc941b658b2321fc29b4d6c9ad85a5b4fb888aef5c8897a5e33f"
     }
   ]
 }
