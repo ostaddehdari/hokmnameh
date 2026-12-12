@@ -44,7 +44,9 @@ internal sealed class SponsoredSkinStore(string connectionString)
         await connection.OpenAsync(ct);
         await using var tx = await connection.BeginTransactionAsync(ct);
         var match = await LockMatchAsync(connection, tx, matchId, ct);
-        if (match == null || !accounts.SequenceEqual(await ReadRosterAsync(connection, tx, matchId, ct)))
+        if (match == null) return SponsoredFreezeResult.Unavailable;
+        var committedRoster = await ReadRosterAsync(connection, tx, matchId, ct);
+        if (!accounts.SequenceEqual(committedRoster))
             return SponsoredFreezeResult.Unavailable;
 
         var saved = await ReadSnapshotAsync(connection, tx, matchId, ct);
