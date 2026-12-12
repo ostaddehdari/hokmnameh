@@ -16,9 +16,10 @@ internal enum DecisionReportAdmission { Accepted, Exists, Unavailable, Busy }
 internal sealed record SeatDecisionReport(string ModelVersion, string ObservationVersion, string Status,
     DateTimeOffset ExpiresAt, int? Observed, int? Inspected, IReadOnlyList<DecisionReviewSummary>? Summaries);
 
-internal sealed class DecisionReportStore(string connectionString)
+internal sealed class DecisionReportStore(string connectionString, string modelVersion = DecisionReportStore.Model)
 {
     internal const string Model = "classic-seat-baseline-report-v1";
+    internal const string QualityModel = "classic-seat-quality-report-v2";
     internal const int SequenceBudget = 2048;
     internal const int DecisionBudget = 8;
     private const int Capacity = 32;
@@ -94,7 +95,7 @@ internal sealed class DecisionReportStore(string connectionString)
               AND card_model=@card AND trump_model=@trump AND decision_budget=@budget
             """, connection, tx))
         {
-            model.Parameters.AddWithValue("model", Model);
+            model.Parameters.AddWithValue("model", modelVersion);
             model.Parameters.AddWithValue("observation", DecisionObservationV2.Format);
             model.Parameters.AddWithValue("card", CardDecisionBaseline.Version);
             model.Parameters.AddWithValue("trump", TrumpDecisionBaseline.Version);
@@ -107,7 +108,7 @@ internal sealed class DecisionReportStore(string connectionString)
         {
             exists.Parameters.AddWithValue("match", verified.Key.MatchId);
             exists.Parameters.AddWithValue("seat", (short)verified.Key.Seat);
-            exists.Parameters.AddWithValue("model", Model);
+            exists.Parameters.AddWithValue("model", modelVersion);
             if (await exists.ExecuteScalarAsync(ct) is Guid owner)
                 return owner == verified.Owner ? DecisionReportAdmission.Exists : DecisionReportAdmission.Unavailable;
         }
@@ -134,7 +135,7 @@ internal sealed class DecisionReportStore(string connectionString)
         insert.Parameters.AddWithValue("seat", (short)verified.Key.Seat);
         insert.Parameters.AddWithValue("mode", verified.Mode);
         insert.Parameters.AddWithValue("sequence", verified.Key.FinalSequence);
-        insert.Parameters.AddWithValue("model", Model);
+        insert.Parameters.AddWithValue("model", modelVersion);
         insert.Parameters.AddWithValue("expiry", verified.TerminalAt.AddDays(7));
         if (await insert.ExecuteNonQueryAsync(ct) != 1) return DecisionReportAdmission.Unavailable;
         await tx.CommitAsync(ct);
@@ -167,14 +168,14 @@ internal sealed class DecisionReportStore(string connectionString)
             """, connection);
         cmd.Parameters.AddWithValue("match", matchId);
         cmd.Parameters.AddWithValue("owner", owner);
-        cmd.Parameters.AddWithValue("model", Model);
+        cmd.Parameters.AddWithValue("model", modelVersion);
         await using var rows = await cmd.ExecuteReaderAsync(ct);
         if (!await rows.ReadAsync(ct)) return null;
         var status = rows.GetString(0);
         var expiry = rows.GetFieldValue<DateTimeOffset>(4);
-        var unavailable = new SeatDecisionReport(Model, DecisionObservationV2.Format, "unavailable", expiry, null, null, null);
+        var unavailable = new SeatDecisionReport(modelVersion, DecisionObservationV2.Format, "unavailable", expiry, null, null, null);
         if (status is "queued" or "running")
-            return new(Model, DecisionObservationV2.Format, "pending", expiry, null, null, null);
+            return new(modelVersion, DecisionObservationV2.Format, "pending", expiry, null, null, null);
         if (status != "done" || rows.IsDBNull(1) || rows.IsDBNull(2) || rows.IsDBNull(3)) return unavailable;
         DecisionReviewSummary[]? summaries;
         try { summaries = JsonSerializer.Deserialize<DecisionReviewSummary[]>(rows.GetString(3), Wire); }
@@ -183,7 +184,7 @@ internal sealed class DecisionReportStore(string connectionString)
         var observed = rows.GetInt32(1);
         var inspected = rows.GetInt32(2);
         if (!Valid(key, observed, inspected, summaries)) return unavailable;
-        return new(Model, DecisionObservationV2.Format, "ready", expiry, observed, inspected, summaries);
+        return new(modelVersion, DecisionObservationV2.Format, "ready", expiry, observed, inspected, summaries);
     }
 
     internal async Task<DecisionReportLease?> ClaimAsync(CancellationToken ct)
@@ -214,7 +215,7 @@ internal sealed class DecisionReportStore(string connectionString)
             FROM candidate WHERE candidate.id=j.id
             RETURNING j.id,j.match_id,j.seat,j.final_sequence,j.game_mode
             """, connection);
-        cmd.Parameters.AddWithValue("model", Model);
+        cmd.Parameters.AddWithValue("model", modelVersion);
         cmd.Parameters.AddWithValue("token", token);
         await using var rows = await cmd.ExecuteReaderAsync(ct);
         return await rows.ReadAsync(ct)
@@ -238,7 +239,7 @@ internal sealed class DecisionReportStore(string connectionString)
             """, connection, tx);
         update.Parameters.AddWithValue("id", lease.Id);
         update.Parameters.AddWithValue("token", lease.Token);
-        update.Parameters.AddWithValue("model", Model);
+        update.Parameters.AddWithValue("model", modelVersion);
         update.Parameters.AddWithValue("match", lease.Key.MatchId);
         update.Parameters.AddWithValue("seat", (short)lease.Key.Seat);
         update.Parameters.AddWithValue("sequence", lease.Key.FinalSequence);
@@ -273,7 +274,7 @@ internal sealed class DecisionReportStore(string connectionString)
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    private static bool Valid(DecisionReviewKey key, int observed, int inspected, IReadOnlyList<DecisionReviewSummary>? rows)
+    private bool Valid(DecisionReviewKey key, int observed, int inspected, IReadOnlyList<DecisionReviewSummary>? rows)
     {
         if (observed < 0 || observed >= key.FinalSequence || inspected < 0 || inspected > DecisionBudget ||
             inspected > observed || rows is null || rows.Count > inspected)
@@ -292,12 +293,55 @@ internal sealed class DecisionReportStore(string connectionString)
                 row.Samples != 128 || !Probability(row.ChosenEstimate) || !Probability(row.BestEstimate) ||
                 !Probability(row.ChosenLower) || !Probability(row.ChosenUpper) ||
                 row.ChosenLower > row.ChosenEstimate || row.ChosenUpper < row.ChosenEstimate ||
-                row.BestEstimate < row.ChosenEstimate)
+                row.BestEstimate < row.ChosenEstimate ||
+                (modelVersion == QualityModel ? !ValidQuality(row) : row.Quality is not null))
                 return false;
             previous = row.BeforeSequence;
         }
         return true;
     }
+
+    private static bool ValidQuality(DecisionReviewSummary row)
+    {
+        var item = row.Quality;
+        if (item is null || item.BeforeSequence != row.BeforeSequence || item.Round != row.Round ||
+            item.Kind != row.Kind || item.Samples != row.Samples || item.Model != row.Model ||
+            item.Options is not { Count: >= 1 and <= 13 })
+            return false;
+        if (row.Kind == DecisionKindV1.SelectTrump
+                ? item.Horizon != DecisionQualityHorizon.Match || item.Options.Count != 4
+                : item.Horizon != DecisionQualityHorizon.Round)
+            return false;
+
+        int chosenCount = 0, bestCount = 0;
+        for (int i = 0; i < item.Options.Count; i++)
+        {
+            var option = item.Options[i];
+            if (option.Ordinal != i || !InRange(option.WinRate, 0, 1) ||
+                option.WinRate.Estimate > row.BestEstimate)
+                return false;
+            if (option.Chosen)
+            {
+                chosenCount++;
+                if (option.WinRate != new DecisionInterval(row.ChosenEstimate, row.ChosenLower, row.ChosenUpper))
+                    return false;
+            }
+            if (option.Best)
+            {
+                bestCount++;
+                if (option.WinRate.Estimate != row.BestEstimate) return false;
+            }
+        }
+        return chosenCount == 1 && bestCount == 1 && InRange(item.Headroom, 0, 1) &&
+            Math.Abs(item.Headroom.Estimate - (row.BestEstimate - row.ChosenEstimate)) <= 1e-12 &&
+            InRange(item.Sensitivity.HiddenDealVariation, 0, 0.5) &&
+            InRange(item.Sensitivity.OwnContinuationDelta, -1, 1) &&
+            InRange(item.Sensitivity.PartnerContinuationDelta, -1, 1);
+    }
+
+    private static bool InRange(DecisionInterval interval, double min, double max) =>
+        interval.Lower >= min && interval.Upper <= max &&
+        interval.Lower <= interval.Estimate && interval.Estimate <= interval.Upper;
 
     private static bool Probability(double value) => value is >= 0 and <= 1;
 }

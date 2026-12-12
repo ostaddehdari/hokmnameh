@@ -185,3 +185,10 @@ worker verifies the exact finalized replay, binds it to the original member,
 and expires jobs/results seven days after the terminal event. The wire response
 contains estimates and coverage counts. See the
 [work contract](stages/S11_W01_DECISION_REPORTS.md) for the release gate and status codes.
+
+The optional `classic-seat-quality-report-v2` release uses the same routes and
+adds an ordinal-only `quality` object to evaluated summaries. It includes the
+option intervals, paired decision headroom and modeled sensitivity to synthetic
+deals and separate actor or teammate policy changes. The card horizon is the
+round and the trump horizon is the match. These are simulation estimates.
+[Model and interpretation](stages/S11_W02_DECISION_QUALITY.md)

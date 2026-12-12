@@ -21,6 +21,7 @@
     <Compile Include="../../src/Hokmnameh.Api/DecisionObservation.cs" Link="Api/DecisionObservation.cs" />
     <Compile Include="../../src/Hokmnameh.Api/CardDecisionBaseline.cs" Link="Api/CardDecisionBaseline.cs" />
     <Compile Include="../../src/Hokmnameh.Api/TrumpDecisionBaseline.cs" Link="Api/TrumpDecisionBaseline.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/DecisionQualityModel.cs" Link="Api/DecisionQualityModel.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/ProfileHudLayout.cs" Link="Ui/ProfileHudLayout.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/ProfileHudText.cs" Link="Ui/ProfileHudText.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/StarterAvatarId.cs" Link="Ui/StarterAvatarId.cs" />

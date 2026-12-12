@@ -11,15 +11,16 @@ internal static class DecisionReportEndpoints
     internal static void AddDecisionReports(this IServiceCollection services, IConfiguration configuration)
     {
         var section = configuration.GetSection("Hokm:DecisionReports");
+        var revision = section["ApprovedRevision"] ?? "";
         var connectionString = configuration.GetConnectionString("Postgres");
         var auditKey = configuration["Hokm:AuditKeyBase64"];
         if (!bool.TryParse(section["Enabled"], out var enabled) || !enabled ||
-            section["ApprovedRevision"] != DecisionReportStore.Model ||
+            revision is not (DecisionReportStore.Model or DecisionReportStore.QualityModel) ||
             string.IsNullOrWhiteSpace(connectionString) || string.IsNullOrWhiteSpace(auditKey))
             return;
 
-        services.AddSingleton(new DecisionReportStore(connectionString));
-        services.AddSingleton(new DecisionReportReplay(connectionString, auditKey));
+        services.AddSingleton(new DecisionReportStore(connectionString, revision));
+        services.AddSingleton(new DecisionReportReplay(connectionString, auditKey, revision));
         services.AddHostedService<DecisionReportWorker>();
     }
 
@@ -81,7 +82,7 @@ internal static class DecisionReportEndpoints
     }
 }
 
-internal sealed class DecisionReportReplay(string connectionString, string auditKey)
+internal sealed class DecisionReportReplay(string connectionString, string auditKey, string revision)
 {
     private readonly PostgresMatchStore _free = new(connectionString, auditKey, "free");
     private readonly PostgresMatchStore _practice = new(connectionString, auditKey, "practice");
@@ -110,8 +111,20 @@ internal sealed class DecisionReportReplay(string connectionString, string audit
     {
         try
         {
-            return DecisionReviewQueue.Evaluate(lease.Key,
-                (id, sequence) => Load(lease.Mode, id, sequence), DecisionReportStore.DecisionBudget, ct);
+            ReplayBundleV1 LoadPinned(Guid id, long sequence) => Load(lease.Mode, id, sequence);
+            if (revision == DecisionReportStore.Model)
+                return DecisionReviewQueue.Evaluate(lease.Key, LoadPinned, DecisionReportStore.DecisionBudget, ct);
+
+            var report = DecisionQualityReport.EvaluateFinished(lease.Key, LoadPinned, ct);
+            if (report is null) return null;
+            var summaries = report.Decisions.Select(quality =>
+            {
+                var chosen = quality.Options.Single(option => option.Chosen).WinRate;
+                var best = quality.Options.Single(option => option.Best).WinRate;
+                return new DecisionReviewSummary(quality.BeforeSequence, quality.Round, quality.Kind,
+                    quality.Model, quality.Samples, chosen.Estimate, best.Estimate, chosen.Lower, chosen.Upper, quality);
+            }).ToArray();
+            return new(lease.Key, ReviewOutcome.Evaluated, report.Observed, report.Inspected, summaries);
         }
         catch (Exception e) when (IsRejectedProof(e)) { return null; }
     }

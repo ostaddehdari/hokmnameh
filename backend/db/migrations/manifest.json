@@ -136,6 +136,11 @@
       "version": "027_decision_reports",
       "file": "027_decision_reports.sql",
       "sha256": "ad1aa1f1e1c753a6c3c15d3853b4c72844a4f9eee55861c19e4983a2cb62843b"
+    },
+    {
+      "version": "028_decision_quality_model",
+      "file": "028_decision_quality_model.sql",
+      "sha256": "6f7370d4a3738764eede1ef8cef6f6b3b1704153b617e8e5713db4425b114c6a"
     }
   ]
 }

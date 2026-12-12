@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using System.Threading.Channels;
 using Hokmnameh.Core;
 
@@ -11,7 +12,8 @@ internal enum ReviewOutcome { Evaluated, NotVerified }
 
 internal readonly record struct DecisionReviewSummary(long BeforeSequence, int Round,
     DecisionKindV1 Kind, string Model, int Samples, double ChosenEstimate, double BestEstimate,
-    double ChosenLower, double ChosenUpper);
+    double ChosenLower, double ChosenUpper,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DecisionQualityEntry? Quality = null);
 
 internal sealed record DecisionReviewResult(DecisionReviewKey Key, ReviewOutcome Outcome,
     int Observed, int Inspected, IReadOnlyList<DecisionReviewSummary> Summaries);
