@@ -158,3 +158,11 @@ determine access. Resume requests for another account's room return 403.
 The existing behavior review response adds controlContext, reclaimedAt,
 appealReason and appealRequestedAt to an incident; these are own-account
 evidence only and do not cause sanctions.
+
+### Sponsored skin presentation (S10-W02)
+
+An approved feature gate enables participant-only
+`GET /api/v1/rooms/{matchId}/sponsor-skins`. The private response contains
+the fixed match/seat skin IDs. Only trusted server-side render attestations
+can create exposure receipts. The [work contract](stages/S10_W02_SPONSORED_SKINS.md)
+describes setup, client fallback and accounting.

@@ -121,6 +121,11 @@
       "version": "024_ad_inventory",
       "file": "024_ad_inventory.sql",
       "sha256": "9b5f8c7c8a9ac65ab414e51b8c41ddcc5d785c18fb2ce814336bdd48d34bb058"
+    },
+    {
+      "version": "025_sponsored_skin_receipts",
+      "file": "025_sponsored_skin_receipts.sql",
+      "sha256": "df7b3de774e4bc076858e0d8c111f0c45f6e8c978f677dfd9a4452601c262ecf"
     }
   ]
 }

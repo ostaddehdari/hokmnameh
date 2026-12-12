@@ -22,6 +22,11 @@ void AssertCutError(Action action, string code, int status)
         Assert(e.Code == code && e.StatusCode == status, "typed cut error " + code);
     }
 }
+if (args is ["--sponsor-skin-parity"])
+{
+    SponsoredSkinParityFixture.Run(Assert);
+    return;
+}
 var patternHandler = new PatternCaptureHandler();
 using (var http = new HttpClient(patternHandler))
 {
