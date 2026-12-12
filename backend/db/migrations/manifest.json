@@ -101,6 +101,11 @@
       "version": "020_royal_story_hall",
       "file": "020_royal_story_hall.sql",
       "sha256": "86751b8524e75812ee24f26938938981e95707ee912b6d03d3ffce0534489e9b"
+    },
+    {
+      "version": "021_social_chat_moderation",
+      "file": "021_social_chat_moderation.sql",
+      "sha256": "d8d204643b16d8ae06175a2bc8bbb27403b2169ea98e104c2c0a3d98b741136d"
     }
   ]
 }
