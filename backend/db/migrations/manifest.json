@@ -106,6 +106,11 @@
       "version": "021_social_chat_moderation",
       "file": "021_social_chat_moderation.sql",
       "sha256": "d8d204643b16d8ae06175a2bc8bbb27403b2169ea98e104c2c0a3d98b741136d"
+    },
+    {
+      "version": "022_table_reactions",
+      "file": "022_table_reactions.sql",
+      "sha256": "ff7524d29cd872139f152f2734e69496382238a950cbd6bc0e9e1d61bcd6e664"
     }
   ]
 }

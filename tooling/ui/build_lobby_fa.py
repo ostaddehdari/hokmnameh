@@ -239,6 +239,33 @@ REACTION_PREVIEW_LABELS = {
     "handshake": "دست دادن",
 }
 
+RESULT_REACTION_LABELS = {
+    "open": "واکنش‌های میز",
+    "close": "بستن واکنش‌ها",
+    "choose": "یک واکنش انتخاب کنید.",
+    "saved": "واکنش شما ثبت شد.",
+    "waiting": "واکنش‌ها هم‌زمان نمایش داده می‌شوند.",
+    "empty": "واکنشی برای نمایش نیست.",
+    "closed": "زمان واکنش‌ها تمام شد.",
+    "seat0": "صندلی ۱",
+    "seat1": "صندلی ۲",
+    "seat2": "صندلی ۳",
+    "seat3": "صندلی ۴",
+    "manage": "گزینه‌ها",
+    "mute": "بی‌صدا کردن",
+    "unmute": "رفع بی‌صدا",
+    "muted": "بی‌صدا",
+    "report": "گزارش واکنش",
+    "reported": "گزارش ثبت شد.",
+    "cancel": "لغو گزارش",
+    "reason": "برای ارسال گزارش، دلیل را انتخاب کنید.",
+    "harassment": "مزاحمت",
+    "suspected-signaling": "علامت‌دهی مشکوک",
+    "other-policy": "تخلف دیگر",
+    **{key: REACTION_PREVIEW_LABELS[key] for key in
+       ("gg", "thanks", "congrats", "applause", "handshake", "loading", "unavailable", "retry")},
+}
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -257,6 +284,7 @@ def main():
     modes.add_argument("--card-backs", action="store_true", help="Generate the card back picker atlas")
     modes.add_argument("--bot-status", action="store_true", help="Generate the bot status atlas")
     modes.add_argument("--reaction-preview", action="store_true", help="Generate the read-only reaction atlas")
+    modes.add_argument("--result-reactions", action="store_true", help="Generate final-table reaction labels")
     args = parser.parse_args()
     digest = hashlib.sha256(args.font.read_bytes()).hexdigest()
     if digest != "f635fdbea28f265de395ba83b4b1570dcf2f58d13c65469e61903b1c2d2ae723":
@@ -286,6 +314,8 @@ def main():
         labels, stem = BOT_STATUS_LABELS, "BotStatusFa"
     if args.reaction_preview:
         labels, stem = REACTION_PREVIEW_LABELS, "ReactionPreviewFa"
+    if args.result_reactions:
+        labels, stem = RESULT_REACTION_LABELS, "ResultReactionFa"
     width, height = 1024, (128 if args.profile_hud or args.practice_review else 256 if args.card_backs or args.cut or args.online_connection or args.local_menu else 512 if args.match or args.academy_history or args.behavior_review or args.free_room or args.bot_status or args.reaction_preview else 1024)
     atlas = Image.new("RGBA", (width, height), (255, 255, 255, 0))
     draw = ImageDraw.Draw(atlas)
