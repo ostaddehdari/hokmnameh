@@ -27,6 +27,11 @@ if (args is ["--sponsor-skin-parity"])
     SponsoredSkinParityFixture.Run(Assert);
     return;
 }
+if (args is ["--decision-goldens"])
+{
+    Assert(DecisionGoldenScenarios.Run() == 25, "25 AI-01 golden scenarios");
+    return;
+}
 var patternHandler = new PatternCaptureHandler();
 using (var http = new HttpClient(patternHandler))
 {

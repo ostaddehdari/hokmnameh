@@ -145,6 +145,7 @@ builder.Services.AddRateLimiter(options =>
         }, cancellationToken);
     };
 });
+builder.Services.AddDecisionReports(builder.Configuration);
 var app = builder.Build();
 app.Services.GetRequiredService<AdminPortal>().Map(app);
 app.UseForwardedHeaders();
@@ -161,6 +162,7 @@ if (app.Configuration.GetValue<bool>("Hokm:EnableSwagger"))
 }
 var api = app.MapGroup("/hokmnameh");
 api.MapSponsoredSkinPresentation(app.Configuration);
+api.MapDecisionReports(app.Services);
 if (api.MapSponsoredTournaments(app.Configuration))
     api.MapSponsorshipOperatorPage();
 using var landingStream = typeof(AuthService).Assembly.GetManifestResourceStream("Hokmnameh.Api.Landing")

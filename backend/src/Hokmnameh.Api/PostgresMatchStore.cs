@@ -714,6 +714,31 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
         catch { bundle.Dispose(); throw; }
     }
 
+    // Report workers can only open the exact bounded checkpoint selected by
+    // the authorization query. A newer room or pending Cut is never loaded.
+    internal ReplayBundleV1 LoadDecisionReplay(Guid matchId, long sequence, int sequenceBudget)
+    {
+        if (matchId == Guid.Empty || sequence <= 0 || sequence > sequenceBudget)
+            throw new GameRuleException("Decision replay cursor out of bounds");
+        using var c = new NpgsqlConnection(_connectionString); c.Open();
+        using var tx = c.BeginTransaction(IsolationLevel.RepeatableRead);
+        using (var guard = new NpgsqlCommand("""
+            SELECT 1 FROM recorded_matches m
+            JOIN match_room_checkpoints_v1 cp ON cp.match_id=m.id AND cp.state_version=m.audit_sequence
+            WHERE m.id=@id AND m.audit_sequence=@sequence AND m.game_mode=@mode
+              AND cp.game_mode=m.game_mode AND cp.pending_round IS NULL
+            """, c, tx))
+        {
+            guard.Parameters.AddWithValue("id", matchId);
+            guard.Parameters.AddWithValue("sequence", sequence);
+            guard.Parameters.AddWithValue("mode", _mode);
+            if (guard.ExecuteScalar() is not int) throw new GameRuleException("Decision replay not pinned");
+        }
+        var bundle = LoadReplay(c, tx, matchId);
+        try { tx.Commit(); return bundle; }
+        catch { bundle.Dispose(); throw; }
+    }
+
     private ReplayBundleV1 LoadReplay(NpgsqlConnection c, NpgsqlTransaction tx, Guid matchId)
     {
         string ruleset; long sequence;
