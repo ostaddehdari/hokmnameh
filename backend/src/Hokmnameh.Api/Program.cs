@@ -262,8 +262,9 @@ api.MapDelete("/api/v1/identity/sessions/{sessionId:guid}", async (Guid sessionI
 api.MapGet("/api/v1/catalog/cosmetics", () =>
     TypedResults.Ok(CosmeticCatalog.Starter.AvailableAt(DateTimeOffset.UtcNow)));
 
+var tableReactionsEnabled = api.MapTableReactionResults(builder.Configuration);
 api.MapGet("/api/v1/catalog/table-reactions", () =>
-    TypedResults.Ok(TableReactionCatalog.View));
+    TypedResults.Ok(TableReactionCatalog.View with { DeliveryEnabled = tableReactionsEnabled }));
 
 api.MapGet("/api/v1/profile/progress", async (HttpRequest req, AuthService auth,
     XpLedger progress, CancellationToken ct) =>

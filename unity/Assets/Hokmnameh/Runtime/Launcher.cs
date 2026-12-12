@@ -5,7 +5,7 @@ using UnityEngine;
 namespace Hokmnameh.Unity
 {
     // Functional, intentionally unstyled gameplay prototype. Replace OnGUI with designed UGUI UI.
-    public sealed class Launcher : MonoBehaviour
+    public sealed partial class Launcher : MonoBehaviour
     {
         private enum Mode { Menu, Practice, Host, Client, Online }
         private enum PracticeExit { None, Rematch, Academy }
@@ -580,6 +580,9 @@ namespace Hokmnameh.Unity
                     if (snapshot.phase == (int)GamePhase.Finished && room?.mode == "practice" &&
                         room.phase == (int)GamePhase.Finished && !string.IsNullOrEmpty(room.id))
                         DrawFinishedOnlinePractice(room.id);
+                    if (snapshot.phase == (int)GamePhase.Finished && room?.mode == "free" &&
+                        room.phase == (int)GamePhase.Finished && !_online.AwaitingRoomState)
+                        DrawFinishedResultReactions(room.id);
                     DrawOnlineControls(showClock: false);
                 }
                 GUILayout.EndScrollView();

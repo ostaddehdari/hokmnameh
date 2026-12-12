@@ -101,6 +101,26 @@
       "version": "020_royal_story_hall",
       "file": "020_royal_story_hall.sql",
       "sha256": "86751b8524e75812ee24f26938938981e95707ee912b6d03d3ffce0534489e9b"
+    },
+    {
+      "version": "021_social_chat_moderation",
+      "file": "021_social_chat_moderation.sql",
+      "sha256": "d8d204643b16d8ae06175a2bc8bbb27403b2169ea98e104c2c0a3d98b741136d"
+    },
+    {
+      "version": "022_table_reactions",
+      "file": "022_table_reactions.sql",
+      "sha256": "ff7524d29cd872139f152f2734e69496382238a950cbd6bc0e9e1d61bcd6e664"
+    },
+    {
+      "version": "023_royal_profile_showcase",
+      "file": "023_royal_profile_showcase.sql",
+      "sha256": "4a66b334dcec8c62ca4b049e601cc6f09d19b39ce63ddae75df8c96709aea412"
+    },
+    {
+      "version": "024_ad_inventory",
+      "file": "024_ad_inventory.sql",
+      "sha256": "9b5f8c7c8a9ac65ab414e51b8c41ddcc5d785c18fb2ce814336bdd48d34bb058"
     }
   ]
 }

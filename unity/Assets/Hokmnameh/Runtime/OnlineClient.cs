@@ -40,6 +40,7 @@ namespace Hokmnameh.Unity
     [Serializable] internal sealed class ReactionCatalogResponse
     {
         public string revision;
+        public bool deliveryEnabled;
         public ReactionCatalogEntry[] items;
     }
 
@@ -95,7 +96,7 @@ namespace Hokmnameh.Unity
     }
 
     // Authenticated WS state push with bounded reconnect; HTTP stays the resync fallback.
-    public sealed class OnlineClient
+    public sealed partial class OnlineClient
     {
         private readonly MonoBehaviour _runner;
         private readonly string _baseUrl;
@@ -134,6 +135,7 @@ namespace Hokmnameh.Unity
         internal IReadOnlyList<int> StarterAvatars { get; private set; } = StarterAvatarCatalog.Bundled;
         internal bool ReactionPreviewPending { get; private set; }
         internal bool ReactionPreviewAvailable { get; private set; }
+        internal bool ReactionDeliveryEnabled { get; private set; }
         public OnlineProgress Progress { get; private set; }
         public OnlineAcademy Academy { get; private set; }
         public bool AcademyClaimPending { get; private set; }
@@ -465,8 +467,8 @@ namespace Hokmnameh.Unity
             }
         }
 
-        // User-initiated read of public metadata only; no auth token or room
-        // details are attached. A server delivery flag cannot enable a send.
+        // The metadata request carries no auth or room details. Delivery also
+        // requires a separate authorized, current result view.
         internal void LoadReactionPreview()
         {
             if (_stopped || ReactionPreviewPending || ReactionPreviewAvailable) return;
@@ -484,12 +486,14 @@ namespace Hokmnameh.Unity
                 ReactionPreviewPending = false;
                 if (_stopped || request.result != UnityWebRequest.Result.Success ||
                     request.downloadedBytes > 8192) yield break;
-                ReactionPreviewAvailable = MatchesReactionPreview(request.downloadHandler.text);
+                ReactionPreviewAvailable = MatchesReactionPreview(request.downloadHandler.text, out var delivery);
+                ReactionDeliveryEnabled = ReactionPreviewAvailable && delivery;
             }
         }
 
-        private static bool MatchesReactionPreview(string json)
+        private static bool MatchesReactionPreview(string json, out bool delivery)
         {
+            delivery = false;
             if (string.IsNullOrWhiteSpace(json)) return false;
             ReactionCatalogResponse catalog;
             try { catalog = JsonUtility.FromJson<ReactionCatalogResponse>(json); }
@@ -511,6 +515,7 @@ namespace Hokmnameh.Unity
                 if (bit == 0 || (seen & bit) != 0) return false;
                 seen |= bit;
             }
+            delivery = catalog.deliveryEnabled;
             return seen == 31;
         }
 
