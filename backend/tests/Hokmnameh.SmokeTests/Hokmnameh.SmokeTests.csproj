@@ -45,6 +45,27 @@
     <Compile Include="../../src/Hokmnameh.Api/RoundDealProjection.cs" Link="Api/RoundDealProjection.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoundEventHashChain.cs" Link="Api/RoundEventHashChain.cs" />
     <Compile Include="../../src/Hokmnameh.Api/AuditRevealEligibility.cs" Link="Api/AuditRevealEligibility.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/DealAnimationTimeline.cs" Link="Ui/DealAnimationTimeline.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedCandidateSelection.cs" Link="Api/RankedCandidateSelection.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedCandidateBucket.cs" Link="Api/RankedCandidateBucket.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedDuoParty.cs" Link="Api/RankedDuoParty.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedReadyCheck.cs" Link="Api/RankedReadyCheck.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedSkillQuality.cs" Link="Api/RankedSkillQuality.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedSessionAllocator.cs" Link="Api/RankedSessionAllocator.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedIntegrityReview.cs" Link="Api/RankedIntegrityReview.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalLegacyAwards.cs" Link="Api/RoyalLegacyAwards.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalRewardClaims.cs" Link="Api/RoyalRewardClaims.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalPublishedCollections.cs" Link="Api/RoyalPublishedCollections.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalFocusSelection.cs" Link="Api/RoyalFocusSelection.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalSeasonalCollections.cs" Link="Api/RoyalSeasonalCollections.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalStoryRegistry.cs" Link="Api/RoyalStoryRegistry.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalContentLifecycle.cs" Link="Api/RoyalContentLifecycle.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalHallPuzzle.cs" Link="Api/RoyalHallPuzzle.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalOperationalHealth.cs" Link="Api/RoyalOperationalHealth.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalAwardReviewGate.cs" Link="Api/RoyalAwardReviewGate.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/MatchSoftCoinBudget.cs" Link="Api/MatchSoftCoinBudget.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/LuckyCardChargeEligibility.cs" Link="Api/LuckyCardChargeEligibility.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/TableReactionCatalog.cs" Link="Api/TableReactionCatalog.cs" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Npgsql" Version="10.0.3" />
   </ItemGroup>

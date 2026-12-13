@@ -1,0 +1,52 @@
+name: Synthetic acceptance scenarios
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Synthetic suite to execute in the checkout
+        required: true
+        type: choice
+        options:
+          - e04
+          - mm01
+          - mm01-load
+          - rl01
+          - s13-qa
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@v4
+        if: inputs.suite == 'e04'
+        with:
+          node-version: '22'
+      - name: Run selected isolated suite
+        shell: bash
+        env:
+          HOKM_ACCEPTANCE_SUITE: ${{ inputs.suite }}
+        run: |
+          set -euo pipefail
+          case "$HOKM_ACCEPTANCE_SUITE" in
+            e04)
+              node docs/verify-e04-decision-v1.mjs
+              flag=--s12-e04
+              ;;
+            mm01) flag=--s12-mm01 ;;
+            mm01-load) flag=--s12-mm01-load ;;
+            rl01) flag=--s12-rl01 ;;
+            s13-qa) flag=--s13-qa ;;
+            *) printf '%s\n' 'Unknown synthetic suite.' >&2; exit 2 ;;
+          esac
+          dotnet run --project backend/tests/Hokmnameh.SmokeTests --configuration Release -- "$flag"

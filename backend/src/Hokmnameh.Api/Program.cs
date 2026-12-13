@@ -60,6 +60,14 @@ if (args.Length > 0 && args[0] == "--verify-audit")
     return;
 }
 
+// Operator-only aggregate snapshot. Normal HTTP hosting never calls this reader.
+if (args.Length > 0 && args[0] == "--royal-health")
+{
+    var settings = new ConfigurationBuilder().AddEnvironmentVariables().Build();
+    Environment.ExitCode = await RoyalOperationalHealthReader.RunAsync(args, settings);
+    return;
+}
+
 static string RatePartition(HttpContext context) =>
     $"ip:{context.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
 
