@@ -39,6 +39,11 @@ if (args is ["--s12-local-scenarios", var tier])
     await ScalabilityScenarios.RunAsync(clients);
     return;
 }
+if (args is ["--s12-e04"])
+{
+    E04AcceptanceScenarios.Run();
+    return;
+}
 var patternHandler = new PatternCaptureHandler();
 using (var http = new HttpClient(patternHandler))
 {
