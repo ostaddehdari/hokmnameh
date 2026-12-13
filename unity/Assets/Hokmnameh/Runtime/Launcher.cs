@@ -949,6 +949,9 @@ namespace Hokmnameh.Unity
                 // practice cards remain visible even on a narrow safe area.
                 return;
             }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (_online?.State?.room?.started != true) _online?.DrawBetaFunnelConsent();
+#endif
             if (_online != null && DevPhoneEndpointGuard.IsLocalDevelopmentUrl(_onlineUrl) &&
                 !_phoneDemo && _online.Profile != null &&
                 GUILayout.Button("Attach demo phone to this guest", GUILayout.Height(44)))

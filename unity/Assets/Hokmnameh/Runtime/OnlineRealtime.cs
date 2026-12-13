@@ -136,6 +136,8 @@ namespace Hokmnameh.Unity
                     using var socket = new ClientWebSocket();
                     _socket = socket;
                     socket.Options.SetRequestHeader("Authorization", "Bearer " + _token);
+                    socket.Options.SetRequestHeader(ClientReleaseProtocol.Header, ClientReleaseProtocol.Version);
+                    socket.Options.SetRequestHeader(ClientReleaseProtocol.RulesHeader, ClientReleaseProtocol.Rules);
                     using (var connectDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct))
                     {
                         connectDeadline.CancelAfter(TimeSpan.FromSeconds(15));

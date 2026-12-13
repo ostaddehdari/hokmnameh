@@ -685,15 +685,18 @@ namespace Hokmnameh.Unity
             int generation = _roomGeneration;
             long identity = _hudRefresh.CaptureIdentity();
             _roomJoinPending = true;
+            ReportBetaStep("connect-attempt");
             _runner.StartCoroutine(Request("POST", requireCut ? "/api/v2/rooms" : "/api/v1/rooms",
             practice ? "{\"mode\":\"practice\",\"practiceDifficulty\":" + practiceDifficulty.ToString(CultureInfo.InvariantCulture) + "}" : "{\"mode\":\"free\"}", data =>
             {
                 SetRoom(JsonUtility.FromJson<OnlineJoin>(data));
+                ReportBetaStep("connect-ok");
                 if (practice) _onboarding.EndPractice();
             }, null, () =>
             {
                 if (generation != _roomGeneration) return;
                 _roomJoinPending = false;
+                ReportBetaStep("connect-failed");
                 if (practice) _onboarding.EndPractice();
             }, isCurrent: () => generation == _roomGeneration && _hudRefresh.IsCurrentIdentity(identity),
                 onUnauthorized: RejectRoomSession));
@@ -741,9 +744,19 @@ namespace Hokmnameh.Unity
             int generation = _roomGeneration;
             long identity = _hudRefresh.CaptureIdentity();
             _roomJoinPending = true;
+            ReportBetaStep("connect-attempt");
             _runner.StartCoroutine(Request("POST", "/api/v1/rooms/join/" + Uri.EscapeDataString(code.ToUpperInvariant()),
-                null, data => SetRoom(JsonUtility.FromJson<OnlineJoin>(data)),
-                onFailure: () => { if (generation == _roomGeneration) _roomJoinPending = false; },
+                null, data =>
+                {
+                    SetRoom(JsonUtility.FromJson<OnlineJoin>(data));
+                    ReportBetaStep("connect-ok");
+                },
+                onFailure: () =>
+                {
+                    if (generation != _roomGeneration) return;
+                    _roomJoinPending = false;
+                    ReportBetaStep("connect-failed");
+                },
                 isCurrent: () => generation == _roomGeneration && _hudRefresh.IsCurrentIdentity(identity),
                 onUnauthorized: RejectRoomSession));
         }
@@ -957,6 +970,13 @@ namespace Hokmnameh.Unity
             var previousGame = State?.game;
             State = incoming;
             _lastAcceptedRoomVersion = incoming.stateVersion;
+            if (previousGame != null && incoming.game != null &&
+                (incoming.game.round > previousGame.round ||
+                 (incoming.game.phase == (int)GamePhase.Finished && previousGame.phase != incoming.game.phase)))
+            {
+                ReportBetaStep("hand-finished");
+                if (incoming.room.mode == "practice") ReportBetaStep("tutorial-finished");
+            }
             bool timedTurn = incoming.game != null && (incoming.game.phase == (int)GamePhase.ChoosingTrump ||
                 incoming.game.phase == (int)GamePhase.Playing);
             string rawDeadline = IsCutPending ? incoming.room.cutDeadline : timedTurn ? incoming.turnDeadline : null;
@@ -982,7 +1002,10 @@ namespace Hokmnameh.Unity
                     request.SetRequestHeader("Content-Type", "application/json");
                 }
                 if (!string.IsNullOrEmpty(_token)) request.SetRequestHeader("Authorization", "Bearer " + _token);
-                request.SetRequestHeader("X-Hokm-Device-Id", _deviceId);
+                if (path.StartsWith("/api/v1/beta-funnel/", StringComparison.Ordinal)) request.redirectLimit = 0;
+                else request.SetRequestHeader("X-Hokm-Device-Id", _deviceId);
+                request.SetRequestHeader(ClientReleaseProtocol.Header, ClientReleaseProtocol.Version);
+                request.SetRequestHeader(ClientReleaseProtocol.RulesHeader, ClientReleaseProtocol.Rules);
                 if (!string.IsNullOrEmpty(ifMatch)) request.SetRequestHeader("If-Match", ifMatch);
                 request.timeout = 12;
                 yield return request.SendWebRequest();

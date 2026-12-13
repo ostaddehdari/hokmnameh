@@ -88,6 +88,13 @@ static bool TryVersion(HttpRequest request, out long version)
         long.TryParse(tag[1..^1], out version) && version > 0;
 }
 
+if (args is ["--beta-funnel-summary", ..])
+{
+    var settings = new ConfigurationBuilder().AddEnvironmentVariables().Build();
+    Environment.ExitCode = await BetaFunnelEndpoints.RunSummaryAsync(args, settings);
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<AuthService>();
 builder.Services.AddSingleton<IPhoneVerificationSender, DisabledPhoneVerificationSender>();
@@ -158,6 +165,7 @@ var app = builder.Build();
 app.Services.GetRequiredService<AdminPortal>().Map(app);
 app.UseForwardedHeaders();
 app.UseHokmOperationalTelemetry();
+app.UseHokmReleaseCompatibility();
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });
 app.UseRateLimiter();
 if (app.Configuration.GetValue<bool>("Hokm:EnableSwagger"))
@@ -170,6 +178,7 @@ if (app.Configuration.GetValue<bool>("Hokm:EnableSwagger"))
     });
 }
 var api = app.MapGroup("/hokmnameh");
+api.MapDevelopmentBetaFunnel(app);
 api.MapSponsoredSkinPresentation(app.Configuration);
 api.MapDecisionReports(app.Services);
 if (api.MapSponsoredTournaments(app.Configuration))
