@@ -1,0 +1,336 @@
+using System.IO.Pipelines;
+using System.Text.Json;
+using Hokmnameh.Api;
+using Hokmnameh.Core;
+using Hokmnameh.Unity;
+
+internal static class EndToEndQaScenarios
+{
+    private static readonly DateTimeOffset QuarterBoundary = new(2026, 4, 1, 0, 0, 0, TimeSpan.Zero);
+    private static readonly JsonSerializerOptions Wire = JsonOptions.Default;
+    private const int MaxAuthoritySteps = 900;
+
+    internal static async Task RunAsync()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var accounts = Enumerable.Range(1, 4).Select(SyntheticId).ToArray();
+        await FourSeatRoomAsync(accounts, deadline.Token);
+        Console.WriteLine("S13-W01 online authority, replacement, reconnect and completion");
+        await LocalSeatChannelsAsync(deadline.Token);
+        Console.WriteLine("S13-W01 LAN pair and private state contracts");
+        PracticeControl(accounts[0], deadline.Token);
+        EconomyAndSeason(accounts);
+        Console.WriteLine("S13-W01 practice control, economy, season and reactions");
+        LocalizedLayout();
+        Console.WriteLine("S13-W01 Persian/English HUD layout contract");
+    }
+
+    private static async Task FourSeatRoomAsync(Guid[] accounts, CancellationToken ct)
+    {
+        var events = new OutcomeCapture();
+        var room = new GameRoom(SyntheticId(51), "QA-S13", "free", accounts[0], 30,
+            ClassicRules.ImmutableId, new ManualTimeProvider(QuarterBoundary), events, requireCut: true);
+        var connections = accounts.Select((_, seat) => SyntheticId(10 + seat)).ToArray();
+        var sockets = accounts.Select(_ => new CapturingSocket()).ToArray();
+        try
+        {
+            for (var seat = 1; seat < 4; seat++)
+                Check(room.Join(accounts[seat]).Seat == seat, "Four distinct original members");
+            Check(room.Join(accounts[2]).Seat == 2 && room.View().PlayerCount == 4, "Join is idempotent");
+            for (var seat = 0; seat < 4; seat++)
+                room.RegisterSocket(connections[seat], sockets[seat], accounts[seat]);
+
+            var cut = JsonSerializer.SerializeToElement(room.State(accounts[3]), Wire);
+            Check(cut.GetProperty("isYourCut").GetBoolean(), "Cut authority belongs to the fourth seat");
+            room.Cut(accounts[3], new(17, SyntheticId(20), cut.GetProperty("cutStateVersion").GetInt64()));
+            await room.BroadcastAsync(ct);
+            CheckFourPrivateFrames(sockets, ClassicRules.PreliminaryCardsPerSeat);
+
+            var chooser = Read(room, accounts[0]);
+            room.ChooseTrump(accounts[0], new VersionedTrumpRequest(HokmBot.PickTrump(chooser.Game),
+                SyntheticId(21), chooser.Version));
+            await room.BroadcastAsync(ct);
+            CheckFourPrivateFrames(sockets, ClassicRules.CardsPerSeat);
+
+            var control = Read(room, accounts[0]);
+            Check(control.Game.turn == 0, "Hakem leads the first trick");
+            var mailbox = new RealtimeMailbox();
+            long oldEpoch = mailbox.Begin();
+            mailbox.Publish(oldEpoch, sockets[0].Messages[^1]);
+            mailbox.End(oldEpoch);
+            room.RemoveSocket(connections[0]);
+            room.Leave(accounts[0], new(control.Epoch, SyntheticId(22)));
+            var replaced = Read(room, accounts[0]);
+            Check(replaced.Control == "replacement-bot" && replaced.Epoch == control.Epoch + 1,
+                "Explicit handover binds replacement to the original seat");
+            Check(room.Tick(), "Replacement plays a server-authoritative move");
+            var played = Read(room, accounts[0]);
+            Check(played.Version == replaced.Version + 1 &&
+                played.Game.trick.Length == 1 && played.Game.trick[0].seat == 0 &&
+                played.Game.hand.Length == ClassicRules.CardsPerSeat - 1 &&
+                events.AutomaticSeats.Contains(0), "Replacement commits one legal move for its seat");
+
+            using var reconnected = new CapturingSocket();
+            room.RegisterSocket(SyntheticId(23), reconnected, accounts[0]);
+            await room.BroadcastAsync(ct);
+            room.RemoveSocket(SyntheticId(23));
+            var newEpoch = mailbox.Begin();
+            mailbox.Publish(newEpoch, reconnected.Messages.Single());
+            mailbox.Publish(oldEpoch, sockets[0].Messages[^1]);
+            Check(mailbox.TryRead(out var recovered, out var epoch) && epoch == newEpoch,
+                "A delayed frame cannot replace the reconnect generation");
+            using (var frame = JsonDocument.Parse(recovered))
+                Check(frame.RootElement.GetProperty("stateVersion").GetInt64() == played.Version &&
+                    frame.RootElement.GetProperty("state").GetProperty("yourSeat").GetInt32() == 0,
+                    "Reconnected member receives the same committed seat and cursor");
+
+            room.Reclaim(accounts[0], new(played.Epoch, SyntheticId(24)));
+            var reclaimed = Read(room, accounts[0]);
+            Check(reclaimed.Control == "human" && reclaimed.Epoch == played.Epoch + 1,
+                "Current control epoch returns the original seat to its member");
+            for (var seat = 1; seat < 4; seat++) room.RemoveSocket(connections[seat]);
+            var terminal = Finish(room, accounts, ct);
+            Check(terminal.winnerTeam is 0 or 1 && terminal.matchPoints[terminal.winnerTeam] >= ClassicRules.MatchTargetPoints,
+                "A reclaimed four-seat match reaches a terminal winner");
+            Check(events.ClosedRounds.Count == terminal.round && (events.ClosedRounds[0].EligibleSeats & 1) == 0,
+                "An assisted seat stays ineligible for the round despite reclaim");
+        }
+        finally
+        {
+            room.DisconnectActorSockets();
+            foreach (var socket in sockets) socket.Dispose();
+        }
+    }
+
+    private static GameSnapshot Finish(GameRoom room, IReadOnlyList<Guid> accounts, CancellationToken ct)
+    {
+        for (int step = 0; step < MaxAuthoritySteps; step++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var state = JsonSerializer.SerializeToElement(room.State(accounts[0]), Wire);
+            if (room.View().CutPhase == "CUT_PENDING")
+            {
+                var cutter = Enumerable.Range(0, accounts.Count).FirstOrDefault(seat =>
+                    JsonSerializer.SerializeToElement(room.State(accounts[seat]), Wire).GetProperty("isYourCut").GetBoolean(), -1);
+                if (cutter >= 0)
+                    room.Cut(accounts[cutter], new(19, Guid.NewGuid(), state.GetProperty("cutStateVersion").GetInt64()));
+                else
+                    Check(room.Tick(), "A replacement may complete its cut");
+                continue;
+            }
+            var current = Read(room, accounts[0]);
+            var phase = (GamePhase)current.Game.phase;
+            if (phase == GamePhase.Finished) return current.Game;
+            if (phase == GamePhase.Waiting || current.Game.turn >= accounts.Count)
+            {
+                Check(room.Tick(), "Only a round boundary or bot control advances the clock-free fixture");
+                continue;
+            }
+            int turn = current.Game.turn;
+            var acting = Read(room, accounts[turn]);
+            if (phase == GamePhase.ChoosingTrump)
+                room.ChooseTrump(accounts[turn], new VersionedTrumpRequest(HokmBot.PickTrump(acting.Game),
+                    Guid.NewGuid(), acting.Version));
+            else
+                room.Play(accounts[turn], new VersionedPlayRequest(
+                    ClassicRules.LegalCards(acting.Game.hand, acting.Game.ledSuit).Min(), Guid.NewGuid(), acting.Version));
+        }
+        throw new InvalidOperationException("A fixture match must finish within the authority step bound");
+    }
+
+    private static void CheckFourPrivateFrames(CapturingSocket[] sockets, int expectedHand)
+    {
+        var distinct = new HashSet<int>();
+        long? cursor = null;
+        string? commitment = null;
+        for (int seat = 0; seat < sockets.Length; seat++)
+        {
+            using var frame = JsonDocument.Parse(sockets[seat].Messages[^1]);
+            var root = frame.RootElement;
+            var game = root.GetProperty("state").Deserialize<GameSnapshot>(Wire);
+            Check(game is not null && LanWire.IsPrivateRoundView(game, seat) &&
+                game.hand.Length == expectedHand && game.hand.All(distinct.Add), "Only one disjoint private hand per socket");
+            long version = root.GetProperty("stateVersion").GetInt64();
+            cursor ??= version;
+            commitment ??= game!.shuffleCommitment;
+            Check(cursor == version && commitment == game!.shuffleCommitment, "Seats agree on the public round and cursor");
+            var privatePackets = root.GetProperty("privateRoundDeals");
+            Check(privatePackets.GetArrayLength() == (expectedHand == ClassicRules.PreliminaryCardsPerSeat ? 1 : 2),
+                "Only committed boundary packets for the caller are projected");
+            foreach (var deal in privatePackets.EnumerateArray())
+                Check(deal.GetProperty("metadata").GetProperty("recipientSeat").GetInt32() == seat,
+                    "Private E-04 metadata selects the bound recipient");
+        }
+        Check(distinct.Count == expectedHand * 4, "The four legal packets do not overlap");
+    }
+
+    private static async Task LocalSeatChannelsAsync(CancellationToken ct)
+    {
+        var matchId = SyntheticId(52);
+        var hostGame = new HokmGame(matchId);
+        using var prepared = E04Shuffle.Create(matchId, 1, ClassicRules.ImmutableId,
+            Enumerable.Range(1, 32).Select(value => (byte)value).ToArray(),
+            Enumerable.Range(41, 16).Select(value => (byte)value).ToArray(), 17);
+        hostGame.StartRound(0, prepared);
+        hostGame.ChooseTrump(0, HokmBot.PickTrump(hostGame.Snapshot(0)));
+        var seats = Enumerable.Range(0, 4).Select(_ => LanSecureChannel.NewSecret()).ToArray();
+        try
+        {
+            // The three guest links exercise actual pairing and wire payloads. Pipe streams
+            // stay in-process and have a finite cancellation budget.
+            var guests = Enumerable.Range(1, 3).Select(seat => RoundTripSeatAsync(hostGame.Snapshot(seat), seat, seats, ct));
+            int[] confirmed = await Task.WhenAll(guests);
+            Check(confirmed.SequenceEqual(new[] { 1, 2, 3 }) && LanWire.IsPrivateRoundView(hostGame.Snapshot(0), 0),
+                "A local host with three independently paired peers scopes every private view");
+        }
+        finally
+        {
+            foreach (var secret in seats) System.Security.Cryptography.CryptographicOperations.ZeroMemory(secret);
+        }
+    }
+
+    private static async Task<int> RoundTripSeatAsync(GameSnapshot view, int seat, byte[][] seatSecrets, CancellationToken ct)
+    {
+        var toGuest = new Pipe();
+        var toHost = new Pipe();
+        await using var host = new InProcessPipeStream(toHost.Reader.AsStream(), toGuest.Writer.AsStream(), ct);
+        await using var guest = new InProcessPipeStream(toGuest.Reader.AsStream(), toHost.Writer.AsStream(), ct);
+        var hostTask = Task.Run(() =>
+        {
+            var channel = LanSecureChannel.Accept(host, seatSecrets, out int bound);
+            Check(bound == seat && view.yourSeat == bound, "Pairing binds the host's outgoing view");
+            channel.Write(JsonSerializer.Serialize(new LanPacket
+            {
+                type = "state", seat = bound, version = 1, state = JsonSerializer.Serialize(view, Wire)
+            }, Wire));
+            Check(JsonSerializer.Deserialize<LanPacket>(channel.Read(), Wire) is { type: "ping" } ping &&
+                LanWire.IsGuestCommand(ping), "A supported guest command arrives on the paired link");
+            return bound;
+        }, ct);
+        var guestTask = Task.Run(() =>
+        {
+            var channel = LanSecureChannel.Connect(guest, seatSecrets[seat]);
+            var packet = JsonSerializer.Deserialize<LanPacket>(channel.Read(), Wire);
+            Check(packet is { type: "state", version: 1 } && packet.seat == seat &&
+                JsonSerializer.Deserialize<GameSnapshot>(packet.state, Wire) is { } game &&
+                LanWire.IsPrivateRoundView(game, seat), "A round-trip view is usable by its receiving LAN seat");
+            channel.Write(JsonSerializer.Serialize(new LanPacket { type = "ping" }, Wire));
+        }, ct);
+        await Task.WhenAll(hostTask, guestTask);
+        return await hostTask;
+    }
+
+    private static void PracticeControl(Guid owner, CancellationToken ct)
+    {
+        var events = new OutcomeCapture();
+        var room = new GameRoom(SyntheticId(53), "QA-BOTS", "practice", owner, 30,
+            ClassicRules.ImmutableId, new ManualTimeProvider(QuarterBoundary), events);
+        try
+        {
+            var terminal = Finish(room, new[] { owner }, ct);
+            Check(events.AutomaticSeats.SetEquals(new[] { 1, 2, 3 }) && terminal.winnerTeam is 0 or 1 &&
+                events.ClosedRounds.Count > 0 && events.ClosedRounds.All(result => (result.EligibleSeats & ~1) == 0),
+                "Practice bots play but never become eligible human seats");
+        }
+        finally { room.DisconnectActorSockets(); }
+    }
+
+    private static void EconomyAndSeason(Guid[] accounts)
+    {
+        var seats = accounts.Select((id, seat) => new RoyalResultSeat(id, seat % 2, true, true, false)).ToArray();
+        var result = new RoyalAdjudicatedMatch(SyntheticId(60), SyntheticId(61), RoyalMatchMode.Ranked,
+            RoyalAdjudicationStatus.Final, QuarterBoundary.AddMinutes(-5), QuarterBoundary, 0, seats);
+        MatchSoftCoinDecision Coin(RoyalAdjudicatedMatch match, bool? bots) =>
+            MatchSoftCoinBudget.Plan(accounts[0], new(match, bots), 10, 100, [], []).Decision;
+        Check(Coin(result, false) == MatchSoftCoinDecision.Proposed &&
+            Coin(result with { Mode = RoyalMatchMode.Practice }, false) == MatchSoftCoinDecision.NotEligible &&
+            Coin(result with { Mode = RoyalMatchMode.Lan }, false) == MatchSoftCoinDecision.NotEligible &&
+            Coin(result, true) == MatchSoftCoinDecision.NotEligible && Coin(result, null) == MatchSoftCoinDecision.NotEligible,
+            "Practice, LAN, assisted or unattested results propose no soft coins");
+        var subject = new RankedAdmissionSubject(accounts[0], true, true, true, false, new RankedSkill(100, 10),
+            RankedParticipation.None, false);
+        Check(RankedQueueAdmission.TryCreateSolo(accounts[0], subject, SyntheticId(62), QuarterBoundary, out var ticket) ==
+            RankedAdmissionResult.Allowed && ticket?.FirstAccountId == accounts[0],
+            "Ranked admission relies on eligibility facts without a wallet requirement");
+        var policy = new RankedSeasonPolicy("qa-fixture", new[] { 0, 100, 200, 300, 400, 500 }, 5000);
+        var before = RankedSeasonPolicy.WindowContaining(QuarterBoundary.AddTicks(-1));
+        var after = RankedSeasonPolicy.WindowContaining(QuarterBoundary);
+        Check(before.Id == "2026-Q1" && before.EndsBefore == QuarterBoundary && after.Id == "2026-Q2" &&
+            after.StartsAt == QuarterBoundary && policy.PreviewResetCups(500, 100) == 300,
+            "The UTC quarter changes exactly once and reset preview cannot grant cups");
+        Check(TableReactionCatalog.Find("gg") is { Kind: "phrase" } &&
+            TableReactionCatalog.Find("hello, this is free text") is null &&
+            !TableReactionCatalog.View.DeliveryEnabled, "Table reactions are limited to approved catalog entries");
+    }
+
+    private static void LocalizedLayout()
+    {
+        foreach (int width in new[] { 300, 520, 720 })
+        {
+            var rtl = ProfileHudLayout.CreateResponsive(width, true, true, true);
+            var ltr = ProfileHudLayout.CreateResponsive(width, false, true, true);
+            foreach (var (fa, en) in new[] { (rtl.Avatar, ltr.Avatar), (rtl.Name, ltr.Name),
+                (rtl.Level, ltr.Level), (rtl.Reputation, ltr.Reputation) })
+                Check(fa.Width == en.Width && fa.Y == en.Y && Math.Abs(fa.X + en.X + en.Width - width) < 0.001,
+                    "Both layouts preserve the same independent profile values");
+        }
+        Check(ProfileHudText.Level(12, true) == "سطح ۱۲" && ProfileHudText.Level(12, false) == "Lv 12" &&
+            SafeAreaLayout.TryCreate(1080, 1920, 50, 90, 980, 1750, out var safe) && safe.Scale > 0,
+            "Localized stat values and constrained viewport projection remain available");
+    }
+
+    private static Guid SyntheticId(int value) => new(value, 0, 0, new byte[8]);
+    private sealed record SeatState(GameSnapshot Game, long Version, string Control, int Epoch);
+
+    private static SeatState Read(GameRoom room, Guid account)
+    {
+        var state = JsonSerializer.SerializeToElement(room.State(account), Wire);
+        return new(state.GetProperty("game").Deserialize<GameSnapshot>(Wire) ??
+            throw new InvalidOperationException("Expected a committed game state"),
+            state.GetProperty("stateVersion").GetInt64(),
+            state.GetProperty("yourControl").GetString() ?? "",
+            state.GetProperty("controlEpoch").GetInt32());
+    }
+
+    private static void Check(bool condition, string name)
+    {
+        if (!condition) throw new InvalidOperationException(name);
+    }
+
+    // Retains only no-secret round/outcome metadata. The real authority still
+    // generates and disposes its prepared round outside this capture adapter.
+    private sealed class OutcomeCapture : IMatchEventStore
+    {
+        internal HashSet<int> AutomaticSeats { get; } = new();
+        internal List<RoundOutcomeV1> ClosedRounds { get; } = new();
+
+        public void Append(Guid roomId, CommandV1 command, int? publicValue, E04Round? preparedRound, RoundOutcomeV1? outcome)
+        {
+            if (command.Kind == "card-auto-played") AutomaticSeats.Add(command.ActorSeat);
+            if (outcome is not null) ClosedRounds.Add(outcome);
+        }
+    }
+
+    // LanSecureChannel has a synchronous Stream contract. This adapter gives
+    // every read/write a shared finite deadline without creating a listener.
+    private sealed class InProcessPipeStream(Stream readable, Stream writable, CancellationToken ct) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanWrite => true;
+        public override bool CanSeek => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) =>
+            readable.ReadAsync(buffer.AsMemory(offset, count), ct).AsTask().GetAwaiter().GetResult();
+        public override void Write(byte[] buffer, int offset, int count) =>
+            writable.WriteAsync(buffer.AsMemory(offset, count), ct).AsTask().GetAwaiter().GetResult();
+        public override void Flush() => writable.FlushAsync(ct).GetAwaiter().GetResult();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { readable.Dispose(); writable.Dispose(); }
+            base.Dispose(disposing);
+        }
+    }
+}

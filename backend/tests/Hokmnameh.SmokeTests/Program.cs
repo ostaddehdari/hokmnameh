@@ -59,6 +59,11 @@ if (args is ["--s12-rl01"])
     await RoyalAcceptanceScenarios.RunAsync();
     return;
 }
+if (args is ["--s13-qa"])
+{
+    await EndToEndQaScenarios.RunAsync();
+    return;
+}
 var patternHandler = new PatternCaptureHandler();
 using (var http = new HttpClient(patternHandler))
 {
