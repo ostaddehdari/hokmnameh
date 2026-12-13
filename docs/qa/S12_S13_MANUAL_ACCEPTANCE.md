@@ -12,6 +12,7 @@ uses generated fixtures, and needs no deployment credentials.
 | `mm01-load` | Separate bounded, in-process ranked queue profile |
 | `rl01` | Royal Legacy award and claim invariants and bounded synthetic recovery cases |
 | `s13-qa` | Cross-component gameplay, privacy and economy regression fixtures |
+| `arena-rules` | Offline experimental tactical rules, conflict and legal-action fixtures for the separate Arena ruleset |
 
 Run the corresponding flags in the smoke project from the repository root.
 The four-device evidence and release checks remain separate from these

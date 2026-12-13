@@ -13,6 +13,7 @@ on:
           - mm01-load
           - rl01
           - s13-qa
+          - arena-rules
 
 permissions:
   contents: read
@@ -47,6 +48,7 @@ jobs:
             mm01-load) flag=--s12-mm01-load ;;
             rl01) flag=--s12-rl01 ;;
             s13-qa) flag=--s13-qa ;;
+            arena-rules) flag=--s14-arena-rules ;;
             *) printf '%s\n' 'Unknown synthetic suite.' >&2; exit 2 ;;
           esac
           dotnet run --project backend/tests/Hokmnameh.SmokeTests --configuration Release -- "$flag"
