@@ -44,6 +44,16 @@ if (args is ["--s12-e04"])
     E04AcceptanceScenarios.Run();
     return;
 }
+if (args is ["--s12-mm01"])
+{
+    Assert(RankedMm01Scenarios.Run() == 25, "25 MM-01 acceptance scenarios");
+    return;
+}
+if (args is ["--s12-mm01-load"])
+{
+    RankedMm01Scenarios.RunLoad();
+    return;
+}
 var patternHandler = new PatternCaptureHandler();
 using (var http = new HttpClient(patternHandler))
 {
