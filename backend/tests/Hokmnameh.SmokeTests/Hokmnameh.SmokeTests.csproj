@@ -53,6 +53,16 @@
     <Compile Include="../../src/Hokmnameh.Api/RankedSkillQuality.cs" Link="Api/RankedSkillQuality.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedSessionAllocator.cs" Link="Api/RankedSessionAllocator.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedIntegrityReview.cs" Link="Api/RankedIntegrityReview.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalLegacyAwards.cs" Link="Api/RoyalLegacyAwards.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalRewardClaims.cs" Link="Api/RoyalRewardClaims.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalPublishedCollections.cs" Link="Api/RoyalPublishedCollections.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalFocusSelection.cs" Link="Api/RoyalFocusSelection.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalSeasonalCollections.cs" Link="Api/RoyalSeasonalCollections.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalStoryRegistry.cs" Link="Api/RoyalStoryRegistry.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalContentLifecycle.cs" Link="Api/RoyalContentLifecycle.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalHallPuzzle.cs" Link="Api/RoyalHallPuzzle.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalOperationalHealth.cs" Link="Api/RoyalOperationalHealth.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalAwardReviewGate.cs" Link="Api/RoyalAwardReviewGate.cs" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Npgsql" Version="10.0.3" />
   </ItemGroup>

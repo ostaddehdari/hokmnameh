@@ -8,6 +8,7 @@ internal enum RoyalAwardCorrectionReason { VoidedResult = 1, MisattributedAward,
 internal enum RoyalAwardLedgerWrite { Applied, Replay, Conflict }
 internal sealed record RoyalAwardCorrection(Guid MatchId, Guid AccountId, Guid ResultId,
     Guid DecisionId, Guid ReviewerId, RoyalAwardCorrectionReason Reason, DateTimeOffset CorrectedAt);
+internal readonly record struct RoyalReviewedAward(RoyalReviewGateStatus Review, RoyalStoredAward? AwardOutcome = null);
 internal readonly record struct RoyalStoredAward(RoyalAwardStatus Status, RoyalPieceAward? Award = null,
     bool Compensated = false)
 {
@@ -25,7 +26,17 @@ internal sealed class RoyalAwardLedger(string connectionString)
     private sealed record Stored(RoyalPieceAward Award, Guid? CompensationId);
     private readonly record struct Progress(int Count, long Version);
 
-    internal RoyalStoredAward Apply(Guid accountId, RoyalAdjudicatedMatch match, RoyalFocusAtStart? lockedFocus,
+    internal RoyalReviewedAward ApplyReviewed(Guid accountId, RoyalAdjudicatedMatch match, RoyalFocusAtStart? lockedFocus,
+        RoyalPublishedCollection? publishedRevision, string participationPolicyRevision, RoyalAwardReviewReceipt? receipt)
+    {
+        ArgumentNullException.ThrowIfNull(match);
+        var review = RoyalAwardReviewGate.Evaluate(accountId, match, participationPolicyRevision, receipt);
+        return review == RoyalReviewGateStatus.Clear
+            ? new(review, Apply(accountId, match, lockedFocus, publishedRevision, participationPolicyRevision))
+            : new(review);
+    }
+
+    private RoyalStoredAward Apply(Guid accountId, RoyalAdjudicatedMatch match, RoyalFocusAtStart? lockedFocus,
         RoyalPublishedCollection? publishedRevision, string participationPolicyRevision)
     {
         ArgumentNullException.ThrowIfNull(match);

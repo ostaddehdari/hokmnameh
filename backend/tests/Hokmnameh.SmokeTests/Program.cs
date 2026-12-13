@@ -54,6 +54,11 @@ if (args is ["--s12-mm01-load"])
     RankedMm01Scenarios.RunLoad();
     return;
 }
+if (args is ["--s12-rl01"])
+{
+    await RoyalAcceptanceScenarios.RunAsync();
+    return;
+}
 var patternHandler = new PatternCaptureHandler();
 using (var http = new HttpClient(patternHandler))
 {
