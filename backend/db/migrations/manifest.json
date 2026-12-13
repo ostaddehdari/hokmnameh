@@ -151,6 +151,11 @@
       "version": "030_match_actor_ownership",
       "file": "030_match_actor_ownership.sql",
       "sha256": "ff094d651934fc941b658b2321fc29b4d6c9ad85a5b4fb888aef5c8897a5e33f"
+    },
+    {
+      "version": "031_development_beta_funnel",
+      "file": "031_development_beta_funnel.sql",
+      "sha256": "c96ecdf54ee31592ba1dd331c341708256c8c314a9d97479f9b8e61a7ea202a3"
     }
   ]
 }

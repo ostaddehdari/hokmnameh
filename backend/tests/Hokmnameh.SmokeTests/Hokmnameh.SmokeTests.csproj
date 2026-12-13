@@ -31,6 +31,7 @@
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/OnboardingFlow.cs" Link="Ui/OnboardingFlow.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/HudRefreshGate.cs" Link="Ui/HudRefreshGate.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/OnlineRealtime.cs" Link="Ui/OnlineRealtime.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/ClientReleaseProtocol.cs" Link="Ui/ClientReleaseProtocol.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanSecureChannel.cs" Link="Ui/LanSecureChannel.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanWire.cs" Link="Ui/LanWire.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanInvite.cs" Link="Ui/LanInvite.cs" />
@@ -66,6 +67,7 @@
     <Compile Include="../../src/Hokmnameh.Api/MatchSoftCoinBudget.cs" Link="Api/MatchSoftCoinBudget.cs" />
     <Compile Include="../../src/Hokmnameh.Api/LuckyCardChargeEligibility.cs" Link="Api/LuckyCardChargeEligibility.cs" />
     <Compile Include="../../src/Hokmnameh.Api/TableReactionCatalog.cs" Link="Api/TableReactionCatalog.cs" />
+    <Compile Include="../../../unity/Packages/com.hokmnameh.core/Runtime/ArenaRound.cs" Link="Core/ArenaRound.cs" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Npgsql" Version="10.0.3" />
   </ItemGroup>

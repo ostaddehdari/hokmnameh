@@ -64,6 +64,11 @@ if (args is ["--s13-qa"])
     await EndToEndQaScenarios.RunAsync();
     return;
 }
+if (args is ["--s14-arena-rules"])
+{
+    ArenaRulesScenarios.Run();
+    return;
+}
 var patternHandler = new PatternCaptureHandler();
 using (var http = new HttpClient(patternHandler))
 {

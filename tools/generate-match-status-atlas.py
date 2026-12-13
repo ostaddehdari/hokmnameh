@@ -160,6 +160,36 @@ DECISION_COACH_LABELS = {
 }
 
 
+ARENA_PRACTICE_LABELS = {
+    "open": "تمرین آرنا در یونیتی", "title": "تمرین آرنا",
+    "sandbox": "آزمایشی، فقط در ویرایشگر، بدون پاداش آنلاین", "exit": "بازگشت به تنظیمات محلی",
+    "hide-guide": "بستن راهنما", "show-guide": "نمایش راهنما",
+    "start-hakem": "تمرین در نقش حاکم", "start-veto": "تمرین در برابر حاکم",
+    "practice-note": "شما و سه ربات تمرینی در چهار صندلی",
+    "guide-veto": "وتو با یک شارژ، رد حکم پیشنهادی حریف",
+    "guide-delegate": "تفویض حکم با یک شارژ، انتخاب حکم به دست یار",
+    "guide-lead": "واگذاری سرنوبت با یک شارژ، شروع بازی با کارت یار",
+    "guide-break": "شکستن خال با دو شارژ، بازی کارت از خال دیگر",
+    "guide-confirm": "زمان را ببینید و انتخابتان را تأیید کنید.",
+    "effects-on": "جلوه قدرت‌ها روشن", "effects-off": "جلوه قدرت‌ها خاموش",
+    "reduced": "حرکت کاهش‌یافته فعال است.", "unavailable": "ساخت راند تمرینی ناموفق بود.",
+    "ChooseTrump": "انتخاب حکم", "VetoWindow": "مهلت وتوی حکم",
+    "ChooseAfterVeto": "انتخاب حکم تازه پس از وتو", "OpeningWindow": "مهلت واگذاری سرنوبت",
+    "Playing": "بازی کارت", "Finished": "راند تمام شد",
+    "DelegateTrump": "تفویض حکم با یک شارژ", "VetoTrump": "وتوی حکم با یک شارژ",
+    "TransferLead": "واگذاری سرنوبت با یک شارژ", "BreakSuit": "شکستن خال با دو شارژ",
+    "PlayCard": "بازی کارت انتخاب‌شده", "Pass": "عبور",
+    "charges": "شارژهای شما", "seconds": "ثانیه باقی‌مانده", "current-seat": "صندلی نوبت‌دار",
+    "seat": "صندلی", "your-tricks": "دست‌های برده تیم شما", "their-tricks": "دست‌های برده تیم مقابل",
+    "trump": "حکم", "trump-proposed": "حکم پیشنهادی", "current-trick": "دست جاری",
+    "last-trick": "دست پیشین", "your-hand": "کارت‌های شما", "break-cancel": "لغو شکستن خال",
+    "wait": "در انتظار صندلی دیگر", "confirm": "تأیید انتخاب", "clear": "پاک کردن انتخاب",
+    "won": "تیم شما برنده شد.", "lost": "تیم مقابل برنده شد.", "again": "انتخاب تمرین دیگر",
+    "rejected": "فرمان در دسترس نیست. در نوبت جاری دوباره انتخاب کنید.",
+    "Spades": "پیک", "Hearts": "دل", "Diamonds": "خشت", "Clubs": "گشنیز",
+}
+
+
 def build(font_path: Path, output: Path, labels=LABELS, basename="MatchStatusFa", font_size=40, dense=False) -> None:
     if not features.check("raqm"):
         raise SystemExit("Pillow libraqm is required for Persian shaping")
@@ -215,7 +245,7 @@ if __name__ == "__main__":
     parser.add_argument("--font", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path(
         "unity/Assets/Hokmnameh/Resources/Hokmnameh"))
-    parser.add_argument("--atlas", choices=("match", "lan", "discovery", "invitation", "practice-keyboard", "practice-turn-rule", "table-felt", "lan-join-progress", "academy-starter", "decision-coach"), default="match")
+    parser.add_argument("--atlas", choices=("match", "lan", "discovery", "invitation", "practice-keyboard", "practice-turn-rule", "table-felt", "lan-join-progress", "academy-starter", "decision-coach", "arena-practice"), default="match")
     args = parser.parse_args()
     if args.atlas == "lan":
         build(args.font, args.output, LAN_LABELS, "LanExitFa", font_size=32, dense=True)
@@ -235,5 +265,7 @@ if __name__ == "__main__":
         build(args.font, args.output, ACADEMY_STARTER_LABELS, "AcademyStarterFa", font_size=32, dense=True)
     elif args.atlas == "decision-coach":
         build(args.font, args.output, DECISION_COACH_LABELS, "DecisionCoachFa", font_size=32, dense=True)
+    elif args.atlas == "arena-practice":
+        build(args.font, args.output, ARENA_PRACTICE_LABELS, "ArenaPracticeFa", font_size=32, dense=True)
     else:
         build(args.font, args.output)
