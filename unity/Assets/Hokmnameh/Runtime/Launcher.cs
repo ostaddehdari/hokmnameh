@@ -97,6 +97,13 @@ namespace Hokmnameh.Unity
         }
         private void Update()
         {
+#if UNITY_EDITOR
+            if (_arenaEditor.IsOpen)
+            {
+                _arenaEditor.Tick();
+                return;
+            }
+#endif
             ApplyPracticeExit();
             ApplyLanExit();
             ApplyLanStart();
@@ -412,6 +419,9 @@ namespace Hokmnameh.Unity
         }
         private void OnDestroy()
         {
+#if UNITY_EDITOR
+            _arenaEditor.Release();
+#endif
             _host?.Dispose(); _client?.Dispose(); _online?.Stop();
             _matchTable.ReleasePresentation();
             _coachCardFace.Release();
@@ -620,6 +630,13 @@ namespace Hokmnameh.Unity
 
         private void DrawMenu()
         {
+#if UNITY_EDITOR
+            if (_arenaEditor.IsOpen)
+            {
+                _arenaEditor.Draw(_title, _body, _lobby?.UsesPersian == true);
+                return;
+            }
+#endif
             GUILayout.Space(24);
             if (_lobby != null && LanButton("back-tables", "Back to tables", 48))
             {
@@ -627,6 +644,10 @@ namespace Hokmnameh.Unity
                 _lanJoinCode = ""; _showLanSeatCode = false; _lanInviteNotice = LanInviteNotice.None;
                 _showLobbyTools = false; SyncLobby(); return;
             }
+#if UNITY_EDITOR
+            if (LanButton("open", "Arena practice · Editor", 50, _arenaEditor.Labels))
+                _arenaEditor.Open();
+#endif
             DrawLocalMenu();
             GUILayout.Space(18);
             _matchTable.DrawPreMatchMotion(_lobby?.UsesPersian == true);
