@@ -114,6 +114,14 @@ builder.Services.AddSingleton(sp => new BehaviorReview(sp.GetRequiredService<ICo
 builder.Services.AddSingleton<RoomDirectory>();
 builder.Services.AddRankedSessionAllocator();
 builder.Services.AddHostedService<MatchTicker>();
+if (builder.Environment.IsDevelopment())
+{
+    builder.Services.AddSingleton<ArenaRollout>();
+    builder.Services.AddSingleton<ArenaBalanceMetrics>();
+    builder.Services.AddSingleton(services => new ArenaOnline(TimeProvider.System,
+        services.GetRequiredService<ArenaRollout>(), services.GetRequiredService<ArenaBalanceMetrics>()));
+    builder.Services.AddHostedService<ArenaOnline>(services => services.GetRequiredService<ArenaOnline>());
+}
 builder.Services.AddHealthChecks();
 builder.Services.AddOpenApi("v1");
 builder.Services.ConfigureHttpJsonOptions(opts => opts.SerializerOptions.IncludeFields = true);
@@ -137,6 +145,8 @@ builder.Services.AddRateLimiter(options =>
         FixedWindow(RatePartition(context), 10, TimeSpan.FromMinutes(5)));
     options.AddPolicy("authenticated-command", context =>
         FixedWindow(RatePartition(context), 120, TimeSpan.FromMinutes(1)));
+    options.AddPolicy("arena-command", context =>
+        FixedWindow(RatePartition(context), 240, TimeSpan.FromMinutes(1)));
     options.AddPolicy("websocket-connect", context =>
         FixedWindow(RatePartition(context), 20, TimeSpan.FromMinutes(1)));
     options.AddPolicy("admin-login", context =>
@@ -179,6 +189,7 @@ if (app.Configuration.GetValue<bool>("Hokm:EnableSwagger"))
 }
 var api = app.MapGroup("/hokmnameh");
 api.MapDevelopmentBetaFunnel(app);
+api.MapDevelopmentArena(app);
 api.MapSponsoredSkinPresentation(app.Configuration);
 api.MapDecisionReports(app.Services);
 if (api.MapSponsoredTournaments(app.Configuration))
