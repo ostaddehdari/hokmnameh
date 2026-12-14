@@ -50,8 +50,8 @@ namespace Hokmnameh.Core.Arena
         }
     }
 
-    // Presentation receives copies of one seat's hand and public plays. The local
-    // practice authority alone may select which seat it is entitled to project.
+    // Presentation receives copies of one seat's hand and public plays. The
+    // host selects the seat the caller is entitled to project.
     public sealed class ArenaSeatSnapshot
     {
         public ArenaPhase Phase { get; }
@@ -105,9 +105,8 @@ namespace Hokmnameh.Core.Arena
         }
     }
 
-    // One opt-in, unscored practice round. No Classic room, queue, replay
-    // protocol, economy or persistent match accepts these commands.
-    // The local host serializes commands and supplies monotonic authority time.
+    // One opt-in, unscored Arena round. The host serializes commands and
+    // supplies monotonic authority time. Classic uses a separate authority.
     public sealed class ArenaRound
     {
         public const string RulesetId = "hokm-arena-v1";

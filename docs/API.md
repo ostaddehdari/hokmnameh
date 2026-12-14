@@ -200,3 +200,13 @@ object after the same finished-match and original-seat checks. Its
 educational label. Older configured model versions keep their existing shapes.
 The Unity finished Free/Practice result opens the private report on demand.
 [Coach contract](stages/S11_W03_DECISION_COACH.md)
+
+### Arena development pilot (S14-W03)
+
+`/api/v1/arena/queue` accepts authenticated Arena admissions for the
+treatment cohort. `/api/v1/arena/rounds/{roundId}` exposes the requesting
+seat's private snapshot and versioned commands. Arena runs a separate,
+unscored round under `hokm-arena-v1`. The API is available on an isolated
+Development host with the pilot explicitly enabled. See the
+[Arena pilot contract](stages/S14_W03_ARENA_ROLLOUT.md) for the fields,
+operator controls and structured balance report.

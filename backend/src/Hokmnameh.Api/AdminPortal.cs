@@ -24,6 +24,16 @@ public sealed class AdminPortal(IConfiguration config, IpPanelPatternSender send
 
     public void Map(WebApplication app)
     {
+        if (app.Environment.IsDevelopment())
+        {
+            app.MapGet(Prefix + "arena-balance", (string revision, HttpContext context, ArenaBalanceMetrics balance) =>
+            {
+                Headers(context.Response);
+                if (!TrySession(context.Request, out _)) return Results.Unauthorized();
+                var report = balance.Summary(revision);
+                return report is null ? Results.BadRequest() : ArenaEndpoints.Json(report);
+            }).RequireRateLimiting("arena-command");
+        }
         app.MapGet(Prefix, async (HttpContext context, AdminSettingsStore store, CancellationToken ct) =>
         {
             Headers(context.Response);
