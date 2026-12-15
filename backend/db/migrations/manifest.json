@@ -156,6 +156,11 @@
       "version": "031_development_beta_funnel",
       "file": "031_development_beta_funnel.sql",
       "sha256": "c96ecdf54ee31592ba1dd331c341708256c8c314a9d97479f9b8e61a7ea202a3"
+    },
+    {
+      "version": "032_identity_challenge_scope",
+      "file": "032_identity_challenge_scope.sql",
+      "sha256": "7f0b0107c3af61123fa956e14c644280a40adcc5128a826ce8e579341e3bc6ed"
     }
   ]
 }

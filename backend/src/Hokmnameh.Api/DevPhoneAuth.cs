@@ -84,7 +84,11 @@ public sealed class DevPhoneAuth(AuthService accounts, IConfiguration config, IP
         var expires = DateTimeOffset.UtcNow.AddMinutes(5);
         await using var tx = await c.BeginTransactionAsync(ct);
         await using (var invalidate = new NpgsqlCommand(
-            "UPDATE phone_challenges_v1 SET invalidated_at=now() WHERE phone_e164=@phone AND consumed_at IS NULL AND invalidated_at IS NULL", c, tx))
+            """
+            UPDATE phone_challenges_v1 SET invalidated_at=now()
+            WHERE phone_e164=@phone AND purpose IN ('login','upgrade')
+              AND consumed_at IS NULL AND invalidated_at IS NULL
+            """, c, tx))
         {
             invalidate.Parameters.AddWithValue("phone", phone);
             await invalidate.ExecuteNonQueryAsync(ct);
@@ -117,7 +121,8 @@ public sealed class DevPhoneAuth(AuthService accounts, IConfiguration config, IP
         short attempts;
         await using (var read = new NpgsqlCommand("""
             SELECT account_id, code_mac, attempts FROM phone_challenges_v1
-            WHERE id=@id AND phone_e164=@phone AND consumed_at IS NULL AND invalidated_at IS NULL
+            WHERE id=@id AND phone_e164=@phone AND purpose IN ('login','upgrade')
+              AND consumed_at IS NULL AND invalidated_at IS NULL
               AND expires_at>now() FOR UPDATE
             """, c, tx))
         {

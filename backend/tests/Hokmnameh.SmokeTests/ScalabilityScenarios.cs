@@ -182,8 +182,8 @@ internal static class ScalabilityScenarios
             "A denied normal command must not advance state.");
         table.Room.ChooseTrump(table.Accounts[0], command);
         long committedVersion = Version(Snapshot(table.Room, table.Accounts[0]));
-        ExpectConflict(() => table.Room.ChooseTrump(table.Accounts[0], command), 409, "duplicate_action");
-        Require(Version(Snapshot(table.Room, table.Accounts[0])) == committedVersion,
+        var retry = table.Room.ChooseTrump(table.Accounts[0], command);
+        Require(retry.Replayed && Version(Snapshot(table.Room, table.Accounts[0])) == committedVersion,
             "A normal retry must not advance state twice.");
 
         // This is a local policy fixture. Live IP partitions and routing still
@@ -243,8 +243,9 @@ internal static class ScalabilityScenarios
         restored.ChooseTrump(persistent.Accounts[0], prepared);
         Require(store.Version == durableVersion + 1 && store.Checkpoint?.StateVersion == durableVersion + 1,
             "An interrupted action may commit once after recovery.");
-        ExpectConflict(() => restored.ChooseTrump(persistent.Accounts[0], prepared), 409, "duplicate_action");
-        Require(store.Version == durableVersion + 1, "A retried action must not duplicate durable events.");
+        var restoredRetry = restored.ChooseTrump(persistent.Accounts[0], prepared);
+        Require(restoredRetry.Replayed && store.Version == durableVersion + 1,
+            "A retried action must not duplicate durable events.");
 
         // Replay the preconditions against already committed synthetic ledgers.
         // These receipts do not grant, post, or spend anything.

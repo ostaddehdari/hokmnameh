@@ -23,6 +23,7 @@ namespace Hokmnameh.Core
         }
         public void Dispose()
         {
+            Array.Clear(Deck, 0, Deck.Length);
             Array.Clear(Seed, 0, Seed.Length); Array.Clear(Nonce, 0, Nonce.Length);
         }
     }
@@ -68,9 +69,8 @@ namespace Hokmnameh.Core
         {
             var salt = Hash(Text("hokmnameh/e04/hkdf-salt/v1"));
             var prk = Mac(salt, seed);
-            var okm = Mac(prk, Join(Label("hokmnameh/e04/shuffle-key/v1"), context, new byte[] { 1 }));
-            Array.Clear(prk, 0, prk.Length);
-            return okm;
+            try { return Mac(prk, Join(Label("hokmnameh/e04/shuffle-key/v1"), context, new byte[] { 1 })); }
+            finally { Array.Clear(prk, 0, prk.Length); }
         }
         private static uint Word(byte[] block, int offset)
         {
@@ -89,12 +89,18 @@ namespace Hokmnameh.Core
                 throw new ArgumentException("E04 requires 32-byte seed and 16-byte nonce");
             if (cutIndex.HasValue && (cutIndex < 1 || cutIndex > 51)) throw new ArgumentOutOfRangeException("cutIndex");
             var context = Context(matchId, roundNumber, rulesetId);
-            var commitment = Hash(Join(Label("hokmnameh/e04/commit/v1"), context, nonce, seed));
+            var preimage = Join(Label("hokmnameh/e04/commit/v1"), context, nonce, seed);
+            byte[] commitment;
+            try { commitment = Hash(preimage); }
+            finally { Array.Clear(preimage, 0, preimage.Length); }
+
+            var deck = new int[52];
+            byte[] block = Array.Empty<byte>();
             var key = ShuffleKey(seed, context);
             try
             {
-                var deck = new int[52]; for (int i = 0; i < 52; ++i) deck[i] = i;
-                ulong counter = 1; byte[] block = new byte[0]; int position = 32;
+                for (int i = 0; i < 52; ++i) deck[i] = i;
+                ulong counter = 1; int position = 32;
                 for (int i = 51; i > 0; --i)
                 {
                     int j;
@@ -102,6 +108,7 @@ namespace Hokmnameh.Core
                     {
                         if (position >= 32)
                         {
+                            Array.Clear(block, 0, block.Length);
                             block = Mac(key, Join(Label("hokmnameh/e04/stream/v1"), context, Be(counter++, 8)));
                             position = 0;
                         }
@@ -114,16 +121,25 @@ namespace Hokmnameh.Core
                 return new E04Round(result, BitConverter.ToString(commitment).Replace("-", "").ToLowerInvariant(),
                     cut, matchId, roundNumber, seed, nonce);
             }
-            finally { Array.Clear(key, 0, key.Length); }
+            finally
+            {
+                Array.Clear(deck, 0, deck.Length);
+                Array.Clear(block, 0, block.Length);
+                Array.Clear(key, 0, key.Length);
+            }
         }
         private static int FallbackCut(byte[] key, byte[] context)
         {
             var block = Mac(key, Join(Label("hokmnameh/e04/cut-fallback/v1"), context));
-            for (int i = 0; i < block.Length; i += 4)
+            try
             {
-                int value = Uniform(Word(block, i), 51);
-                if (value >= 0) return value + 1;
+                for (int i = 0; i < block.Length; i += 4)
+                {
+                    int value = Uniform(Word(block, i), 51);
+                    if (value >= 0) return value + 1;
+                }
             }
+            finally { Array.Clear(block, 0, block.Length); }
             throw new CryptographicException("E04 fallback entropy exhausted");
         }
         // Re-cut an already committed authority round without exposing the seed or nonce.
