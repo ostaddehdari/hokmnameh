@@ -39,9 +39,8 @@ public interface IMatchCheckpointStore
     void SaveCheckpoint(RoomCheckpointV1 checkpoint);
 }
 
-// Durable implementations may commit a sealed pending cut or a complete transition
-// batch and its final checkpoint in the same transaction. In-memory test stores retain
-// the original IMatchEventStore/IMatchCheckpointStore contract.
+// Durable implementations commit the checkpoint roster and its optional sealed
+// Cut or transition batch together. Older stores can use individual interfaces.
 public interface IMatchTransitionStore : IMatchCheckpointStore
 {
     void SaveCheckpoint(RoomCheckpointV1 checkpoint, E04Round? pendingCut);
@@ -58,10 +57,11 @@ public sealed class MatchAudit : IDisposable
     private readonly IMatchEventStore? _store;
     private readonly byte[] _key = RandomNumberGenerator.GetBytes(32);
     private readonly List<MatchEventV1> _events = new();
-    private readonly HashSet<Guid> _actions = new();
+    private readonly Dictionary<Guid, MatchEventV1> _actions = new();
     public long StateVersion => _events.Count;
     public IReadOnlyList<MatchEventV1> Events => _events.AsReadOnly();
-    public bool ContainsAction(Guid actionId) => _actions.Contains(actionId);
+    public bool ContainsAction(Guid actionId) => _actions.ContainsKey(actionId);
+    internal MatchEventV1? FindAction(Guid actionId) => _actions.GetValueOrDefault(actionId);
 
     public MatchAudit() : this(Guid.Empty) { }
     public MatchAudit(Guid roomId, IMatchEventStore? store = null)
@@ -74,7 +74,7 @@ public sealed class MatchAudit : IDisposable
         foreach (var e in events)
         {
             if (e.Sequence != audit.StateVersion + 1 || e.StateVersion != e.Sequence ||
-                e.ActionId == Guid.Empty || !audit._actions.Add(e.ActionId))
+                e.ActionId == Guid.Empty || !audit._actions.TryAdd(e.ActionId, e))
                 throw new GameRuleException("Invalid restored audit cursor");
             audit._events.Add(e);
         }
@@ -121,7 +121,7 @@ public sealed class MatchAudit : IDisposable
             command.StateVersion != stateVersion || command.ActorSeat < -1 || command.ActorSeat > 3 ||
             command.RulesetVersion != ClassicRules.ImmutableId || command.Timestamp == default ||
             command.Timestamp.Offset != TimeSpan.Zero ||
-            string.IsNullOrWhiteSpace(command.Kind) || _actions.Contains(command.ActionId))
+            string.IsNullOrWhiteSpace(command.Kind) || _actions.ContainsKey(command.ActionId))
             throw new GameRuleException("Invalid or duplicate versioned action");
         if (preparedRound != null && (command.Kind != "round-started" ||
             preparedRound.MatchId != _roomId || preparedRound.RoundNumber != (ulong)publicValue.GetValueOrDefault()))
@@ -133,9 +133,10 @@ public sealed class MatchAudit : IDisposable
 
     private void Accept(CommandV1 command, int? publicValue)
     {
-        _actions.Add(command.ActionId);
-        _events.Add(new MatchEventV1(command.Sequence, command.ActionId, command.ActorSeat,
-            command.RulesetVersion, command.Timestamp, command.Sequence, command.Kind, publicValue));
+        var committed = new MatchEventV1(command.Sequence, command.ActionId, command.ActorSeat,
+            command.RulesetVersion, command.Timestamp, command.Sequence, command.Kind, publicValue);
+        _actions.Add(command.ActionId, committed);
+        _events.Add(committed);
     }
 
     private byte[] Payload(Guid roomId, int seat, long version, GameSnapshot snapshot) =>

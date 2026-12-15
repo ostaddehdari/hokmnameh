@@ -231,12 +231,13 @@ const concurrent = await Promise.all([0, 1].map(() => fetch(base + cutPath, {
   method: 'POST', headers: { authorization: `Bearer ${tokens[3]}`, 'content-type': 'application/json' },
   body: JSON.stringify(cutCommand)
 })));
-assert.deepEqual(concurrent.map(x => x.status).sort(), [200, 409]);
-const acceptedCut = await concurrent.find(x => x.ok).json();
+assert.deepEqual(concurrent.map(x => x.status), [200, 200]);
+assert.equal(concurrent.filter(x => x.headers.get('x-hokm-command-replayed') === 'true').length, 1);
+const acceptedCut = await concurrent.find(x => x.headers.get('x-hokm-command-replayed') === null).json();
 assert.equal(acceptedCut.game.cutIndex, 17);
 assert.equal(acceptedCut.game.phase, 1);
 assert.equal(acceptedCut.game.dealCursor, 20);
-await expectCutError(tokens[3], cutCommand, 409, 'duplicate_cut_action');
+await expectCutError(tokens[3], { ...cutCommand, cutIndex: 18 }, 409, 'duplicate_cut_action');
 const otherCutState = await request(`/api/v1/rooms/${cutRoom.id}`, tokens[1]);
 assert.equal(otherCutState.game.hand.length, 5);
 assert.equal(JSON.stringify(otherCutState).toLowerCase().includes('seed'), false);
@@ -356,8 +357,8 @@ assert.equal(foreignLogout.status, 204, 'synthetic room owner logged out');
 await assertRoomRefusal(foreignRead, foreign.accessToken, 401);
 await assertWsRefusal(foreignWs, foreign.accessToken, 401);
 console.log('PASS: S02-W07-T04 wire privacy rejects absent, forged, foreign and revoked fresh room access; seat spoof ignored; private hands and secret fields isolated');
-// Model a process stop between participant registration and checkpoint update.
-// The inconsistent roster must not be advertised as an available room after restart.
+// Reproduce a legacy partial join in which the seat predates its checkpoint.
+// Recovery must quarantine the inconsistent roster after restart.
 const interruptedJoin = (await request('/api/v1/rooms', tokens[0], 'POST', { mode: 'free' })).room;
 db(`INSERT INTO match_participants(match_id,account_id,seat)
  VALUES ('${interruptedJoin.id}','${identities[1].accountId}',1)`);

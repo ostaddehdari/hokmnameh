@@ -59,13 +59,9 @@ internal static class E04AcceptanceScenarios
         Gate("E04-03", () =>
         {
             var before = store.Events.Count;
-            try
-            {
-                room.Cut(seats[3], request);
-                throw new InvalidOperationException("Unexpected duplicate Cut acceptance.");
-            }
-            catch (CutCommandException e) when (e.StatusCode == 409 && e.Code == "duplicate_cut_action") { }
-            Need(store.Events.Count == before && store.Proofs.Count == 1, "Retry cannot create another cut or round");
+            var replay = room.Cut(seats[3], request);
+            Need(replay.Replayed && store.Events.Count == before && store.Proofs.Count == 1,
+                "Retry acknowledges the original cut without another cut or round");
         });
 
         Gate("E04-04", () =>

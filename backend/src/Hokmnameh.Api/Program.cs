@@ -95,6 +95,13 @@ if (args is ["--beta-funnel-summary", ..])
     return;
 }
 
+if (args is ["--prune-identity-credentials", ..])
+{
+    var settings = new ConfigurationBuilder().AddEnvironmentVariables().Build();
+    Environment.ExitCode = await IdentityCredentialRetention.RunAsync(args, settings);
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton<AuthService>();
 builder.Services.AddSingleton<IPhoneVerificationSender, DisabledPhoneVerificationSender>();
@@ -241,12 +248,12 @@ if (DevPhoneAuth.IsEnabled(app.Environment.EnvironmentName,
 }
 
 api.MapPost("/api/v1/identity/phone/request", async (HttpContext context,
-    DevPhoneRequest body, AuthService auth, PhoneOtpAuth phone, CancellationToken ct) =>
+    DevPhoneRequest body, PhoneOtpAuth phone, CancellationToken ct) =>
 {
+    context.Response.Headers.CacheControl = "private, no-store";
     try
     {
-        var guest = await auth.ValidateAsync(context.Request, ct);
-        return Results.Ok(await phone.RequestAsync(body.Phone, guest?.AccountId, ct));
+        return Results.Ok(await phone.RequestForClientAsync(body.Phone, context.Request, ct));
     }
     catch (DevPhoneException e) { return Results.Problem(title: e.Code, statusCode: e.Status); }
     catch (Npgsql.PostgresException e) when (e.SqlState == "23505")
@@ -256,7 +263,8 @@ api.MapPost("/api/v1/identity/phone/request", async (HttpContext context,
 api.MapPost("/api/v1/identity/phone/verify", async (HttpRequest request, DevPhoneVerify body,
     PhoneOtpAuth phone, CancellationToken ct) =>
 {
-    try { return Results.Ok(await phone.VerifyAsync(body, AuthService.DeviceId(request), ct)); }
+    request.HttpContext.Response.Headers.CacheControl = "private, no-store";
+    try { return Results.Ok(await phone.VerifyForClientAsync(body, request, ct)); }
     catch (DevPhoneException e) { return Results.Problem(title: e.Code, statusCode: e.Status); }
     catch (Npgsql.PostgresException e) when (e.SqlState == "23505")
     { return Results.Conflict(new { error = "phone_conflict" }); }
@@ -264,6 +272,7 @@ api.MapPost("/api/v1/identity/phone/verify", async (HttpRequest request, DevPhon
 
 api.MapGet("/api/v1/identity/me", async (HttpRequest req, AuthService auth, CancellationToken ct) =>
 {
+    req.HttpContext.Response.Headers.CacheControl = "private, no-store";
     var identity = await auth.ValidateAsync(req, ct);
     return identity == null ? Results.Unauthorized() : Results.Ok(identity);
 }).RequireRateLimiting("authenticated-command");
@@ -274,6 +283,7 @@ api.MapPost("/api/v1/identity/logout", async (HttpRequest req, AuthService auth,
 
 api.MapGet("/api/v1/identity/sessions", async (HttpRequest req, AuthService auth, CancellationToken ct) =>
 {
+    req.HttpContext.Response.Headers.CacheControl = "private, no-store";
     var identity = await auth.ValidateAsync(req, ct);
     if (identity == null) return Results.Unauthorized();
     var sessions = await auth.ListSessionsAsync(identity.AccountId, req, ct);
@@ -487,12 +497,14 @@ api.MapPost("/api/v2/rooms", async (HttpRequest req, CreateRoomRequest body, Aut
 api.MapPost("/api/v2/rooms/{roomId:guid}/cut", async (Guid roomId, CutCardRequest body,
     HttpRequest req, AuthService auth, RoomDirectory rooms, CancellationToken ct) =>
 {
+    req.HttpContext.Response.Headers.CacheControl = "no-store";
     var identity = await auth.ValidateAsync(req, ct);
     if (identity == null) return Results.Unauthorized();
     var room = rooms.Get(roomId);
-    room.Cut(identity.AccountId, body);
-    await room.BroadcastAsync(ct);
-    return Results.Ok(room.State(identity.AccountId));
+    var command = room.Cut(identity.AccountId, body);
+    if (command.Replayed) req.HttpContext.Response.Headers["X-Hokm-Command-Replayed"] = "true";
+    else await room.BroadcastAsync(ct);
+    return Results.Ok(command.State);
 }).RequireRateLimiting("authenticated-command");
 
 api.MapPost("/api/v1/rooms/join/{code}", async (string code, HttpRequest req, AuthService auth,
@@ -517,16 +529,9 @@ api.MapGet("/api/v1/rooms/{roomId:guid}", async (Guid roomId, long? afterStateVe
     if (identity == null) return Results.Unauthorized();
     if (afterStateVersion is < -1) return Results.BadRequest(new { code = "invalid_resume_cursor" });
     var room = rooms.Get(roomId);
-    if (afterStateVersion.HasValue && !room.SeatOf(identity.AccountId).HasValue)
-        return Results.StatusCode(403);
-    var state = room.State(identity.AccountId);
-    if (!afterStateVersion.HasValue) return Results.Ok(state);
-    // Read the cursor from the same locked snapshot that is returned, not
-    // a later room read. No cursor/header supplies or changes the seat.
-    var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(state, JsonOptions.Default);
-    if (snapshot.GetProperty("stateVersion").GetInt64() < afterStateVersion.Value)
-        return Results.Conflict(new { code = "resume_cursor_ahead" });
-    return Results.Ok(snapshot);
+    return Results.Ok(afterStateVersion is { } cursor
+        ? room.Resume(identity.AccountId, cursor)
+        : room.State(identity.AccountId));
 }).RequireRateLimiting("authenticated-command");
 
 // Explicit departure is a game command, not inferred from a socket disconnect.
@@ -574,16 +579,19 @@ api.MapPost("/api/v1/rooms/{roomId:guid}/play", async (Guid roomId, PlayCardRequ
     return Results.Ok(committed);
 }).RequireRateLimiting("authenticated-command");
 
-// Versioned commands share the room authority with v1; stale views and repeated action IDs fail closed.
+// Versioned commands share the room authority with v1. A previously committed
+// trump selection can be acknowledged without applying the command again.
 api.MapPost("/api/v2/rooms/{roomId:guid}/trump", async (Guid roomId, VersionedTrumpRequest body,
     HttpRequest req, AuthService auth, RoomDirectory rooms, CancellationToken ct) =>
 {
+    req.HttpContext.Response.Headers.CacheControl = "no-store";
     var identity = await auth.ValidateAsync(req, ct);
     if (identity == null) return Results.Unauthorized();
     var room = rooms.Get(roomId);
-    room.ChooseTrump(identity.AccountId, body);
-    await room.BroadcastAsync(ct);
-    return Results.Ok(room.State(identity.AccountId));
+    var command = room.ChooseTrump(identity.AccountId, body);
+    if (command.Replayed) req.HttpContext.Response.Headers["X-Hokm-Command-Replayed"] = "true";
+    else await room.BroadcastAsync(ct);
+    return Results.Ok(command.State);
 }).RequireRateLimiting("authenticated-command");
 
 api.MapPost("/api/v2/rooms/{roomId:guid}/play", async (Guid roomId, VersionedPlayRequest body,
@@ -671,7 +679,8 @@ app.Use(async (ctx, next) =>
             await ctx.Response.WriteAsync(System.Text.Json.JsonSerializer.Serialize(new
             {
                 type = "https://srun.ir/hokmnameh/problems/room-command",
-                title = "Room command rejected", status = e.StatusCode, code = e.Code
+                title = "Room command rejected", status = e.StatusCode, code = e.Code,
+                snapshotRequired = e.Code is "stale_cut_state" or "stale_state"
             }));
         }
     }

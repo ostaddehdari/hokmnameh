@@ -135,7 +135,11 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     using var providerHttp = new HttpClient(providerCapture);
     var sender = new IpPanelPatternSender(providerHttp,otpConfig);
     var otp = new PhoneOtpAuth(accounts,new AdminSettingsStore(otpConfig),sender,otpConfig);
-    var challenge = await otp.RequestAsync("+12025550124",prior.AccountId,CancellationToken.None);
+    var guestRequest = new DefaultHttpContext();
+    guestRequest.Request.Headers.Authorization = "Bearer " + prior.AccessToken;
+    var testDevice = Guid.Parse("00000000-0000-4000-8000-000000000123");
+    guestRequest.Request.Headers["X-Hokm-Device-Id"] = testDevice.ToString("D");
+    var challenge = await otp.RequestForClientAsync("+12025550124",guestRequest.Request,CancellationToken.None);
     using var requestPayload = JsonDocument.Parse(providerCapture.Body);
     Assert(providerCapture.Authorization == "ci-sender-not-real" &&
         requestPayload.RootElement.GetProperty("recipients")[0].GetString() == "+12025550124",
@@ -146,19 +150,18 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     using var delivered = JsonDocument.Parse(providerCapture.Body);
     var code = delivered.RootElement.GetProperty("params").GetProperty("verify_code").GetString()!;
     Assert(code.Length == 6 && code != "12345", "production OTP is six random digits");
-    var guestRequest = new DefaultHttpContext();
-    guestRequest.Request.Headers.Authorization = "Bearer " + prior.AccessToken;
     var otherGuest = await accounts.CreateGuestAsync(CancellationToken.None);
     var otherRequest = new DefaultHttpContext();
     otherRequest.Request.Headers.Authorization = "Bearer " + otherGuest.AccessToken;
     var incorrect = code == "100000" ? "100001" : "100000";
-    try { await otp.VerifyAsync(new DevPhoneVerify(challenge.ChallengeId,challenge.Phone,incorrect),CancellationToken.None);
+    try { await otp.VerifyForClientAsync(new DevPhoneVerify(challenge.ChallengeId,challenge.Phone,incorrect),
+            guestRequest.Request,CancellationToken.None);
         throw new Exception("FAILED: wrong six-digit OTP accepted"); }
     catch (DevPhoneException e) when (e.Code == "invalid_code") { }
     Assert((await accounts.ValidateAsync(guestRequest.Request,CancellationToken.None))?.AccountId == prior.AccountId,
         "failed OTP does not revoke guest bearer");
-    var testDevice = Guid.Parse("00000000-0000-4000-8000-000000000123");
-    var verified = await otp.VerifyAsync(new DevPhoneVerify(challenge.ChallengeId,challenge.Phone,code),testDevice,CancellationToken.None);
+    var verified = await otp.VerifyForClientAsync(new DevPhoneVerify(challenge.ChallengeId,challenge.Phone,code),
+        guestRequest.Request,CancellationToken.None);
     Assert(verified.AccountId == prior.AccountId && verified.Nickname == otpNickname &&
         verified.Nickname != challenge.Phone,
         "verified phone upgrades the same guest without replacing its nickname");
@@ -814,7 +817,9 @@ Assert(cutStore.Events.Count == 3 && cutStore.Events[0].Kind == "cut-selected" &
     cutStore.Events[0].PublicValue == 17 && cutStore.Events[1].Kind == "round-started" &&
     cutStore.Events[2].Kind == "deal-initial" && cutStore.Events[2].PublicValue == 20 &&
     cutStore.Proofs.Single().Cut == 17, "accepted cut, proof and first cursor persisted in event order");
-AssertCutError(() => cutRoom.Cut(cutPlayers[3], chosenCut), "duplicate_cut_action", 409);
+Assert(cutRoom.Cut(cutPlayers[3], chosenCut).Replayed && cutStore.Events.Count == 3,
+    "an exact cut retry acknowledges the original commit without another cut");
+AssertCutError(() => cutRoom.Cut(cutPlayers[3], chosenCut with { CutIndex = 18 }), "duplicate_cut_action", 409);
 AssertCutError(() => cutRoom.Cut(cutPlayers[3], chosenCut with { ActionId = Guid.NewGuid() }), "cut_not_pending", 409);
 using (var replayCut = new ReplayBundleV1(cutRoom.Id, ClassicRules.ImmutableId,
     cutStore.Events.Count, cutStore.Events, cutStore.Proofs.Select(p =>
@@ -831,7 +836,8 @@ using (var replayCut = new ReplayBundleV1(cutRoom.Id, ClassicRules.ImmutableId,
         restoredState.RootElement.GetProperty("turnDeadline").GetDateTimeOffset() ==
             cutStore.Checkpoints.Last().TurnDeadline,
         "restored authority keeps version, seat isolation and deadline");
-    AssertCutError(() => restored.Cut(cutPlayers[3], chosenCut), "cut_not_pending", 409);
+    Assert(restored.Cut(cutPlayers[3], chosenCut).Replayed && cutStore.Events.Count == 3,
+        "the recovered audit acknowledges the original cut without writing again");
     AssertRuleError(() => restored.State(Guid.NewGuid()), "restored room denies non-member state");
     restored.ChooseTrump(cutPlayers[0], new VersionedTrumpRequest(2, Guid.NewGuid(), 3));
     Assert(cutStore.Events.Count == 6 && cutStore.Checkpoints.Last().StateVersion == 6,
@@ -990,8 +996,11 @@ AssertCutError(() => guardedRoom.ChooseTrump(guardedPlayers[0],
 guardedRoom.ChooseTrump(guardedPlayers[0], new VersionedTrumpRequest(0, trumpId, guardedVersion));
 Assert(guardedStore.Events.Single(e => e.Kind == "trump-selected").ActionId == trumpId,
     "versioned trump writes the caller action ID");
+Assert(guardedRoom.ChooseTrump(guardedPlayers[0],
+    new VersionedTrumpRequest(0, trumpId, guardedVersion)).Replayed && guardedStore.Events.Count == guardedVersion + 1,
+    "an exact trump retry acknowledges the commit without advancing the audit");
 AssertCutError(() => guardedRoom.ChooseTrump(guardedPlayers[0],
-    new VersionedTrumpRequest(0, trumpId, guardedVersion)), "duplicate_action", 409);
+    new VersionedTrumpRequest(1, trumpId, guardedVersion)), "duplicate_action", 409);
 AssertCutError(() => guardedRoom.Play(guardedPlayers[0],
     new VersionedPlayRequest(0, trumpId, guardedStore.Events.Count)), "duplicate_action", 409);
 AssertCutError(() => guardedRoom.Play(guardedPlayers[0],
