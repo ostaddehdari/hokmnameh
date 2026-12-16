@@ -54,6 +54,11 @@ if (args is ["--s12-mm01-load"])
     RankedMm01Scenarios.RunLoad();
     return;
 }
+if (args is ["--s07-ranked-simulation"])
+{
+    RankedMm01Scenarios.RunQueueSimulation();
+    return;
+}
 if (args is ["--s12-rl01"])
 {
     await RoyalAcceptanceScenarios.RunAsync();

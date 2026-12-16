@@ -98,6 +98,7 @@ namespace Hokmnameh.Unity
         private void Update()
         {
 #if UNITY_EDITOR
+            if (AdvanceRankedRehearsal()) return;
             if (_arenaEditor.IsOpen)
             {
                 _arenaEditor.Tick();
@@ -151,7 +152,11 @@ namespace Hokmnameh.Unity
             _cardSkins.Load();
             _tableFelt.Load();
             _lobby = PlayerLobbyView.Create(transform, StartOfflinePractice, StartOnlinePractice,
-                StartOnlineGuest, OpenLocalTools);
+                StartOnlineGuest, OpenLocalTools
+#if UNITY_EDITOR
+                , OpenRankedRehearsal
+#endif
+                );
         }
         private void OpenLocalTools()
         {
@@ -161,7 +166,11 @@ namespace Hokmnameh.Unity
             SyncLobby();
         }
 
-        private bool LobbyVisible => _lobby != null && _mode == Mode.Menu && !_showLobbyTools;
+        private bool LobbyVisible => _lobby != null && _mode == Mode.Menu && !_showLobbyTools
+#if UNITY_EDITOR
+            && !_rankedRehearsal.IsOpen
+#endif
+            ;
         private void SyncLobby() { _lobby?.SetVisible(LobbyVisible); }
 
         private void StartOfflinePractice(int difficulty)
@@ -631,6 +640,11 @@ namespace Hokmnameh.Unity
         private void DrawMenu()
         {
 #if UNITY_EDITOR
+            if (_rankedRehearsal.IsOpen)
+            {
+                _rankedRehearsal.Draw(_title, _body, _lobby?.UsesPersian == true);
+                return;
+            }
             if (_arenaEditor.IsOpen)
             {
                 _arenaEditor.Draw(_title, _body, _lobby?.UsesPersian == true);
@@ -925,7 +939,7 @@ namespace Hokmnameh.Unity
         private void DrawOnlineControls(bool showClock = true)
         {
             GUILayout.Label(_online?.Status ?? "Offline", _body);
-            if (!string.IsNullOrEmpty(_online?.InviteCode))
+            if (_online?.HasRoom == true)
             {
                 if (showClock)
                 {
@@ -934,7 +948,7 @@ namespace Hokmnameh.Unity
                 }
                 var room = _online.State?.room;
                 if (HasFreshFreeLobby(room)) DrawFreeLobby(room);
-                else GUILayout.Label("Room: " + _online.InviteCode, _body);
+                else if (!string.IsNullOrEmpty(_online.InviteCode)) GUILayout.Label("Room: " + _online.InviteCode, _body);
                 if (room?.started == true && room.phase != (int)GamePhase.Finished)
                 {
                     var priorEnabled = GUI.enabled;
@@ -968,6 +982,12 @@ namespace Hokmnameh.Unity
                 if (room?.mode == "practice") DrawAcademyControls();
                 // Once seated, leave the profile/identity editor in the lobby so
                 // practice cards remain visible even on a narrow safe area.
+                return;
+            }
+            if (!_phoneDemo && !_phoneReal && _online?.CanResumeRememberedRoom == true &&
+                LanButton("return", "Resume my online room", 44, _botStatusFa))
+            {
+                _online.ResumeRememberedRoom();
                 return;
             }
 #if UNITY_EDITOR || DEVELOPMENT_BUILD

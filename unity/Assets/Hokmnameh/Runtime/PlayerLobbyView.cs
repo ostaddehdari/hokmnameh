@@ -9,10 +9,10 @@ using UnityEngine.UI;
 namespace Hokmnameh.Unity
 {
     // Presentation only; Launcher owns routes, sessions and game authority.
-    public sealed class PlayerLobbyView : MonoBehaviour
+    public sealed partial class PlayerLobbyView : MonoBehaviour
     {
         private const string LanguagePreference = "Hokmnameh.Lobby.Persian";
-        private enum LobbyOverlay { None, Dashboard, Legacy, CrownPreview, HallPreview, Rules, LuckyCard, RankedPreview }
+        private enum LobbyOverlay { None, Dashboard, Legacy, CrownPreview, HallPreview, Rules, LuckyCard, RankedPreview, RoyalRehearsal }
         private RectTransform _safe, _home, _academy, _homeFa, _academyFa, _dashboard, _dashboardFa;
         private RectTransform _legacy, _legacyFa, _rules, _rulesFa;
         private RectTransform _crown, _crownFa, _hall, _hallFa, _lucky, _luckyFa;
@@ -31,6 +31,7 @@ namespace Hokmnameh.Unity
         private CanvasGroup _homeInput, _homeInputFa, _academyInput, _academyInputFa;
         private LobbyOverlay _overlay;
         private Action _openOnlineProfile;
+        private Action<bool> _openRankedRehearsal;
         private Texture2D _faAtlas, _luckyFaAtlas, _rankedFaAtlas, _crownMotionFaAtlas;
         private readonly Dictionary<string, RectInt> _crownMotionFaRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
         private readonly Dictionary<string, RectInt> _rankedFaRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
@@ -47,7 +48,7 @@ namespace Hokmnameh.Unity
         private static readonly Color32 Muted = new Color32(179, 201, 202, 255);
 
         public static PlayerLobbyView Create(Transform parent, Action<int> practice, Action<int> onlinePractice,
-            Action freePlay, Action tools)
+            Action freePlay, Action tools, Action<bool> rankedRehearsal = null)
         {
             var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             if (font == null) return null;
@@ -56,6 +57,7 @@ namespace Hokmnameh.Unity
             go.transform.SetParent(parent, false);
             var view = go.AddComponent<PlayerLobbyView>();
             view._font = font;
+            view._openRankedRehearsal = rankedRehearsal;
             view.Build(practice, onlinePractice, freePlay, tools);
             return view;
         }
@@ -94,6 +96,10 @@ namespace Hokmnameh.Unity
 #if ENABLE_LEGACY_INPUT_MANAGER
             if ((_overlay != LobbyOverlay.None || _academyOpen) && Input.GetKeyDown(KeyCode.Escape))
             {
+#if UNITY_EDITOR
+                if (_overlay == LobbyOverlay.RoyalRehearsal) RoyalBack();
+                else
+#endif
                 if (_overlay == LobbyOverlay.CrownPreview || _overlay == LobbyOverlay.HallPreview) BackToLegacy();
                 else if (_overlay == LobbyOverlay.LuckyCard) BackFromLuckyCard();
                 else if (_overlay == LobbyOverlay.RankedPreview) BackFromRankedPreview();
@@ -104,6 +110,9 @@ namespace Hokmnameh.Unity
             }
 #endif
             AdvanceCrownPreview();
+#if UNITY_EDITOR
+            UpdateRoyalRehearsal();
+#endif
             RestoreFocusIfMissing();
         }
 
@@ -118,6 +127,13 @@ namespace Hokmnameh.Unity
                 if (!selected.transform.IsChildOf(_safe)) return;
                 if (selected.TryGetComponent<Button>(out var active) && active.IsInteractable()) return;
             }
+#if UNITY_EDITOR
+            if (_overlay == LobbyOverlay.RoyalRehearsal)
+            {
+                Focus(_royalFirst);
+                return;
+            }
+#endif
             Focus(_overlay == LobbyOverlay.Dashboard ? (_persian ? _dashboardCloseFa : _dashboardClose) :
                 _overlay == LobbyOverlay.Legacy ? (_persian ? _crownEntryFa : _crownEntry) :
                 _overlay == LobbyOverlay.CrownPreview ? (_persian ? _crownPlayFa : _crownPlay) :
@@ -302,6 +318,9 @@ namespace Hokmnameh.Unity
             if (_luckyFa != null) _luckyFa.gameObject.SetActive(_overlay == LobbyOverlay.LuckyCard && _persian);
             if (_rules != null) _rules.gameObject.SetActive(_overlay == LobbyOverlay.Rules && !_persian);
             if (_rulesFa != null) _rulesFa.gameObject.SetActive(_overlay == LobbyOverlay.Rules && _persian);
+#if UNITY_EDITOR
+            if (_overlay != LobbyOverlay.RoyalRehearsal) ClearRoyalRehearsal();
+#endif
         }
 
         private void OpenDashboard()
@@ -382,7 +401,18 @@ namespace Hokmnameh.Unity
             if (_overlay != LobbyOverlay.RankedPreview) return;
             _previewDuo = duo;
             UpdateRankedPreview();
+            _openRankedRehearsal?.Invoke(duo);
         }
+
+#if UNITY_EDITOR
+        internal void RestoreRankedPreview()
+        {
+            if (_academyOpen || _overlay != LobbyOverlay.None) return;
+            _overlay = LobbyOverlay.RankedPreview;
+            ShowPage();
+            Focus(_persian ? _rankedSoloFa : _rankedSolo);
+        }
+#endif
 
         private void OpenLuckyCard()
         {
@@ -528,9 +558,17 @@ namespace Hokmnameh.Unity
                 .08f, .55f, .92f, .80f, () => OpenLegacyDetail(false));
             hall = Card(pane, "Hall of Forgotten Kings", "Portraits hide another clue",
                 .08f, .29f, .92f, .54f, () => OpenLegacyDetail(true));
+#if UNITY_EDITOR
+            var rehearsal = RoyalEditorEntry(pane, persian);
+#else
             Label(Place(pane, "Availability", .07f, .17f, .93f, .265f), "Progress and rewards are not live", Brass, 22);
+#endif
             var back = Card(pane, "Back to dashboard", null, .14f, .04f, .86f, .15f, BackToDashboard);
+#if UNITY_EDITOR
+            LinkVertical(crown, hall, rehearsal, back);
+#else
             LinkVertical(crown, hall, back);
+#endif
             return root;
         }
 
@@ -794,6 +832,9 @@ namespace Hokmnameh.Unity
                 else if (_luckyFaRects.TryGetValue(value, out crop)) atlas = _luckyFaAtlas;
                 else if (_rankedFaRects.TryGetValue(value, out crop)) atlas = _rankedFaAtlas;
                 else if (_crownMotionFaRects.TryGetValue(value, out crop)) atlas = _crownMotionFaAtlas;
+#if UNITY_EDITOR
+                else if (_royalFaRects.TryGetValue(value, out crop)) atlas = _royalFaAtlas;
+#endif
             }
             if (atlas != null)
             {
