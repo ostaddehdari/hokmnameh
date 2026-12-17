@@ -566,6 +566,23 @@ foreach (var screen in new[] { (w:1080f,h:2400f,x:0f,y:80f,sw:1080f,sh:2240f),
         (frame.Y+frame.Height)*frame.Scale <= screen.h-screen.y,
         $"HUD stays inside portrait/landscape safe area {screen.w}x{screen.h}");
 }
+// S03-W03-T01: the actual Unity starter picker delegates to this pure logic.
+var avatarOptions = StarterAvatarId.Bundled;
+Assert(avatarOptions.SequenceEqual(Enumerable.Range(1,8)) &&
+    avatarOptions.Select(StarterAvatarId.Id).SequenceEqual(Enumerable.Range(1,8).Select(i => $"avatar-{i:00}")),
+    "starter avatar selector exposes exactly eight bundled IDs");
+var avatarSubset = new[] { 2, 5, 8 };
+Assert(StarterAvatarId.Move(avatarSubset,8,true) == 2 &&
+    StarterAvatarId.Move(avatarSubset,2,false) == 8 &&
+    StarterAvatarId.Move(avatarSubset,3,true) == 2 &&
+    StarterAvatarId.Move(avatarSubset,3,false) == 8 &&
+    StarterAvatarId.Includes(avatarSubset,5) && !StarterAvatarId.Includes(avatarSubset,1),
+    "starter selector wraps within the published subset and replaces unavailable selection");
+Assert(StarterAvatarId.Move(Array.Empty<int>(),4,true) == 4 &&
+    !StarterAvatarId.Includes(Array.Empty<int>(),4),
+    "empty catalog does not invent a selectable avatar");
+try { StarterAvatarId.Id(9); throw new Exception("FAILED: unbundled ID accepted"); }
+catch (ArgumentOutOfRangeException) { Console.WriteLine("PASS: starter selector rejects unbundled avatar ID"); }
 var onboarding=new OnboardingFlow();
 var readyCallbacks=0;
 Assert(onboarding.RequestGuest(() => { readyCallbacks++; onboarding.BeginPractice(); }),
