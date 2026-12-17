@@ -196,6 +196,11 @@
       "version": "039_wallet_ledger",
       "file": "039_wallet_ledger.sql",
       "sha256": "cefe11be916834a581a7d88647d66f74b432fc962df5cf0eead90ebbcee7f6c8"
+    },
+    {
+      "version": "040_cosmetic_inventory",
+      "file": "040_cosmetic_inventory.sql",
+      "sha256": "8054bb052da0602a91daa1f38f5157d1d8f97f4c2fbf8d6828a923e355cde112"
     }
   ]
 }
