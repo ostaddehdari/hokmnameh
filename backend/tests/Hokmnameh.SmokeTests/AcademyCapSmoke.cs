@@ -104,6 +104,7 @@ internal static class AcademyCapSmoke
             Array.Empty<MatchSoftCoinPosting>(),Array.Empty<MatchSoftCoinPosting>()).Decision==MatchSoftCoinDecision.NotEligible,
             "practice with bots cannot propose soft-coin mint");
         Console.WriteLine("PASS: S03-W03-T02/T03 actual durable practice XP cap, anti-fallback eligibility, one-time starter credit and no coin mint decision");
+        await MatchSchemaSmoke.RunAsync(database,first,owner.AccountId);
     }
 
     private static Guid PlayOneRound(string database,string key,Guid owner,DateTimeOffset at,bool timeout)
