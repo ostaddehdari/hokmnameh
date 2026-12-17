@@ -883,6 +883,9 @@ Assert(HokmBot.ChooseCard(botDiscardControl, HokmBot.Hard) == 37 &&
         .Contains(HokmBot.ChooseCard(botDiscardControl, HokmBot.Hard)),
     "hard bot preserves a controlled non-trump when partner is ahead");
 
+RankedSeasonPolicySmoke.Run(Assert);
+RankedMm01Scenarios.RunQueueSimulation();
+
 // S07-W02-T02: complete result-history idempotence plus transaction-locked ladder guards.
 {
     var season = RankedSeasonPolicy.WindowContaining(

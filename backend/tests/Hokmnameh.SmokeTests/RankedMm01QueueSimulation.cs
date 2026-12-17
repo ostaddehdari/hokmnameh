@@ -31,6 +31,7 @@ internal static partial class RankedMm01Scenarios
         foreach (var policy in policies)
         {
             var windows = scenarios.Select(scenario => SimulateQueue(scenario, policy)).ToArray();
+            ValidateSimulation(windows, policy);
             var placements = windows.SelectMany(window => window.Selections).ToArray();
             Console.WriteLine(JsonSerializer.Serialize(new
             {
@@ -54,6 +55,52 @@ internal static partial class RankedMm01Scenarios
                 windows
             }, options));
         }
+    }
+
+    private static void ValidateSimulation(SimulatedWindow[] windows, LoadPolicy policy)
+    {
+        void Need(bool condition, string detail)
+        {
+            if (!condition) throw new InvalidOperationException("S07 queue simulation: " + policy.Name + ": " + detail);
+        }
+        Need(windows.Length == 7, "all scenario windows executed");
+        foreach (var window in windows)
+        {
+            Need(window.UnmatchedAtHorizon >= 0 &&
+                window.UnmatchedAtHorizon + window.Selections.Sum(selection => selection.TicketWaitSeconds.Length) == window.OfferedTickets,
+                window.Scenario + " ticket accounting");
+            Need(window.CandidatesEvaluated >= 0 && window.SelectionCycles >= 0 &&
+                (long)window.CandidatesEvaluated <= (long)window.SelectionCycles * 3 * RankedCandidateSelection.BatchLimit *
+                    RankedCandidateSelection.BatchLimit * RankedCandidateSelection.BatchLimit * RankedCandidateSelection.BatchLimit,
+                window.Scenario + " bounded candidate evaluation");
+            foreach (var selected in window.Selections)
+            {
+                Need(selected.SelectedAtSeconds >= 0 && selected.SelectedAtSeconds <= SimulationHorizonSeconds &&
+                    selected.WorstRttMs <= policy.MaxRttMs && selected.EstimatedFavorite <= policy.MaxFavoredSide,
+                    window.Scenario + " elapsed/RTT/fairness");
+                Need(selected.TicketWaitSeconds.All(wait => wait >= 0 && wait <= selected.SelectedAtSeconds),
+                    window.Scenario + " observed wait");
+                if (selected.Kind == nameof(RankedLineupKind.DuoVs2Solo))
+                    Need(policy.MixedAfter is { } threshold && selected.TicketWaitSeconds.Length == 3 &&
+                        selected.TicketWaitSeconds.All(wait => wait >= threshold.TotalSeconds),
+                        window.Scenario + " Mixed waits for every ticket");
+                else
+                    Need(selected.TicketWaitSeconds.Length == (selected.Kind == nameof(RankedLineupKind.Solo4) ? 4 : 2),
+                        window.Scenario + " intact team format");
+            }
+        }
+        Need(windows.Single(window => window.Scenario == "four-solo-partitions").SoloPartitions.Length == 3,
+            "exactly three unique four-Solo partitions");
+        Need(!windows.Single(window => window.Scenario == "mixed-consent-denied").Selections.Any(),
+            "Mixed denied without unanimous consent");
+        Need(!windows.Single(window => window.Scenario == "rtt-rejection").Selections.Any(),
+            "RTT rejection blocks placement");
+        if (!policy.MixedAfter.HasValue)
+            Need(windows.All(window => window.Selections.All(selection => selection.Kind != nameof(RankedLineupKind.DuoVs2Solo))),
+                "unapproved Mixed remains closed");
+        var priority = windows.Single(window => window.Scenario == "same-type-priority-at-mixed-boundary");
+        Need(priority.Selections.Length != 0 && priority.Selections[0].Kind == nameof(RankedLineupKind.Solo4),
+            "same-format priority at mixed boundary");
     }
 
     private static SimulationCase[] QueueSimulationCases()
