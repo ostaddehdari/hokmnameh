@@ -79,5 +79,71 @@ internal static class RoyalRegistryPostgresSmoke
             try{mutate.ExecuteNonQuery();assert(false,"SQL immutability");}
             catch(PostgresException e){assert(e.SqlState==PostgresErrorCodes.CheckViolation,"SQL immutable revision trigger");}
         }
+        const string victoryPolicy="fixture-victory-v1", reviewPolicy="fixture-victory-review";
+        var victory=new PostgresRoyalVictoryLedger(cs);var awards=new RoyalAwardLedger(cs);
+        var members=drafts.Select(d=>new RoyalContentRevision(d.Id,"fixture-victory")).ToArray();
+        var defs=new List<RoyalPublishedCollection>();
+        foreach(var key in members)
+        {
+            var gift=new RoyalCosmeticDefinition(new("fixture-victory-"+key.Id,"1"),RoyalCosmeticKind.Badge,"fixture_badge");
+            var def=new RoyalPublishedCollection(key.Id,key.Revision,["fixture-piece"],story.Key,gift.Reference);
+            assert(store.Publish(def,gift,Approval(key))==RoyalPublicationDecision.InsertRevision,"publish isolated small victory fixture");
+            defs.Add(def);
+        }
+        var policyApproval=Guid.NewGuid();
+        assert(victory.PublishPolicy(victoryPolicy,policyApproval,now,members)==RoyalPublicationDecision.InsertRevision&&
+            victory.PublishPolicy(victoryPolicy,policyApproval,now,members)==RoyalPublicationDecision.ExactReplay&&
+            victory.PublishPolicy(victoryPolicy,policyApproval,now,members[..3])==RoyalPublicationDecision.Conflict,
+            "victory policy binds exactly all four collection revisions");
+        async Task<(RoyalAdjudicatedMatch Match,RoyalFocusAtStart? Focus)> Win()
+        {
+            var id=Guid.NewGuid();var at=DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            RoyalFocusAtStart? focus;
+            using(var tx=c.BeginTransaction())
+            {
+                using(var ins=new NpgsqlCommand("INSERT INTO recorded_matches(id,ruleset_version,game_mode,started_at) VALUES(@m,'iranian-hokm-classic-v1','ranked',@at)",c,tx))
+                {ins.Parameters.AddWithValue("m",id);ins.Parameters.AddWithValue("at",at);ins.ExecuteNonQuery();}
+                for(short s=0;s<4;s++){using var ins=new NpgsqlCommand("INSERT INTO match_participants(match_id,account_id,seat) VALUES(@m,@a,@s)",c,tx);
+                    ins.Parameters.AddWithValue("m",id);ins.Parameters.AddWithValue("a",players[s]);ins.Parameters.AddWithValue("s",s);ins.ExecuteNonQuery();}
+                var snap=PostgresRoyalRegistry.FreezeInStartTransaction(c,tx,id,at);
+                if(snap==null)throw new InvalidOperationException("Fixture start snapshot missing");
+                focus=snap[player];tx.Commit();
+            }
+            await Task.Delay(10);
+            var end=DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            if(end<=at)throw new InvalidOperationException("Fixture clock failed");
+            using(var update=new NpgsqlCommand("UPDATE recorded_matches SET ended_at=@end,winning_team=0,audit_checksum='synthetic-victory' WHERE id=@m",c))
+            {update.Parameters.AddWithValue("m",id);update.Parameters.AddWithValue("end",end);update.ExecuteNonQuery();}
+            return (new(id,Guid.NewGuid(),RoyalMatchMode.Ranked,RoyalAdjudicationStatus.Final,at,end,0,
+                players.Select((a,s)=>new RoyalResultSeat(a,s%2,true,true,false)).ToArray()),focus);
+        }
+        RoyalAwardReviewReceipt Review(Guid a,RoyalAdjudicatedMatch m)=>new(Guid.NewGuid(),m.MatchId,m.ResultId,a,reviewPolicy,
+            RoyalReviewSignal.None,RoyalReviewDisposition.Cleared,m.AdjudicatedAt);
+        var early=await Win();
+        assert(victory.Record(player,early.Match,reviewPolicy,Review(player,early.Match),victoryPolicy)==RoyalVictoryDecision.Incomplete,
+            "incomplete collection cannot mint victory record");
+        long version=2;RoyalAdjudicatedMatch? last=null;
+        for(int n=0;n<defs.Count;n++)
+        {
+            var select=store.Select(player,version,members[n]);assert(select.Status==RoyalFocusStatus.Proposed,"select fixture victory collection");version++;
+            var win=await Win();last=win.Match;
+            assert(awards.ApplyReviewed(player,win.Match,win.Focus,defs[n],reviewPolicy,Review(player,win.Match)).AwardOutcome?.NewlyCommitted==true,
+                "earn each isolated fixture piece via normal award ledger");
+        }
+        assert(victory.Record(player,last!,reviewPolicy,Review(player,last!),victoryPolicy)==RoyalVictoryDecision.Conflict,
+            "same match cannot issue both piece and victory record");
+        var earned=await Win();
+        var results=await Task.WhenAll(Enumerable.Range(0,4).Select(_=>Task.Run(()=>victory.Record(player,earned.Match,reviewPolicy,
+            Review(player,earned.Match),victoryPolicy))));
+        assert(results.Count(x=>x==RoyalVictoryDecision.Recorded)==1&&results.Count(x=>x==RoyalVictoryDecision.Replay)==3&&
+            victory.ReadAuthorized(player).Count==1,"one nonspendable victory per ranked win, concurrent replay");
+        assert(victory.Record(players[2],earned.Match,reviewPolicy,Review(players[2],earned.Match),victoryPolicy)==RoyalVictoryDecision.Incomplete&&
+            victory.ReadAuthorized(players[2]).Count==0,"winning teammate with incomplete collections gets no victory record");
+        assert(awards.ApplyReviewed(player,earned.Match,earned.Focus,defs[^1],reviewPolicy,Review(player,earned.Match)).AwardOutcome?.Status==RoyalAwardStatus.Conflict,
+            "award ledger also excludes a match already used for victory");
+        var next=await Win();
+        assert(victory.Record(player,next.Match,reviewPolicy,Review(player,next.Match),victoryPolicy)==RoyalVictoryDecision.Recorded&&
+            victory.ReadAuthorized(player).Count==2,"new qualifying match increments independent history");
+        assert((await new PostgresWalletLedger(cs).ReadAuthorizedAsync(player)).Count==0,"victory count is not spendable currency");
     }
 }
