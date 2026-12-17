@@ -171,6 +171,11 @@
       "version": "034_ranked_behavior_ledger",
       "file": "034_ranked_behavior_ledger.sql",
       "sha256": "94b85b2a8f8fed604275de603b8579dc518703734936c2a0c716d433f3d1b0e6"
+    },
+    {
+      "version": "035_ranked_recovery",
+      "file": "035_ranked_recovery.sql",
+      "sha256": "c0946fd67f697eeeb2f53ca8e74223a39ba53187dc971b1801451367182ce1fd"
     }
   ]
 }
