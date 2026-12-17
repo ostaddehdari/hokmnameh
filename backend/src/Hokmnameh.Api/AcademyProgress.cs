@@ -71,13 +71,15 @@ public sealed class AcademyProgress(string connectionString)
     {
         await using var c = new NpgsqlConnection(connectionString);
         await c.OpenAsync(ct);
-        // The unique account constraint serializes concurrent retries across API processes.
+        // Both the account PK and the redundant round/account unique key can
+        // be hit by concurrent retries. Either conflict means the same account
+        // already owns its one-time grant; other integrity errors still surface.
         await using var cmd = new NpgsqlCommand("""
             INSERT INTO academy_starter_credits_v1(account_id,match_id,event_sequence)
             SELECT @account,e.match_id,e.event_sequence FROM (
             """ + Eligible + """
             ) e ORDER BY e.match_id,e.event_sequence LIMIT 1
-            ON CONFLICT(account_id) DO NOTHING
+            ON CONFLICT DO NOTHING
             """, c);
         cmd.Parameters.AddWithValue("account",accountId);
         await cmd.ExecuteNonQueryAsync(ct);
