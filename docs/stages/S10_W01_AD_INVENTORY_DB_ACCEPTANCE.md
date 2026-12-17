@@ -1,0 +1,5 @@
+# S10-W01 — synthetic PostgreSQL inventory acceptance
+
+The disposable loopback CI service verifies existing approved campaign revision persistence; default-private and partially withheld targeting; versioned consent, revocation before measurement and fresh consent replacement; safe exact surface and foreground limitations; active session and completed match roster checks; short duration, insufficient viewability, protected-state and wrong session exclusion; concurrent exact render receipts, changed evidence conflict, and cross-session match deduplication. Aggregation is counts-only; this fixture has no real advertiser, purchase, charge, campaign delivery, external SDK, real user data or billing system.
+
+The fixture supplies synthetic trusted authority facts. It is not proof that a live navigation/foreground/continuous visibility adapter is correctly wired, nor that a Unity display is unobtrusive on a physical device. No runtime deployment or campaign activation is included. Real consent UI, authorized coarse region/device authority, measurement integration, route and device acceptance remain pending.
