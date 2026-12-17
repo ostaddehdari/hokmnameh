@@ -1,0 +1,3 @@
+# S08-W05 — committed focus and correction proof
+
+New internal ApplyCommittedReviewed reads exact committed four-account match snapshot and immutable published collection in the same transaction as result, ownership, progress and outbox. Old trusted-input rehearsal overload remains for existing fixture compatibility; future coordinator must use committed path, not client input. Disposable PG tests use stored focus and actual collection registry, reviewed compensation, idempotent replay, account-scoped appeal, append-only history/outbox and re-earning from new eligible match. Approved live adjudication/participation policy (85% only proposed), actual settlement, authenticated appeal and staging are not activated.

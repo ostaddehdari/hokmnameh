@@ -127,7 +127,7 @@ internal static class RoyalRegistryPostgresSmoke
         {
             var select=store.Select(player,version,members[n]);assert(select.Status==RoyalFocusStatus.Proposed,"select fixture victory collection");version++;
             var win=await Win();last=win.Match;
-            assert(awards.ApplyReviewed(player,win.Match,win.Focus,defs[n],reviewPolicy,Review(player,win.Match)).AwardOutcome?.NewlyCommitted==true,
+            assert(awards.ApplyCommittedReviewed(player,win.Match,reviewPolicy,Review(player,win.Match)).AwardOutcome?.NewlyCommitted==true,
                 "earn each isolated fixture piece via normal award ledger");
         }
         assert(victory.Record(player,last!,reviewPolicy,Review(player,last!),victoryPolicy)==RoyalVictoryDecision.Conflict,
@@ -145,5 +145,34 @@ internal static class RoyalRegistryPostgresSmoke
         assert(victory.Record(player,next.Match,reviewPolicy,Review(player,next.Match),victoryPolicy)==RoyalVictoryDecision.Recorded&&
             victory.ReadAuthorized(player).Count==2,"new qualifying match increments independent history");
         assert((await new PostgresWalletLedger(cs).ReadAuthorizedAsync(player)).Count==0,"victory count is not spendable currency");
+        // The approved correction appends an immutable compensating event;
+        // old ownership remains historical, and an own-account appeal is idempotent.
+        var correctedMatch=last??throw new InvalidOperationException("Missing final fixture match");
+        var correctedAt=DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        var correction=new RoyalAwardCorrection(correctedMatch.MatchId,player,correctedMatch.ResultId,Guid.NewGuid(),Guid.NewGuid(),
+            RoyalAwardCorrectionReason.VoidedResult,correctedAt);
+        assert(awards.Compensate(correction)==RoyalAwardLedgerWrite.Applied&&awards.Compensate(correction)==RoyalAwardLedgerWrite.Replay&&
+            awards.Compensate(correction with {DecisionId=Guid.NewGuid()})==RoyalAwardLedgerWrite.Conflict,"explicit correction appended once");
+        assert(awards.RequestAppeal(players[2],correctedMatch.MatchId,correction.DecisionId,"result")==RoyalAwardLedgerWrite.Conflict&&
+            awards.RequestAppeal(player,correctedMatch.MatchId,correction.DecisionId,"result")==RoyalAwardLedgerWrite.Applied&&
+            awards.RequestAppeal(player,correctedMatch.MatchId,correction.DecisionId,"result")==RoyalAwardLedgerWrite.Replay,
+            "only own-account appeal, exact retry");
+        var afterCorrection=await Win();
+        assert(victory.Record(player,afterCorrection.Match,reviewPolicy,Review(player,afterCorrection.Match),victoryPolicy)==RoyalVictoryDecision.Incomplete,
+            "compensation prevents future victory while effective ownership incomplete");
+        assert(awards.ApplyCommittedReviewed(player,correctedMatch,reviewPolicy,Review(player,correctedMatch)).AwardOutcome is {Status:RoyalAwardStatus.Replay,Compensated:true},
+            "historical corrected match replay does not award again");
+        assert(awards.ApplyCommittedReviewed(player,afterCorrection.Match,reviewPolicy,Review(player,afterCorrection.Match)).AwardOutcome?.NewlyCommitted==true,
+            "new reviewed win may re-earn compensated piece");
+        using(var audit=new NpgsqlCommand("""
+            SELECT (SELECT count(*) FROM royal_award_compensations_v1 WHERE account_id=@a AND match_id=@m),
+                   (SELECT count(*) FROM royal_player_pieces_v1 WHERE account_id=@a AND match_id=@m AND compensation_id IS NOT NULL),
+                   (SELECT count(*) FROM royal_award_outbox_v1 WHERE account_id=@a AND match_id=@m AND kind='piece-compensated'),
+                   (SELECT count(*) FROM royal_award_appeals_v1 WHERE account_id=@a AND match_id=@m)
+            """,c))
+        {
+            audit.Parameters.AddWithValue("a",player);audit.Parameters.AddWithValue("m",correctedMatch.MatchId);
+            using var row=audit.ExecuteReader();assert(row.Read()&&Enumerable.Range(0,4).All(n=>row.GetInt64(n)==1),"correction keeps historical row and audit/outbox/appeal");
+        }
     }
 }
