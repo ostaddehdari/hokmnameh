@@ -6,6 +6,7 @@ internal enum RoyalPublicationDecision { InsertRevision, ExactReplay, Conflict }
 internal sealed class RoyalPublishedCollection
 {
     private readonly string[] _orderedPieces;
+    internal IReadOnlyList<string> OrderedPieces => Array.AsReadOnly(_orderedPieces);
     internal RoyalCollectionRevision Collection { get; }
     internal RoyalContentRevision Story { get; }
     internal RoyalContentRevision CosmeticReward { get; }

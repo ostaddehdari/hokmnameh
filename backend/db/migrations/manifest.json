@@ -211,6 +211,11 @@
       "version": "042_lucky_card",
       "file": "042_lucky_card.sql",
       "sha256": "53dc70e06a17593b71eb59a88d76c9a8758f966ac52be342cd73c6925f87297a"
+    },
+    {
+      "version": "043_royal_collection_registry",
+      "file": "043_royal_collection_registry.sql",
+      "sha256": "bc9d736fb6cbfa1e988e0da9dd46dc2dd87a07bb72127f0876836c40437aacd1"
     }
   ]
 }
