@@ -51,6 +51,11 @@ internal sealed class RoyalAwardLedger(string connectionString)
         try
         {
             if (!Lock(c, tx, match.MatchId, accountId)) return new(RoyalAwardStatus.Conflict);
+            using (var victory = Command(c, tx, """
+                SELECT EXISTS (SELECT 1 FROM royal_victory_records_v1
+                    WHERE match_id=@match AND (account_id=@account OR result_id<>@result))
+                """, ("match", match.MatchId), ("account", accountId), ("result", match.ResultId)))
+                if (victory.ExecuteScalar() is true) return new(RoyalAwardStatus.Conflict);
             var prior = ReadPrior(c, tx, match.MatchId, accountId);
             var collection = publishedRevision?.Collection;
             if (collection != null && (!ValidId(collection.CollectionId) || !ValidId(collection.Revision)))
@@ -280,7 +285,7 @@ internal sealed class RoyalAwardLedger(string connectionString)
         return new(award, inactive);
     }
 
-    private static bool MatchesRecordedRoster(NpgsqlConnection c, NpgsqlTransaction tx, RoyalAdjudicatedMatch result)
+    internal static bool MatchesRecordedRoster(NpgsqlConnection c, NpgsqlTransaction tx, RoyalAdjudicatedMatch result)
     {
         using (var match = Command(c, tx, """
             SELECT EXISTS (SELECT 1 FROM recorded_matches

@@ -216,6 +216,11 @@
       "version": "043_royal_collection_registry",
       "file": "043_royal_collection_registry.sql",
       "sha256": "bc9d736fb6cbfa1e988e0da9dd46dc2dd87a07bb72127f0876836c40437aacd1"
+    },
+    {
+      "version": "044_royal_victory_records",
+      "file": "044_royal_victory_records.sql",
+      "sha256": "3d242574c45e8a6538bbe7288a6b91666deb75720083d951e6b1221e379fcb4f"
     }
   ]
 }
