@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
@@ -25,7 +26,7 @@ namespace Hokmnameh.Unity
     public sealed class LanClient : IDisposable
     {
         private const string Ended = "<ended>"; // not a valid JSON packet
-        private TcpClient _socket;
+        private TcpClient? _socket;
         private readonly ConcurrentQueue<string> _inbox = new ConcurrentQueue<string>();
         private readonly BlockingCollection<string> _outbox = new BlockingCollection<string>(16);
         private volatile bool _disposed;
@@ -35,7 +36,7 @@ namespace Hokmnameh.Unity
         private readonly Stopwatch _clock = Stopwatch.StartNew();
         private TimeSpan _nextPing;
         public int Seat { get; private set; } = -1;
-        public GameSnapshot Snapshot { get; private set; }
+        public GameSnapshot? Snapshot { get; private set; }
         public string Status { get; private set; } = "Not connected";
         public int CutSeat { get; private set; } = -1;
         public string CutCommitment { get; private set; } = "";
@@ -50,20 +51,23 @@ namespace Hokmnameh.Unity
             ((Snapshot.phase == (int)GamePhase.ChoosingTrump && Snapshot.hakem == Seat) ||
              (Snapshot.phase == (int)GamePhase.Playing && Snapshot.turn == Seat));
 
-        public Task ConnectAsync(string ip, string joinCode)
+        public Task ConnectAsync(string ip, string joinCode) => ConnectAsync(ip, joinCode, LanHost.Port);
+
+        // Same production transport, with an isolated ephemeral port for headless tests.
+        internal Task ConnectAsync(string ip, string joinCode, int port)
         {
             if (_disposed || _socket != null) throw new InvalidOperationException("Client already started or closed");
             if (!IPAddress.TryParse(ip?.Trim(), out var address) || !LanWire.IsLocalAddress(address))
                 throw new LanJoinInputException(LanJoinInputError.Address, "Enter the host's local IPv4 address");
             if (!LanSecureChannel.TryParseCode(joinCode, out var secret))
                 throw new LanJoinInputException(LanJoinInputError.SeatCode, "Enter the 32-character pairing code supplied privately by the host");
-            TcpClient socket = null;
+            TcpClient? socket = null;
             try
             {
                 socket = new TcpClient(AddressFamily.InterNetwork);
                 _socket = socket;
                 Status = "Connecting and pairing...";
-                return Task.Run(() => ConnectAndRead(socket, address, secret));
+                return Task.Run(() => ConnectAndRead(socket, address, secret, port));
             }
             catch
             {
@@ -74,11 +78,11 @@ namespace Hokmnameh.Unity
                 throw;
             }
         }
-        private async Task ConnectAndRead(TcpClient socket, IPAddress address, byte[] secret)
+        private async Task ConnectAndRead(TcpClient socket, IPAddress address, byte[] secret, int port)
         {
             try
             {
-                var connection = socket.ConnectAsync(address, LanHost.Port);
+                var connection = socket.ConnectAsync(address, port);
                 if (await Task.WhenAny(connection, Task.Delay(8000)) != connection)
                 {
                     socket.Close();
@@ -98,7 +102,7 @@ namespace Hokmnameh.Unity
                     _inbox.Enqueue(channel.Read());
                 }
                 socket.ReceiveTimeout = 20000;
-                Task.Run(() => WriteLoop(socket, channel));
+                _ = Task.Run(() => WriteLoop(socket, channel));
                 while (!_disposed)
                 {
                     string json = channel.Read();
