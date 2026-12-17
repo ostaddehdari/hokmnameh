@@ -732,6 +732,7 @@ await LanDiscoverySmoke.RunAsync();
 await LanAuthoritySmoke.RunAsync();
 await LanAuthoritySmoke.RunSessionAsync();
 SeededBotPolicySmoke.Run();
+BotObservationIsolationSmoke.Run();
 var lanGame = new HokmGame();
 lanGame.StartRound(0);
 var lanSeatView = lanGame.Snapshot(1);
