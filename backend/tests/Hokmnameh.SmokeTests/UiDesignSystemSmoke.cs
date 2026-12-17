@@ -8,6 +8,15 @@ internal static class UiDesignSystemSmoke
         foreach (uint foreground in new[] { UiDesignSystem.Paper, UiDesignSystem.Brass, UiDesignSystem.Muted })
             assert(UiDesignSystem.Contrast(foreground, background) >= 4.5, $"UI contrast {foreground:X6}/{background:X6}");
 
+        assert(LobbyPresentationPolicy.MetricLabels().SequenceEqual(new[] { "Cup", "League", "Coins", "Diamonds", "Missions" })
+            && LobbyPresentationPolicy.UnknownValue == "—", "independent metric slots never imply fake zero balance");
+        assert(LobbyPresentationPolicy.KeepSelection(true, true, true, true), "modal retains own active button");
+        assert(!LobbyPresentationPolicy.KeepSelection(true, true, false, true), "modal rejects background selection");
+        assert(!LobbyPresentationPolicy.KeepSelection(true, false, false, true), "modal rejects external selection");
+        assert(!LobbyPresentationPolicy.KeepSelection(true, true, true, false), "modal rejects inactive button");
+        assert(LobbyPresentationPolicy.KeepSelection(false, false, false, true), "non-modal respects other scene focus");
+        assert(!LobbyPresentationPolicy.KeepSelection(false, true, false, false), "non-modal replaces disabled lobby selection");
+
         var state = new LobbySafeAreaState();
         assert(state.Refresh(360, 800, 0, 24, 360, 752, out var first, out var visible)
             && visible && first.Bottom == 24 && first.Top == 776, "first safe-area appears");

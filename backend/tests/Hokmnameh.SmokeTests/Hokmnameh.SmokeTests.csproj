@@ -32,6 +32,7 @@
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/StarterAvatarId.cs" Link="Ui/StarterAvatarId.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/SafeAreaLayout.cs" Link="Ui/SafeAreaLayout.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/UiDesignSystem.cs" Link="Ui/UiDesignSystem.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LobbyPresentationPolicy.cs" Link="Ui/LobbyPresentationPolicy.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/OnboardingFlow.cs" Link="Ui/OnboardingFlow.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/HudRefreshGate.cs" Link="Ui/HudRefreshGate.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/OnlineRealtime.cs" Link="Ui/OnlineRealtime.cs" />
