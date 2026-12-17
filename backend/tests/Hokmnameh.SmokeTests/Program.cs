@@ -728,6 +728,7 @@ foreach (int level in new[] { HokmBot.Beginner, HokmBot.Intermediate, HokmBot.Ha
         trainingStore.Checkpoints.Last().PracticeDifficulty == level,
         "practice bot level is immutable room/checkpoint metadata " + level);
 }
+await LanDiscoverySmoke.RunAsync();
 var lanGame = new HokmGame();
 lanGame.StartRound(0);
 var lanSeatView = lanGame.Snapshot(1);
