@@ -141,6 +141,24 @@ internal sealed class SocialClubStore(string connectionString)
         var decision = SocialClubSeasonScores.Plan(evidence, season, approvedFinalRankedEvidence, history, closed);
         if (decision != SocialClubScoreDecision.Append) return decision;
 
+        // Approval alone does not establish a settled ranked result; bind it to durable rating history.
+        await using(var official=new NpgsqlCommand("""
+            SELECT EXISTS(SELECT 1 FROM recorded_matches m JOIN ranked_rating_batches_v1 b ON b.match_id=m.id
+                JOIN ranked_rating_history_v1 h ON h.match_id=m.id AND h.account_id=@account
+                JOIN match_participants p ON p.match_id=m.id AND p.account_id=@account
+                WHERE m.id=@match AND m.game_mode='ranked' AND m.started_at=@start AND m.ended_at>m.started_at
+                  AND m.ended_at<=@at AND @at<=now() AND m.winning_team IS NOT NULL AND m.audit_checksum IS NOT NULL
+                  AND length(m.audit_checksum)>0 AND b.result_id=@result AND b.season_id=@season
+                  AND (SELECT count(DISTINCT account_id) FROM match_participants WHERE match_id=m.id)=4
+                  AND (SELECT count(*) FROM ranked_rating_history_v1 WHERE match_id=m.id)=4)
+            """,c,tx))
+        {
+            official.Parameters.AddWithValue("account",evidence.AccountId);official.Parameters.AddWithValue("match",evidence.MatchId);
+            official.Parameters.AddWithValue("start",evidence.StartedAt);official.Parameters.AddWithValue("at",evidence.AdjudicatedAt);
+            official.Parameters.AddWithValue("result",evidence.ResultId);official.Parameters.AddWithValue("season",evidence.SeasonId);
+            if(await official.ExecuteScalarAsync(ct) is not true)return SocialClubScoreDecision.Conflict;
+        }
+
         await using (var membership = new NpgsqlCommand("""
             SELECT 1 FROM social_club_audit_v1 joined
             WHERE joined.event_id=@membership AND joined.club_id=@club AND joined.subject_id=@account
