@@ -735,6 +735,7 @@ SeededBotPolicySmoke.Run();
 BotObservationIsolationSmoke.Run();
 PracticeDifficultyPresentationSmoke.Run();
 await LanHostLossSmoke.RunAsync();
+await E04AcceptanceScenarios.RunLanParityAsync();
 var lanGame = new HokmGame();
 lanGame.StartRound(0);
 var lanSeatView = lanGame.Snapshot(1);

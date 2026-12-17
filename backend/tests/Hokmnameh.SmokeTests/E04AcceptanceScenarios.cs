@@ -329,6 +329,76 @@ internal static class E04AcceptanceScenarios
             "Presentation and exact authority replay retain the same commitment, turn and hand");
     }
 
+
+    internal static async Task RunLanParityAsync()
+    {
+        using var store = new FixtureStore();
+        var clock = new FixtureClock();
+        Guid id = new("e0400000-0000-4000-8000-000000000321");
+        Guid[] seats = Enumerable.Range(1,4).Select(seat => new Guid(seat, 0, 0, new byte[8])).ToArray();
+        var backend = OpenRoom(id, seats, clock, store);
+        backend.Cut(seats[3], new CutCardRequest(17, Guid.NewGuid(), Cursor(State(backend,seats[3]))));
+        var proof = store.Proofs.Single();
+        // Only the fixture supplies the backend's synthetic proof to the LAN
+        // authority. Production hosts continue creating random private deals.
+        using var host = new LanHost(id, (match, round, rule) => E04Shuffle.Create(match, round, rule, proof.Seed, proof.Nonce));
+        int port = host.Start(System.Net.IPAddress.Loopback, 0);
+        using var g1 = new LanClient();
+        using var g2 = new LanClient();
+        using var g3 = new LanClient();
+        LanClient[] guests = { g1, g2, g3 };
+        var transports = guests.Select((g,i) => g.ConnectAsync("127.0.0.1",host.GetJoinCode(i+1),port)).ToArray();
+        async Task Until(Func<bool> condition, string label)
+        {
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            while (!condition() && System.Diagnostics.Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(5))
+            {
+                host.Pump();
+                foreach (var guest in guests) guest.Pump();
+                await Task.Delay(5);
+            }
+            Need(condition(), "LAN parity: " + label);
+        }
+        static string Encode(GameSnapshot value) => JsonSerializer.Serialize(value,JsonOptions.Default);
+        int snapshots = 0;
+        async Task Compare(bool waitForGuests)
+        {
+            var expected = seats.Select(account => Snapshot(State(backend,account))).ToArray();
+            bool HostMatches() => Enumerable.Range(0,4).All(seat => Encode(host.Game.Snapshot(seat)) == Encode(expected[seat]));
+            bool GuestsMatch() => guests.Select((g,i) => g.Snapshot is { } snap && Encode(snap) == Encode(expected[i+1])).All(x => x);
+            await Until(() => HostMatches() && (!waitForGuests || GuestsMatch()), "exact per-seat snapshot");
+            snapshots += waitForGuests ? 7 : 4;
+        }
+        await Until(() => guests.All(g => g.CutSeat == 3 && g.CutCommitment == proof.Commitment), "same pre-cut commitment");
+        g3.SelectCut(17);
+        await Compare(true);
+        backend.ChooseTrump(seats[0], new VersionedTrumpRequest(0,Guid.NewGuid(),Cursor(State(backend,seats[0]))));
+        host.LocalChooseTrump(0);
+        await Compare(true);
+        int plays = 0;
+        while (backend.View().Phase == (int)GamePhase.Playing && plays < 52)
+        {
+            var view = Snapshot(State(backend,seats[0]));
+            int seat = view.turn;
+            var own = State(backend,seats[seat]);
+            var hand = Snapshot(own);
+            int card = ClassicRules.LegalCards(hand.hand,hand.ledSuit)[0];
+            backend.Play(seats[seat], new VersionedPlayRequest(card,Guid.NewGuid(),Cursor(own)));
+            if (seat == 0) host.LocalPlay(card);
+            else guests[seat-1].Play(card);
+            // LAN immediately announces the next cut after the round closes.
+            // The final core state remains available for exact comparison, while
+            // guest presentations intentionally stop showing the previous hand.
+            await Compare(backend.View().Phase == (int)GamePhase.Playing);
+            plays++;
+        }
+        Need(plays >= 28 && plays <= 52 && backend.View().Phase != (int)GamePhase.Playing,
+            "LAN parity completes round under shared rules");
+        host.Dispose();
+        await Task.WhenAll(transports).WaitAsync(TimeSpan.FromSeconds(5));
+        Console.WriteLine($"PASS: S05-W04-T01 real backend and LAN authority same E04 proof, {plays} identical legal plays, {snapshots} exact seat snapshots");
+    }
+
     private static GameRoom OpenRoom(Guid matchId, Guid[] seats, FixtureClock clock, FixtureStore store)
     {
         var room = new GameRoom(matchId, "E04-demo", "free", seats[0], 30,
