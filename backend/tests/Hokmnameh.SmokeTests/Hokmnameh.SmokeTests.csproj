@@ -2,6 +2,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);HOKM_HEADLESS_UI_TESTS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../../unity/Packages/com.hokmnameh.core/Runtime/HokmGame.cs" Link="Rules/HokmGame.cs" />
@@ -44,6 +45,8 @@
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanWire.cs" Link="Ui/LanWire.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanAddressQrMatrix.cs" Link="Ui/LanAddressQrMatrix.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanInvite.cs" Link="Ui/LanInvite.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/RankedLobbyPresentation.cs" Link="Ui/RankedLobbyPresentation.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/RankedRehearsalSession.cs" Link="Ui/RankedRehearsalSession.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/DevPhoneEndpointGuard.cs" Link="Ui/DevPhoneEndpointGuard.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedRatingReceipt.cs" Link="Api/RankedRatingReceipt.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedSeasonPolicy.cs" Link="Api/RankedSeasonPolicy.cs" />

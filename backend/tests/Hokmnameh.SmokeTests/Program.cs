@@ -742,6 +742,8 @@ await LanAuthoritySmoke.RunSessionAsync();
 SeededBotPolicySmoke.Run();
 BotObservationIsolationSmoke.Run();
 PracticeDifficultyPresentationSmoke.Run();
+RankedPresentationSmoke.Run(Assert);
+Assert(RankedMm01Scenarios.Run() == 25, "25 synthetic MM-01 scenarios (candidate policies, not live matchmaking)");
 await LanHostLossSmoke.RunAsync();
 await E04AcceptanceScenarios.RunLanParityAsync();
 var lanGame = new HokmGame();
