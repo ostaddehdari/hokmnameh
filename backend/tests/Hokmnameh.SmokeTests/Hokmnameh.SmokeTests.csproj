@@ -69,6 +69,8 @@
     <Compile Include="../../src/Hokmnameh.Api/RankedCandidateSelection.cs" Link="Api/RankedCandidateSelection.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedCandidateBucket.cs" Link="Api/RankedCandidateBucket.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedDuoParty.cs" Link="Api/RankedDuoParty.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedNetworkPolicy.cs" Link="Api/RankedNetworkPolicy.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/PostgresRankedQueueStore.cs" Link="Api/PostgresRankedQueueStore.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedReadyCheck.cs" Link="Api/RankedReadyCheck.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedSkillQuality.cs" Link="Api/RankedSkillQuality.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedSessionAllocator.cs" Link="Api/RankedSessionAllocator.cs" />
