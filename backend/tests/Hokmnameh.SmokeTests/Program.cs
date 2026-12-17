@@ -84,6 +84,54 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
         Assert(await edit.ExecuteNonQueryAsync(CancellationToken.None) == 1,
             "OTP fixture prepares independent edited nickname");
     }
+    // S03-W01-T01: preserve genuine achievement relationships, not just the
+    // nickname, through the mock-provider OTP upgrade of this synthetic guest.
+    var achievementFixtureSettings = new Npgsql.NpgsqlConnectionStringBuilder(otpDb);
+    if (achievementFixtureSettings.Host != "127.0.0.1" || achievementFixtureSettings.Database != "hokmnameh_ci")
+        throw new InvalidOperationException("Achievement fixture requires isolated loopback CI database");
+    var achievementMatchId = Guid.NewGuid();
+    await using (var seedProgress = new Npgsql.NpgsqlCommand("""
+        INSERT INTO recorded_matches(id,ruleset_version,game_mode,started_at,ended_at,winning_team,audit_sequence)
+        VALUES(@match,@rules,'practice',now()-interval '1 minute',now(),0,1);
+        INSERT INTO match_participants(match_id,account_id,seat) VALUES(@match,@account,0);
+        INSERT INTO match_events_v1(match_id,sequence,action_id,actor_seat,ruleset_version,
+            happened_at,state_version,kind,public_value)
+        VALUES(@match,1,@action,-1,@rules,now(),1,'round-closed',1);
+        INSERT INTO round_results_v1(match_id,event_sequence,winning_team,eligible_seats) VALUES(@match,1,0,1);
+        INSERT INTO xp_awards_v1(match_id,event_sequence,account_id,amount,policy_version,policy_day)
+        VALUES(@match,1,@account,12,1,(now() AT TIME ZONE 'Asia/Tehran')::date);
+        UPDATE profiles SET xp=12,level=1 WHERE account_id=@account;
+        UPDATE player_profiles_v1 SET avatar_id='avatar-03',version=4 WHERE account_id=@account;
+        INSERT INTO academy_starter_credits_v1(account_id,match_id,event_sequence) VALUES(@account,@match,1);
+        """,otpProfileDb))
+    {
+        seedProgress.Parameters.AddWithValue("match",achievementMatchId);
+        seedProgress.Parameters.AddWithValue("account",prior.AccountId);
+        seedProgress.Parameters.AddWithValue("action",Guid.NewGuid());
+        seedProgress.Parameters.AddWithValue("rules",ClassicRules.ImmutableId);
+        await seedProgress.ExecuteNonQueryAsync(CancellationToken.None);
+    }
+    async Task<bool> AchievementFixturePreserved(bool expectGuest)
+    {
+        await using var verifyProgress = new Npgsql.NpgsqlCommand("""
+            SELECT a.is_guest,a.phone_verified_at IS NOT NULL,p.xp,p.level,d.avatar_id,d.version,
+                (SELECT count(*) FROM xp_awards_v1 x WHERE x.account_id=a.id AND x.match_id=@match AND x.amount=12),
+                (SELECT count(*) FROM academy_starter_credits_v1 x WHERE x.account_id=a.id AND x.match_id=@match AND x.amount=200),
+                (SELECT count(*) FROM match_participants x WHERE x.account_id=a.id AND x.match_id=@match)
+            FROM accounts a JOIN profiles p ON p.account_id=a.id
+            JOIN player_profiles_v1 d ON d.account_id=a.id WHERE a.id=@account
+            """,otpProfileDb);
+        verifyProgress.Parameters.AddWithValue("match",achievementMatchId);
+        verifyProgress.Parameters.AddWithValue("account",prior.AccountId);
+        await using var achievementReader = await verifyProgress.ExecuteReaderAsync(CancellationToken.None);
+        return await achievementReader.ReadAsync(CancellationToken.None) &&
+            achievementReader.GetBoolean(0) == expectGuest && achievementReader.GetBoolean(1) != expectGuest &&
+            achievementReader.GetInt64(2) == 12 && achievementReader.GetInt32(3) == 1 &&
+            achievementReader.GetString(4) == "avatar-03" && achievementReader.GetInt64(5) == 4 &&
+            achievementReader.GetInt64(6) == 1 && achievementReader.GetInt64(7) == 1 &&
+            achievementReader.GetInt64(8) == 1;
+    }
+    Assert(await AchievementFixturePreserved(true), "guest upgrade fixture includes existing XP, avatar, academy credit and match history");
     var providerCapture = new PatternCaptureHandler();
     using var providerHttp = new HttpClient(providerCapture);
     var sender = new IpPanelPatternSender(providerHttp,otpConfig);
@@ -115,6 +163,7 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     Assert(verified.AccountId == prior.AccountId && verified.Nickname == otpNickname &&
         verified.Nickname != challenge.Phone,
         "verified phone upgrades the same guest without replacing its nickname");
+    Assert(await AchievementFixturePreserved(false), "OTP upgrade preserves XP ledger, profile progress, avatar, academy credit and match history");
     await using (var profile = new Npgsql.NpgsqlCommand("""
         SELECT nickname,nickname_normalized,nickname_version FROM profiles
         WHERE account_id=@account
@@ -167,6 +216,7 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
         (await accounts.ValidateAsync(returningRequest.Request,CancellationToken.None))?.AccountId == prior.AccountId &&
         (await accounts.ValidateAsync(identityRequest.Request,CancellationToken.None))?.AccountId == prior.AccountId,
         "ordinary verified login issues a fresh bearer without revoking existing verified sessions");
+    Assert(await AchievementFixturePreserved(false), "returning phone login preserves the same achievements without duplicate rewards");
     // Session admin statements must reauthorize the caller even after the
     // route resolved an account ID. Use only this isolated synthetic fixture.
     var bothSessions = (await accounts.ListSessionsAsync(prior.AccountId,returningRequest.Request,CancellationToken.None))!;
