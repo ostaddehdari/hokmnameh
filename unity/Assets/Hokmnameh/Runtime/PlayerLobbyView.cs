@@ -22,6 +22,8 @@ namespace Hokmnameh.Unity
         private Button _rankedEntry, _rankedEntryFa, _rankedSolo, _rankedSoloFa;
         private bool _previewDuo;
         private Button _legacyEntry, _legacyEntryFa, _luckyEntry, _luckyEntryFa, _luckyBack, _luckyBackFa;
+        private Button _luckyFlip, _luckyFlipFa;
+        private RectTransform _luckyFrontDetails, _luckyRearDetails, _luckyFrontDetailsFa, _luckyRearDetailsFa;
         private Button _crownEntry, _crownEntryFa, _hallEntry, _hallEntryFa;
         private Button _crownBack, _crownBackFa, _hallBack, _hallBackFa, _crownPlay, _crownPlayFa;
         private RectTransform[] _crownPieces, _crownPiecesFa;
@@ -32,6 +34,8 @@ namespace Hokmnameh.Unity
         private LobbyOverlay _overlay;
         private Action _openOnlineProfile;
         private Action<bool> _openRankedRehearsal;
+        private Texture2D _luckyDetailFaAtlas;
+        private readonly Dictionary<string, RectInt> _luckyDetailFaRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
         private Texture2D _faAtlas, _luckyFaAtlas, _rankedFaAtlas, _crownMotionFaAtlas, _metricFaAtlas;
         private readonly Dictionary<string, RectInt> _metricFaRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
         private readonly Dictionary<string, RectInt> _crownMotionFaRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
@@ -147,7 +151,7 @@ namespace Hokmnameh.Unity
                 _overlay == LobbyOverlay.CrownPreview ? (_persian ? _crownPlayFa : _crownPlay) :
                 _overlay == LobbyOverlay.HallPreview ? (_persian ? _hallBackFa : _hallBack) :
                 _overlay == LobbyOverlay.RankedPreview ? (_persian ? _rankedSoloFa : _rankedSolo) :
-                _overlay == LobbyOverlay.LuckyCard ? (_persian ? _luckyBackFa : _luckyBack) :
+                _overlay == LobbyOverlay.LuckyCard ? (_persian ? _luckyFlipFa : _luckyFlip) :
                 _overlay == LobbyOverlay.Rules ? (_persian ? _rulesBackFa : _rulesBack) :
                 _academyOpen ? (_persian ? _academyFirstFa : _academyFirst) :
                 (_persian ? _homeAcademyFa : _homeAcademy));
@@ -226,6 +230,9 @@ namespace Hokmnameh.Unity
             _luckyFaAtlas = Resources.Load<Texture2D>("Hokmnameh/LuckyCardFa");
             if (!TryReadLabels(_luckyFaAtlas, Resources.Load<TextAsset>("Hokmnameh/LuckyCardFaRects"), _luckyFaRects))
                 _luckyFaRects.Clear();
+            _luckyDetailFaAtlas = Resources.Load<Texture2D>("Hokmnameh/LuckyCardDetailFa");
+            if (!TryReadLabels(_luckyDetailFaAtlas, Resources.Load<TextAsset>("Hokmnameh/LuckyCardDetailFaRects"), _luckyDetailFaRects))
+                _luckyDetailFaRects.Clear();
             _rankedFaAtlas = Resources.Load<Texture2D>("Hokmnameh/RankedPreviewFa");
             if (!TryReadLabels(_rankedFaAtlas, Resources.Load<TextAsset>("Hokmnameh/RankedPreviewFaRects"), _rankedFaRects))
                 _rankedFaRects.Clear();
@@ -448,7 +455,8 @@ namespace Hokmnameh.Unity
             if (_overlay != LobbyOverlay.Dashboard) return;
             _overlay = LobbyOverlay.LuckyCard;
             ShowPage();
-            Focus(_persian ? _luckyBackFa : _luckyBack);
+            ResetLuckyPreview(_persian);
+            Focus(_persian ? _luckyFlipFa : _luckyFlip);
         }
 
         private void BackFromLuckyCard()
@@ -544,23 +552,59 @@ namespace Hokmnameh.Unity
             return root;
         }
 
+        // Non-authoritative, accessible inspection only. Never invent a charge or odds.
+        // A live card requires an authorized server snapshot and a separate authenticated claim route.
+        private void ResetLuckyPreview(bool persian)
+        {
+            var front = persian ? _luckyFrontDetailsFa : _luckyFrontDetails;
+            var rear = persian ? _luckyRearDetailsFa : _luckyRearDetails;
+            if (front == null || rear == null) return;
+            front.gameObject.SetActive(true);
+            rear.gameObject.SetActive(false);
+        }
+
         private RectTransform BuildLuckyCard(bool persian, out Button back)
         {
             var root = OverlayFrame("Lucky Card preview", persian, out var pane);
             Label(Place(pane, "Lucky Card title", .08f, .84f, .92f, .96f), "Lucky Card", Brass, 46, FontStyle.Bold);
             Label(Place(pane, "Preview flag", .09f, .76f, .91f, .83f), "PREVIEW ONLY", Muted, 25);
-            var border = Place(pane, "Decorative card", .32f, .42f, .68f, .73f);
-            Paint(border, Brass);
-            var face = Place(border, "Card face", .025f, .02f, .975f, .98f);
+            var border = Place(pane, "Inspect Lucky Card (no claim)", .15f, .39f, .85f, .73f);
+            var borderImage = Paint(border, Brass);
+            borderImage.raycastTarget = true;
+            var flip = border.gameObject.AddComponent<Button>();
+            flip.targetGraphic = borderImage;
+            var colors = flip.colors;
+            colors.highlightedColor = new Color32(229, 214, 154, 255);
+            colors.selectedColor = colors.highlightedColor;
+            colors.pressedColor = new Color32(170, 143, 85, 255);
+            flip.colors = colors;
+            var face = Place(border, "Card surface", .025f, .02f, .975f, .98f);
             Paint(face, Panel);
+            var front = Place(face, "Front", 0, 0, 1, 1);
+            var rear = Place(face, "Details", 0, 0, 1, 1);
             var ornament = HokmOrnament.Rosette;
-            if (ornament != null) AddRosette(Place(face, "Decorative emblem", .18f, .16f, .82f, .84f), ornament);
+            if (ornament != null) AddRosette(Place(front, "Decorative emblem", .32f, .28f, .68f, .92f), ornament);
+            Label(Place(front, "Inspect hint", .06f, .045f, .94f, .25f), "Tap card for details", Paper, 24);
+            Label(Place(rear, "Charge state", .06f, .72f, .94f, .96f), "Charge: unavailable", Paper, 25);
+            Label(Place(rear, "Reward type and expiry", .04f, .48f, .96f, .71f), "Reward: temporary cosmetic (24 h)", Paper, 24);
+            Label(Place(rear, "Chance state", .04f, .25f, .96f, .48f), "Chance: unavailable (no active pool)", Paper, 22);
+            Label(Place(rear, "Return hint", .05f, .04f, .95f, .24f), "Tap to turn back", Muted, 22);
+            rear.gameObject.SetActive(false);
+            flip.onClick.AddListener(() =>
+            {
+                if (_overlay != LobbyOverlay.LuckyCard || _persian != persian) return;
+                bool reveal = front.gameObject.activeSelf;
+                front.gameObject.SetActive(!reveal);
+                rear.gameObject.SetActive(reveal);
+            });
+            if (persian) { _luckyFlipFa = flip; _luckyFrontDetailsFa = front; _luckyRearDetailsFa = rear; }
+            else { _luckyFlip = flip; _luckyFrontDetails = front; _luckyRearDetails = rear; }
             Label(Place(pane, "Eligibility", .09f, .30f, .91f, .38f),
                 "Eligible online matches charge the card", Paper, 25);
             Label(Place(pane, "Disabled rewards", .09f, .19f, .91f, .29f),
                 "Charge and rewards aren't active", Muted, 24);
             back = Card(pane, "Back to dashboard", null, .19f, .04f, .81f, .151f, BackFromLuckyCard);
-            LinkVertical(back);
+            LinkVertical(flip, back);
             return root;
         }
 
@@ -876,6 +920,7 @@ namespace Hokmnameh.Unity
                 if (_faRects.TryGetValue(value, out crop)) atlas = _faAtlas;
                 else if (_metricFaRects.TryGetValue(value, out crop)) atlas = _metricFaAtlas;
                 else if (_luckyFaRects.TryGetValue(value, out crop)) atlas = _luckyFaAtlas;
+                else if (_luckyDetailFaRects.TryGetValue(value, out crop)) atlas = _luckyDetailFaAtlas;
                 else if (_rankedFaRects.TryGetValue(value, out crop)) atlas = _rankedFaAtlas;
                 else if (_crownMotionFaRects.TryGetValue(value, out crop)) atlas = _crownMotionFaAtlas;
 #if UNITY_EDITOR
