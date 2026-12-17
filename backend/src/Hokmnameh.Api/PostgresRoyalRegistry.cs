@@ -63,8 +63,16 @@ internal sealed class PostgresRoyalRegistry(string connectionString)
             """,("id",k.Id),("rev",k.Revision),("pieces",definition.OrderedPieces.ToArray()),("story",definition.Story.Id),("storyRev",definition.Story.Revision),
             ("reward",reward.Reference.Id),("rewardRev",reward.Reference.Revision),("approval",approval.DecisionId),("approved",approval.ApprovedAt)))
             if(add.ExecuteNonQuery()!=1)return RoyalPublicationDecision.Conflict;
-        using(var availability=Cmd(c,tx,"INSERT INTO royal_collection_availability_v1(collection_id,revision) VALUES(@id,@rev)",("id",k.Id),("rev",k.Revision)))
-            if(availability.ExecuteNonQuery()!=1)return RoyalPublicationDecision.Conflict;
+        using(var availability=Cmd(c,tx,"""
+            INSERT INTO royal_content_availability_v1(collection_id,collection_revision,published_at,lifecycle_version,lifecycle_status,changed_at)
+            VALUES(@id,@rev,@at,1,2,@at) ON CONFLICT DO NOTHING
+            """,("id",k.Id),("rev",k.Revision),("at",approval.ApprovedAt)))
+            availability.ExecuteNonQuery();
+        using(var guard=Cmd(c,tx,"""
+            SELECT EXISTS(SELECT 1 FROM royal_content_availability_v1
+                WHERE collection_id=@id AND collection_revision=@rev AND published_at=@at)
+            """,("id",k.Id),("rev",k.Revision),("at",approval.ApprovedAt)))
+            if(guard.ExecuteScalar() is not true)return RoyalPublicationDecision.Conflict;
         tx.Commit();return RoyalPublicationDecision.InsertRevision;
     }
 
@@ -74,9 +82,9 @@ internal sealed class PostgresRoyalRegistry(string connectionString)
     internal static RoyalRegistryEntry? Read(NpgsqlConnection c,NpgsqlTransaction tx,RoyalContentRevision key)
     {
         using var cmd=Cmd(c,tx,"""
-            SELECT r.pieces,r.story_id,r.story_revision,r.reward_id,r.reward_revision,d.kind,d.asset_key,a.paused,a.version
-            FROM royal_collection_registry_v1 r JOIN royal_collection_availability_v1 a USING(collection_id,revision)
-            JOIN royal_collection_reward_defs_v1 d USING(reward_id,reward_revision)
+            SELECT r.pieces,r.story_id,r.story_revision,r.reward_id,r.reward_revision,d.kind,d.asset_key,COALESCE(a.lifecycle_status<>1,true),COALESCE(a.lifecycle_version,0)
+            FROM royal_collection_registry_v1 r LEFT JOIN royal_content_availability_v1 a ON (r.collection_id,r.revision)=(a.collection_id,a.collection_revision)
+            JOIN royal_collection_reward_defs_v1 d ON (d.reward_id,d.reward_revision)=(r.reward_id,r.reward_revision)
             WHERE r.collection_id=@id AND r.revision=@rev
             """,("id",key.Id),("rev",key.Revision));
         using var row=cmd.ExecuteReader();if(!row.Read())return null;
@@ -85,17 +93,14 @@ internal sealed class PostgresRoyalRegistry(string connectionString)
             new(reference,(RoyalCosmeticKind)row.GetInt16(5),row.GetString(6)),row.GetBoolean(7),row.GetInt64(8));
     }
 
-    // Pause never alters immutable definitions or deletes any progress.
-    internal bool SetPaused(RoyalContentRevision key,long expectedVersion,bool paused)
+    // Only authorized administrator evidence can activate, pause or archive.
+    // The existing lifecycle ledger commits CAS, audit and notification together.
+    internal RoyalContentChangePlan ChangeAvailability(RoyalContentRevision key,Guid authorizedAdmin,Guid evidence,
+        string reason,long expectedVersion,RoyalContentStatus target)
     {
-        if(expectedVersion<1||expectedVersion==long.MaxValue)return false;
-        using var c=Open();using var cmd=new NpgsqlCommand("""
-            UPDATE royal_collection_availability_v1 SET paused=@paused,version=version+1
-            WHERE collection_id=@id AND revision=@rev AND version=@version
-            """,c);
-        cmd.Parameters.AddWithValue("id",key.Id);cmd.Parameters.AddWithValue("rev",key.Revision);
-        cmd.Parameters.AddWithValue("version",expectedVersion);cmd.Parameters.AddWithValue("paused",paused);
-        return cmd.ExecuteNonQuery()==1;
+        var current=Read(key);
+        return current is null?new(RoyalContentChangeStatus.Conflict):
+            new RoyalContentLifecycleLedger(connectionString).Change(authorizedAdmin,evidence,current.Definition,reason,expectedVersion,target);
     }
 
     // One current selection per active authorized account; stale callers receive the authoritative row for sync.
@@ -109,9 +114,9 @@ internal sealed class PostgresRoyalRegistry(string connectionString)
         if(current!=null&&current.CollectionId==key.Id&&current.CollectionRevision==key.Revision)
             return new(RoyalFocusStatus.Unchanged,current);
         using(var availability=Cmd(c,tx,"""
-            SELECT paused FROM royal_collection_availability_v1 WHERE collection_id=@id AND revision=@rev FOR SHARE
+            SELECT lifecycle_status FROM royal_content_availability_v1 WHERE collection_id=@id AND collection_revision=@rev FOR SHARE
             """,("id",key.Id),("rev",key.Revision)))
-            if(availability.ExecuteScalar() is not false)return new(RoyalFocusStatus.Unavailable,current);
+            if(availability.ExecuteScalar() is not short state||state!=(short)RoyalContentStatus.Active)return new(RoyalFocusStatus.Unavailable,current);
         var entry=Read(c,tx,key);if(entry==null)return new(RoyalFocusStatus.Conflict,current);
         var plan=RoyalFocusPlanning.Select(account,expectedVersion,key.Id,key.Revision,Now(),current,
             new([new(entry.Definition,entry.Paused)]));

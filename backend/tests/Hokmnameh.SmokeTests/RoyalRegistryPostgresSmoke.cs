@@ -37,6 +37,13 @@ internal static class RoyalRegistryPostgresSmoke
             "same story revision cannot change");
         assert(store.Publish(d2,reward2,a2)==RoyalPublicationDecision.InsertRevision&&store.Read(k1)?.Definition.OrderedPieces.Count==12,
             "new revision keeps old definition");
+        var admin=Guid.NewGuid();
+        RoyalContentChangeStatus Change(RoyalContentRevision key,long version,RoyalContentStatus status,Guid? evidence=null)=>
+            store.ChangeAvailability(key,admin,evidence??Guid.NewGuid(),"synthetic lifecycle rehearsal",version,status).Status;
+        assert(store.Read(k1) is {Paused:true,AvailabilityVersion:1}&&store.Read(k2) is {Paused:true,AvailabilityVersion:1},
+            "publication starts paused; approval is not activation");
+        assert(Change(k1,1,RoyalContentStatus.Active)==RoyalContentChangeStatus.Proposed&&
+            Change(k2,1,RoyalContentStatus.Active)==RoyalContentChangeStatus.Proposed,"explicit audited fixture activation");
         var players=Enumerable.Range(0,4).Select(_=>Guid.NewGuid()).ToArray();var player=players[0];
         using var c=new NpgsqlConnection(cs);c.Open();
         foreach(var a in players){using var insert=new NpgsqlCommand("INSERT INTO accounts(id) VALUES(@a)",c);insert.Parameters.AddWithValue("a",a);insert.ExecuteNonQuery();}
@@ -46,10 +53,15 @@ internal static class RoyalRegistryPostgresSmoke
         var current=choices.Single(x=>x.Status==RoyalFocusStatus.Proposed).Current!;
         var oldKey=new RoyalContentRevision(current.CollectionId,current.CollectionRevision);
         var otherKey=oldKey==k1?k2:k1;
-        assert(store.SetPaused(otherKey,1,true)&&!store.SetPaused(otherKey,1,false)&&
-            store.Read(otherKey) is {Paused:true,AvailabilityVersion:2}&&
-            store.Select(player,1,otherKey).Status==RoyalFocusStatus.Unavailable,"pause prevents new focus without deleting old revisions");
-        assert(store.SetPaused(otherKey,2,false),"resume approved revision");
+        var pauseEvidence=Guid.NewGuid();
+        assert(Change(otherKey,2,RoyalContentStatus.Paused,pauseEvidence)==RoyalContentChangeStatus.Proposed&&
+            Change(otherKey,2,RoyalContentStatus.Paused,pauseEvidence)==RoyalContentChangeStatus.Replay&&
+            Change(otherKey,2,RoyalContentStatus.Active)==RoyalContentChangeStatus.StaleVersion&&
+            store.Read(otherKey) is {Paused:true,AvailabilityVersion:3}&&
+            store.Select(player,1,otherKey).Status==RoyalFocusStatus.Unavailable,"audited pause prevents new focus without deleting old revisions");
+        assert(new RoyalContentLifecycleLedger(cs).ReadNotifications(200).Count(n=>n.EvidenceId==pauseEvidence)==1,
+            "pause event enqueues one notification despite retries");
+        assert(Change(otherKey,3,RoyalContentStatus.Active)==RoyalContentChangeStatus.Proposed,"resume approved revision");
         var match=Guid.NewGuid();var started=DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         using(var tx=c.BeginTransaction())
         {
@@ -72,6 +84,9 @@ internal static class RoyalRegistryPostgresSmoke
                 "mid-match focus change cannot replace snapshot");
             tx.Commit();
         }
+        assert(Change(oldKey,2,RoyalContentStatus.Archived)==RoyalContentChangeStatus.Proposed&&
+            store.Read(oldKey) is {Paused:true,AvailabilityVersion:3}&&store.Select(player,2,oldKey).Status==RoyalFocusStatus.Unavailable,
+            "archive protects historical revision and blocks new focus");
         // Direct in-place changes must fail at the immutable storage boundary.
         using(var mutate=new NpgsqlCommand("UPDATE royal_collection_registry_v1 SET pieces=ARRAY['wrong'] WHERE collection_id=@id AND revision=@rev",c))
         {
@@ -88,6 +103,7 @@ internal static class RoyalRegistryPostgresSmoke
             var gift=new RoyalCosmeticDefinition(new("fixture-victory-"+key.Id,"1"),RoyalCosmeticKind.Badge,"fixture_badge");
             var def=new RoyalPublishedCollection(key.Id,key.Revision,["fixture-piece"],story.Key,gift.Reference);
             assert(store.Publish(def,gift,Approval(key))==RoyalPublicationDecision.InsertRevision,"publish isolated small victory fixture");
+            assert(Change(key,1,RoyalContentStatus.Active)==RoyalContentChangeStatus.Proposed,"explicit activation of victory fixture");
             defs.Add(def);
         }
         var policyApproval=Guid.NewGuid();

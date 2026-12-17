@@ -221,6 +221,11 @@
       "version": "044_royal_victory_records",
       "file": "044_royal_victory_records.sql",
       "sha256": "3d242574c45e8a6538bbe7288a6b91666deb75720083d951e6b1221e379fcb4f"
+    },
+    {
+      "version": "045_royal_canonical_lifecycle",
+      "file": "045_royal_canonical_lifecycle.sql",
+      "sha256": "2c294668859390a41d571f825160e8b91f880cc1c99fdfc9aaf15750191dfbe3"
     }
   ]
 }
