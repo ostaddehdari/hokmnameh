@@ -354,3 +354,22 @@ jobs:
         run: dotnet run --project backend/tests/Hokmnameh.SmokeTests -c Release -- --s13-qa
       - name: Synthetic four-receipt shape validation and rejection
         run: node tools/test-s13-device-cohort.mjs
+
+  arena-synthetic-acceptance:
+    name: S14 Arena rules and isolated pilot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Build Arena scenario harness
+        run: dotnet build backend/tests/Hokmnameh.SmokeTests/Hokmnameh.SmokeTests.csproj -c Release -warnaserror
+      - name: Deterministic rules and Development pilot
+        run: |
+          set -euo pipefail
+          dotnet run --project backend/tests/Hokmnameh.SmokeTests --no-build -c Release -- --s14-arena-rules
+          dotnet run --project backend/tests/Hokmnameh.SmokeTests --no-build -c Release -- --s14-arena-pilot
