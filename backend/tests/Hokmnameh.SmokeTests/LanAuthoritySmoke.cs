@@ -15,20 +15,70 @@ internal static class LanAuthoritySmoke
         if (!ok) throw new InvalidOperationException("LAN authority: " + label);
     }
 
+    // Records only a synthetic post-handshake frame for replay on the same socket.
+    // No plaintext, codes, or frame bytes are written to test logs.
+    private sealed class CaptureStream(Stream inner) : Stream
+    {
+        private MemoryStream? capture;
+        internal void BeginCapture() => capture = new MemoryStream();
+        internal byte[] FinishCapture()
+        {
+            var current = capture ?? throw new InvalidOperationException("No capture");
+            capture = null;
+            using (current) return current.ToArray();
+        }
+        public override bool CanRead => inner.CanRead;
+        public override bool CanSeek => false;
+        public override bool CanWrite => inner.CanWrite;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() => inner.Flush();
+        public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            capture?.Write(buffer, offset, count);
+            inner.Write(buffer, offset, count);
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+    }
+
     private sealed class Guest : IDisposable
     {
         private readonly TcpClient socket = new(AddressFamily.InterNetwork);
         private readonly LanSecureChannel channel;
+        private readonly CaptureStream transport;
         internal Guest(int port, string code)
         {
             socket.ReceiveTimeout = 6000;
             socket.SendTimeout = 4000;
             socket.Connect(IPAddress.Loopback, port);
             Require(LanSecureChannel.TryParseCode(code, out var secret), "fixture pairing code");
-            try { channel = LanSecureChannel.Connect(socket.GetStream(), secret); }
+            transport = new CaptureStream(socket.GetStream());
+            try { channel = LanSecureChannel.Connect(transport, secret); }
             finally { Array.Clear(secret, 0, secret.Length); }
         }
         internal void Send(LanPacket packet) => channel.Write(JsonUtility.ToJson(packet));
+        internal byte[] SendRecorded(LanPacket packet)
+        {
+            transport.BeginCapture();
+            Send(packet);
+            return transport.FinishCapture();
+        }
+        internal void ReplayRaw(byte[] bytes)
+        {
+            socket.GetStream().Write(bytes, 0, bytes.Length);
+        }
+        internal Task<bool> ClosedByHost() => Task.Run(() =>
+        {
+            try
+            {
+                for (int i = 0; i < 32; i++) channel.Read();
+                return false;
+            }
+            catch (IOException) { return true; }
+            catch (SocketException) { return true; }
+        });
         internal Task<LanPacket> ReadUntil(Func<LanPacket, bool> predicate) => Task.Run(() =>
         {
             for (int i = 0; i < 32; i++)
@@ -136,5 +186,71 @@ internal static class LanAuthoritySmoke
         }
         Require(host.Game.Tricks.Sum() == 1, "one trick scored exclusively by host core");
         Console.WriteLine("PASS: S05-W01-T02 real LAN host three peers private snapshots, authority-only cut/trump/play and trick result");
+    }
+
+    internal static async Task RunSessionAsync()
+    {
+        using var host = new LanHost();
+        int port = host.Start(IPAddress.Loopback, 0);
+        string wrongCode;
+        do
+        {
+            var temporary = LanSecureChannel.NewSecret();
+            try { wrongCode = LanSecureChannel.FormatCode(temporary); }
+            finally { Array.Clear(temporary, 0, temporary.Length); }
+        }
+        while (Enumerable.Range(1, 3).Any(s => host.GetJoinCode(s) == wrongCode));
+        using (var wrong = new Guest(port, wrongCode))
+            Require(await PumpUntil(host, wrong.ClosedByHost()), "unknown pairing proof rejected");
+        Require(host.ConnectedPlayers == 1 && host.Game.Round == 0, "unknown guest cannot join or mutate table");
+
+        using var g1 = new Guest(port, host.GetJoinCode(1));
+        Require((await PumpUntil(host, g1.ReadUntil(p => p.type == "welcome"))).seat == 1, "first seat acquired");
+        using (var duplicate = new Guest(port, host.GetJoinCode(1)))
+            Require(await PumpUntil(host, duplicate.ClosedByHost()), "occupied seat cannot be paired twice");
+        Require(host.ConnectedPlayers == 2 && host.Game.Round == 0, "duplicate claimant cannot replace live seat");
+
+        using var g2 = new Guest(port, host.GetJoinCode(2));
+        using var g3 = new Guest(port, host.GetJoinCode(3));
+        Require((await PumpUntil(host, g2.ReadUntil(p => p.type == "welcome"))).seat == 2, "seat two");
+        Require((await PumpUntil(host, g3.ReadUntil(p => p.type == "welcome"))).seat == 3, "seat three");
+        var cut = await PumpUntil(host, g3.ReadUntil(p => p.type == "cut-state"));
+        var command = new LanPacket { type = "cut", cutIndex = 23, version = cut.version };
+        byte[] frame = g3.SendRecorded(command);
+        Require(frame.Length > 0, "encrypted frame captured locally");
+        var state = await PumpUntil(host, g3.ReadUntil(p => p.type == "state"));
+        Require(host.Game.Round == 1 && host.Game.CutIndex == 23, "first cut accepted once");
+        // Same command in a new authenticated frame is stale; same encrypted
+        // frame repeated is a sequence violation and must close the connection.
+        g3.Send(command);
+        await PumpUntil(host, g3.ReadUntil(p => p.type == "error"));
+        Require(host.Game.Round == 1 && host.Game.CutIndex == 23 && host.Game.Trump == -1, "stale cut cannot mutate game");
+        g3.ReplayRaw(frame);
+        Array.Clear(frame, 0, frame.Length);
+        Require(await PumpUntil(host, g3.ClosedByHost()), "exact authenticated frame replay rejected");
+        var wait = Stopwatch.StartNew();
+        while (host.ConnectedPlayers != 3 && wait.Elapsed < TimeSpan.FromSeconds(2))
+        {
+            host.Pump();
+            await Task.Delay(5);
+        }
+        Require(host.ConnectedPlayers == 3 && (host.ReplacementMask & 8) != 0 &&
+            host.Game.Round == 1 && host.Game.CutIndex == 23 && host.Game.Trump == -1,
+            "replay only removes peer, not game history");
+
+        using var reclaim = new Guest(port, host.GetJoinCode(3));
+        Require((await PumpUntil(host, reclaim.ReadUntil(p => p.type == "welcome"))).seat == 3,
+            "authenticated original seat reclaimed");
+        var restored = await PumpUntil(host, reclaim.ReadUntil(p => p.type == "state"));
+        Require(restored.version > state.version && restored.seat == 3 &&
+            LanWire.IsPrivateRoundView(JsonUtility.FromJson<GameSnapshot>(restored.state), 3) &&
+            host.Game.Round == 1 && host.Game.CutIndex == 23 && host.ReplacementMask == 0,
+            "same seat private snapshot restored with new ownership fence");
+        g2.Send(new LanPacket { type = "state", version = restored.version, state = "{\"winnerTeam\":1}" });
+        Require(await PumpUntil(host, g2.ClosedByHost()), "authority-shaped command rejected");
+        Require(host.Game.Round == 1 && host.Game.CutIndex == 23 && host.Game.Trump == -1 &&
+            host.Game.Score.Sum() == 0 && host.Game.Tricks.Sum() == 0 && host.Game.WinnerTeam == -1,
+            "forged result never mutates host");
+        Console.WriteLine("PASS: S05-W01-T03 unknown code, duplicate seat, stale command, exact frame replay and forged result rejected");
     }
 }
