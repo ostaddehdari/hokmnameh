@@ -158,10 +158,10 @@ internal static class DecisionGoldenScenarios
         if (!condition) throw new InvalidOperationException("AI-01 golden invariant failed");
     }
 
-    private static ReplayBundleV1 Replay(bool terminal, List<ReviewedDecisionV2> expected)
+    internal static ReplayBundleV1 Replay(bool terminal, List<ReviewedDecisionV2> expected, Guid? fixtureMatch = null, DateTimeOffset? fixtureAt = null)
     {
-        var id = Guid.Parse("51100100-0000-0000-0000-000000000001");
-        var at = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var id = fixtureMatch ?? Guid.Parse("51100100-0000-0000-0000-000000000001");
+        var at = fixtureAt ?? new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
         var game = new HokmGame(id);
         var events = new List<MatchEventV1>();
         var proofs = new List<ReplayRoundSecretV1>();
