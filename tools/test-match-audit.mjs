@@ -337,10 +337,40 @@ assertSeatProjection(resumedState, cutRoom.id, 0, 12, true);
 // cross-room tests in both directions and a revoked bearer that once owned
 // the requested room, rather than revoking an already unauthorized identity.
 const foreign = await request('/api/v1/identity/guest', null, 'POST');
+// S03-W03-T01: synthetic client follows the actual guest -> profile -> practice
+// request sequence with no phone or SMS and uses a published starter avatar.
+const starterCatalog = await request('/api/v1/catalog/cosmetics', null);
+const starterChoices = starterCatalog.items.filter(item => item.kind === 'avatar' && item.starterSelectable);
+assert.deepEqual(starterChoices.map(item => item.id), Array.from({length:8},(_,i) => 'avatar-' + String(i+1).padStart(2,'0')));
+const starterProfileResponse = await fetch(base + '/api/v1/profile', {
+  headers: { authorization: `Bearer ${foreign.accessToken}` }
+});
+assert.equal(starterProfileResponse.status, 200);
+const starterProfile = await starterProfileResponse.json();
+assert.equal(starterProfile.accountId, foreign.accountId);
+assert.equal(starterProfile.avatarId, 'avatar-01');
+const quickName = 'تمرین-' + randomUUID().slice(0,8);
+const pickedAvatar = starterChoices[6].id;
+const savedStarter = await fetch(base + '/api/v1/profile', {
+  method: 'PUT', headers: { authorization: `Bearer ${foreign.accessToken}`, 'content-type': 'application/json',
+    'if-match': starterProfileResponse.headers.get('etag') },
+  body: JSON.stringify({ nickname: quickName, avatarId: pickedAvatar })
+});
+assert.equal(savedStarter.status, 200);
+const starterSaved = await savedStarter.json();
+assert.equal(starterSaved.nickname, quickName);
+assert.equal(starterSaved.avatarId, pickedAvatar);
+assert.equal(starterSaved.accountId, foreign.accountId);
+assert.equal(db(`SELECT is_guest AND phone_e164 IS NULL FROM accounts WHERE id='${foreign.accountId}'`), 't');
 const foreignRoom = (await request('/api/v1/rooms', foreign.accessToken, 'POST', { mode: 'practice' })).room;
 const foreignRead = `/api/v1/rooms/${foreignRoom.id}`;
 const foreignWs = `/ws/rooms/${foreignRoom.id}`;
-assertSeatProjection(await request(foreignRead, foreign.accessToken), foreignRoom.id, 0, 5);
+const quickPractice = await request(foreignRead, foreign.accessToken);
+assertSeatProjection(quickPractice, foreignRoom.id, 0, 5);
+assert.deepEqual(quickPractice.seatControls, ['human','practice-bot','practice-bot','practice-bot']);
+assert.equal(quickPractice.room.mode, 'practice');
+assert.equal(quickPractice.room.started, true);
+console.log('PASS: S03-W03-T01 guest selects published avatar and nickname, then starts one-human three-bot practice without registration');
 const forgedBearer = '0'.repeat(43);
 for (const badToken of [null, forgedBearer]) {
   await assertRoomRefusal(roomReadPath, badToken, 401);
