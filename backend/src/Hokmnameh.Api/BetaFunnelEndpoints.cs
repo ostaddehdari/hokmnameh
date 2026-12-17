@@ -1,3 +1,8 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.RateLimiting;
@@ -92,7 +97,7 @@ internal static class BetaFunnelEndpoints
         }
     }
 
-    private sealed class Store(string database, byte[] key)
+    internal sealed class Store(string database, byte[] key)
     {
         private readonly string _database = new NpgsqlConnectionStringBuilder(database)
         {

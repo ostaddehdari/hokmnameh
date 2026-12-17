@@ -447,6 +447,8 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     await DecisionReportPostgresSmoke.RunAsync(otpDb, Assert);
     await MatchActorPostgresSmoke.RunAsync(otpDb, Assert);
     await OperationalTelemetrySmoke.RunAsync(Assert);
+    await BetaFunnelPostgresSmoke.RunAsync(otpDb, Assert);
+    await ReleaseCompatibilitySmoke.RunAsync(Assert);
     SponsoredSkinParityFixture.Run(Assert);
     Console.WriteLine("PASS: mock IPPanel OTP, guest upgrade, fixed-code rejection, replay and cooldown");
 }
