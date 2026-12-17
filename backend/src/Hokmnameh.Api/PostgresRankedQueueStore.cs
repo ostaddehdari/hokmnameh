@@ -61,6 +61,15 @@ internal sealed class PostgresRankedQueueStore(string connectionString)
         if(await HasAllocation(c,tx,affected,ct)) return null;
         if(next.PartnerId is Guid partner && partner!=prior.PartnerId &&
             await HasClaimElsewhere(c,tx,[partner],partyId,ct)) return null;
+        // Hold any active ticket row so reservation and Party mutation cannot cross.
+        await using(var active=new NpgsqlCommand("""
+            SELECT state FROM ranked_queue_tickets_v1 WHERE party_id=@party AND state IN ('queued','reserved')
+            ORDER BY ticket_id FOR UPDATE
+            """,c,tx))
+        {
+            active.Parameters.AddWithValue("party",partyId);await using var r=await active.ExecuteReaderAsync(ct);
+            while(await r.ReadAsync(ct)) if(r.GetString(0)=="reserved") return null;
+        }
         await using(var cancel=new NpgsqlCommand("""
             WITH cancelled AS (
               UPDATE ranked_queue_tickets_v1 SET state='cancelled'

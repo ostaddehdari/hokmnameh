@@ -181,6 +181,11 @@
       "version": "036_ranked_party_queue",
       "file": "036_ranked_party_queue.sql",
       "sha256": "e580736b2aa6fa1b8d08364a7814fc41c27ebd3e2697bd27de11bdf41c263706"
+    },
+    {
+      "version": "037_ranked_ready_journal",
+      "file": "037_ranked_ready_journal.sql",
+      "sha256": "04421045a9365ff4742511e5925730b4ac3f2aaaf280571abf2371ea39bdaa85"
     }
   ]
 }
