@@ -285,6 +285,86 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     Assert(newOtpIdentity.AccountId != prior.AccountId && newOtpIdentity.Nickname ==
         "Guest-" + newOtpIdentity.AccountId.ToString("N")[..8] && newOtpIdentity.Nickname != newOtpChallenge.Phone,
         "OTP on a fresh account preserves generated nickname instead of exposing phone");
+    // Real OTP context controls, exercised only with the CI mock sender.
+    async Task ExpectInvalidContext(DevPhoneVerify request, DefaultHttpContext context, string label)
+    {
+        try
+        {
+            await otp.VerifyForClientAsync(request,context.Request,CancellationToken.None);
+            throw new Exception("FAILED: " + label);
+        }
+        catch (DevPhoneException e) when (e.Code == "invalid_challenge" && e.Status == 400)
+        { Console.WriteLine("PASS: " + label); }
+    }
+    var boundGuest = await accounts.CreateGuestAsync(CancellationToken.None);
+    var boundDevice = Guid.NewGuid().ToString("D");
+    var boundContext = new DefaultHttpContext();
+    boundContext.Request.Headers.Authorization = "Bearer " + boundGuest.AccessToken;
+    boundContext.Request.Headers["X-Hokm-Device-Id"] = boundDevice;
+    var boundChallenge = await otp.RequestForClientAsync("+12025550127",boundContext.Request,CancellationToken.None);
+    using var boundPayload = JsonDocument.Parse(providerCapture.Body);
+    var boundCode = boundPayload.RootElement.GetProperty("params").GetProperty("verify_code").GetString()!;
+    var boundVerify = new DevPhoneVerify(boundChallenge.ChallengeId,boundChallenge.Phone,boundCode);
+    var foreignContext = new DefaultHttpContext();
+    foreignContext.Request.Headers.Authorization = "Bearer " + newOtpIdentity.AccessToken;
+    Assert((await accounts.ValidateAsync(foreignContext.Request,CancellationToken.None))?.AccountId == newOtpIdentity.AccountId,
+        "foreign OTP context uses another valid account bearer");
+    foreignContext.Request.Headers["X-Hokm-Device-Id"] = boundDevice;
+    await ExpectInvalidContext(boundVerify,foreignContext,"OTP rejects a different bearer with the correct device");
+    var wrongDeviceContext = new DefaultHttpContext();
+    wrongDeviceContext.Request.Headers.Authorization = "Bearer " + boundGuest.AccessToken;
+    wrongDeviceContext.Request.Headers["X-Hokm-Device-Id"] = Guid.NewGuid().ToString("D");
+    await ExpectInvalidContext(boundVerify,wrongDeviceContext,"OTP rejects the correct bearer on a different device");
+    var anonymousContext = new DefaultHttpContext();
+    anonymousContext.Request.Headers["X-Hokm-Device-Id"] = boundDevice;
+    await ExpectInvalidContext(boundVerify,anonymousContext,"OTP rejects absent origin bearer even on the correct device");
+    await using (var probe = new Npgsql.NpgsqlCommand("""
+        SELECT attempts=0 AND consumed_at IS NULL FROM phone_challenges_v1 WHERE id=@id
+        """,otpProfileDb))
+    {
+        probe.Parameters.AddWithValue("id",boundChallenge.ChallengeId);
+        Assert(await probe.ExecuteScalarAsync() is true,
+            "invalid OTP context does not consume challenge or spend the code-guess budget");
+    }
+    var boundSessions = (await accounts.ListSessionsAsync(boundGuest.AccountId,boundContext.Request,CancellationToken.None))!;
+    Assert(boundSessions.Count == 1 &&
+        await accounts.RevokeSessionAsync(boundGuest.AccountId,boundSessions[0].Id,boundContext.Request,CancellationToken.None) == SessionRevokeResult.Revoked,
+        "fixture revokes OTP origin session");
+    await ExpectInvalidContext(boundVerify,boundContext,"OTP rejects correct code after origin session is revoked");
+    await using (var probe = new Npgsql.NpgsqlCommand("""
+        SELECT is_guest AND phone_verified_at IS NULL AND phone_e164 IS NULL FROM accounts WHERE id=@account
+        """,otpProfileDb))
+    {
+        probe.Parameters.AddWithValue("account",boundGuest.AccountId);
+        Assert(await probe.ExecuteScalarAsync() is true,"revoked OTP context cannot upgrade guest identity");
+    }
+    var bruteGuest = await accounts.CreateGuestAsync(CancellationToken.None);
+    var bruteContext = new DefaultHttpContext();
+    bruteContext.Request.Headers.Authorization = "Bearer " + bruteGuest.AccessToken;
+    bruteContext.Request.Headers["X-Hokm-Device-Id"] = Guid.NewGuid().ToString("D");
+    var bruteChallenge = await otp.RequestForClientAsync("+12025550128",bruteContext.Request,CancellationToken.None);
+    using var brutePayload = JsonDocument.Parse(providerCapture.Body);
+    var bruteCode = brutePayload.RootElement.GetProperty("params").GetProperty("verify_code").GetString()!;
+    var badCode = bruteCode == "100000" ? "100001" : "100000";
+    for (var attempt = 0; attempt < 5; attempt++)
+    {
+        try
+        {
+            await otp.VerifyForClientAsync(new DevPhoneVerify(bruteChallenge.ChallengeId,bruteChallenge.Phone,badCode),
+                bruteContext.Request,CancellationToken.None);
+            throw new Exception("FAILED: wrong OTP accepted");
+        }
+        catch (DevPhoneException e) when (e.Code == "invalid_code") { }
+    }
+    await ExpectInvalidContext(new DevPhoneVerify(bruteChallenge.ChallengeId,bruteChallenge.Phone,bruteCode),
+        bruteContext,"OTP rejects even correct code after five failed guesses");
+    await using (var probe = new Npgsql.NpgsqlCommand("""
+        SELECT attempts=5 AND consumed_at IS NULL FROM phone_challenges_v1 WHERE id=@id
+        """,otpProfileDb))
+    {
+        probe.Parameters.AddWithValue("id",bruteChallenge.ChallengeId);
+        Assert(await probe.ExecuteScalarAsync() is true,"OTP guess budget stays at five, no code consumed");
+    }
     await IdentityCredentialRetentionSmoke.RunAsync(otpDb);
     Console.WriteLine("PASS: mock IPPanel OTP, guest upgrade, fixed-code rejection, replay and cooldown");
 }
