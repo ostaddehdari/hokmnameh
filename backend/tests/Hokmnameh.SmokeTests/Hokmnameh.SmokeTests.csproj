@@ -59,6 +59,7 @@
     <Compile Include="../../src/Hokmnameh.Api/CosmeticCatalog.cs" Link="Api/CosmeticCatalog.cs" />
     <Compile Include="../../src/Hokmnameh.Api/PostgresCosmeticInventory.cs" Link="Api/PostgresCosmeticInventory.cs" />
     <Compile Include="../../src/Hokmnameh.Api/SponsoredSkinSnapshot.cs" Link="Api/SponsoredSkinSnapshot.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/SponsoredSkinStore.cs" Link="Api/SponsoredSkinStore.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedBehaviorLedgerReceipt.cs" Link="Api/RankedBehaviorLedgerReceipt.cs" />
     <Compile Include="../../src/Hokmnameh.Api/PostgresRankedBehaviorLedger.cs" Link="Api/PostgresRankedBehaviorLedger.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedRecoveryProgress.cs" Link="Api/RankedRecoveryProgress.cs" />
