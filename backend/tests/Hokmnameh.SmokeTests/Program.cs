@@ -451,6 +451,7 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     Assert(DecisionGoldenScenarios.Run() == 25, "25 AI-01 golden scenarios in CI");
     await DecisionReportPostgresSmoke.RunAsync(otpDb, Assert);
     await MatchActorPostgresSmoke.RunAsync(otpDb, Assert);
+    PhaseRecoveryPostgresSmoke.Run(otpDb, Assert);
     await OperationalTelemetrySmoke.RunAsync(Assert);
     await BetaFunnelPostgresSmoke.RunAsync(otpDb, Assert);
     await ReleaseCompatibilitySmoke.RunAsync(Assert);
