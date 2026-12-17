@@ -130,6 +130,9 @@
     <Compile Include="../../src/Hokmnameh.Api/AdInventory.cs" Link="Api/AdInventory.cs" />
     <Compile Include="../../src/Hokmnameh.Api/AdInventoryStore.cs" Link="Api/AdInventoryStore.cs" />
     <Compile Include="../../../unity/Packages/com.hokmnameh.core/Runtime/ArenaRound.cs" Link="Core/ArenaRound.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/ArenaOnline.cs" Link="Api/ArenaOnline.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/ArenaRollout.cs" Link="Api/ArenaRollout.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/ArenaBalanceMetrics.cs" Link="Api/ArenaBalanceMetrics.cs" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Npgsql" Version="10.0.3" />
   </ItemGroup>

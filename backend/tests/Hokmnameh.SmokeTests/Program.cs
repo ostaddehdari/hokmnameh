@@ -80,6 +80,11 @@ if (args is ["--s14-arena-rules"])
     ArenaRulesScenarios.Run();
     return;
 }
+if (args is ["--s14-arena-pilot"])
+{
+    ArenaPilotScenarios.Run(Assert);
+    return;
+}
 UiDesignSystemSmoke.Run(Assert);
 MatchPresentationSmoke.Run(Assert);
 var patternHandler = new PatternCaptureHandler();
