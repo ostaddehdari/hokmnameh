@@ -416,6 +416,7 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
         Assert(await probe.ExecuteScalarAsync() is true,"OTP guess budget stays at five, no code consumed");
     }
     await IdentityCredentialRetentionSmoke.RunAsync(otpDb);
+    await AcademyCapSmoke.RunAsync(otpDb);
     Console.WriteLine("PASS: mock IPPanel OTP, guest upgrade, fixed-code rejection, replay and cooldown");
 }
 // S04-W03-T02: exercise the real PostgreSQL behavior-review query and
