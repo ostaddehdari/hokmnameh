@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -19,9 +20,11 @@ namespace Hokmnameh.Unity
         public const int Port = 37991;
         private sealed class Peer
         {
-            public TcpClient Client;
-            public LanSecureChannel Channel;
-            public int Seat;
+            public readonly TcpClient Client;
+            public readonly LanSecureChannel Channel;
+            public readonly int Seat;
+            public Peer(TcpClient client, LanSecureChannel channel, int seat)
+            { Client = client; Channel = channel; Seat = seat; }
             public int PendingCommands;
             public readonly BlockingCollection<string> Outbox = new BlockingCollection<string>(16);
             private int _closed;
@@ -42,14 +45,14 @@ namespace Hokmnameh.Unity
         private readonly ConcurrentDictionary<TcpClient, byte> _connections = new ConcurrentDictionary<TcpClient, byte>();
         private readonly Dictionary<int, Peer> _peers = new Dictionary<int, Peer>();
         private readonly HashSet<int> _lostSeats = new HashSet<int>();
-        private readonly byte[][] _seatSecrets = { null, LanSecureChannel.NewSecret(), LanSecureChannel.NewSecret(), LanSecureChannel.NewSecret() };
-        private TcpListener _listener;
+        private readonly byte[][] _seatSecrets = { Array.Empty<byte>(), LanSecureChannel.NewSecret(), LanSecureChannel.NewSecret(), LanSecureChannel.NewSecret() };
+        private TcpListener? _listener;
         private volatile bool _disposed;
         private readonly Stopwatch _clock = Stopwatch.StartNew();
         private TimeSpan _deadline, _nextHeartbeat;
         private long _version;
         private readonly Guid _matchId = Guid.NewGuid();
-        private E04Round _pendingCut;
+        private E04Round? _pendingCut;
         private int _pendingHakem;
         public HokmGame Game { get; }
         public LanHost() { Game = new HokmGame(_matchId); }
@@ -75,27 +78,33 @@ namespace Hokmnameh.Unity
         internal bool IsGuestSeatReclaimable(int seat) => seat is >= 1 and <= 3 &&
             _lostSeats.Contains(seat) && !_peers.ContainsKey(seat);
 
-        public void Start()
+        public void Start() { Start(IPAddress.Any, Port); }
+
+        // The same listener and authority are exercised on an isolated ephemeral
+        // loopback port in the headless smoke test, without exposing test listeners.
+        internal int Start(IPAddress address, int port)
         {
             if (_disposed || _listener != null) throw new InvalidOperationException("Host already started or closed");
-            _listener = new TcpListener(IPAddress.Any, Port);
-            _listener.Start(8);
-            Task.Run(AcceptLoop);
+            var listener = new TcpListener(address, port);
+            listener.Start(8);
+            _listener = listener;
+            _ = Task.Run(() => AcceptLoop(listener));
+            return ((IPEndPoint)listener.LocalEndpoint).Port;
         }
 
-        private async Task AcceptLoop()
+        private async Task AcceptLoop(TcpListener listener)
         {
             while (!_disposed)
             {
                 try
                 {
-                    var c = await _listener.AcceptTcpClientAsync();
+                    var c = await listener.AcceptTcpClientAsync();
                     var remote = c.Client.RemoteEndPoint as IPEndPoint;
                     if (_disposed || remote == null || !LanWire.IsLocalAddress(remote.Address) || _connections.Count >= 8)
                     { c.Close(); continue; }
                     if (!_connections.TryAdd(c, 0)) { c.Close(); continue; }
                     if (_disposed) { c.Close(); _connections.TryRemove(c, out _); return; }
-                    Task.Run(() => Pair(c));
+                    _ = Task.Run(() => Pair(c));
                 }
                 catch (ObjectDisposedException) { return; }
                 catch (SocketException) { return; }
@@ -114,7 +123,7 @@ namespace Hokmnameh.Unity
                 using (var timer = new Timer(_ => c.Close(), null, 8000, Timeout.Infinite))
                     channel = LanSecureChannel.Accept(c.GetStream(), _seatSecrets, out seat);
                 c.ReceiveTimeout = 25000;
-                var peer = new Peer { Client = c, Channel = channel, Seat = seat };
+                var peer = new Peer(c, channel, seat);
                 if (_disposed) return;
                 _mainThread.Enqueue(() => Register(peer));
                 handedOff = true;
@@ -182,8 +191,7 @@ namespace Hokmnameh.Unity
         private void Disconnect(Peer peer)
         {
             _connections.TryRemove(peer.Client, out _);
-            Peer existing;
-            if (_peers.TryGetValue(peer.Seat, out existing) && ReferenceEquals(existing, peer))
+            if (_peers.TryGetValue(peer.Seat, out var existing) && ReferenceEquals(existing, peer))
             {
                 _peers.Remove(peer.Seat);
                 if (Game.Round > 0 || _pendingCut != null)
@@ -254,7 +262,7 @@ namespace Hokmnameh.Unity
         }
         private void FinishCut(int index)
         {
-            var pending = _pendingCut;
+            var pending = _pendingCut ?? throw new InvalidOperationException("No pending cut");
             _pendingCut = null;
             using (pending)
             using (var selected = E04Shuffle.WithCut(pending, index))
