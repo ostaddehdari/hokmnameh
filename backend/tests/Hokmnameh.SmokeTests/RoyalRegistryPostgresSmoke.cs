@@ -109,7 +109,19 @@ internal static class RoyalRegistryPostgresSmoke
         foreach(var key in members)
         {
             var gift=new RoyalCosmeticDefinition(new("fixture-victory-"+key.Id,"1"),RoyalCosmeticKind.Badge,"fixture_badge");
-            var def=new RoyalPublishedCollection(key.Id,key.Revision,["fixture-piece"],story.Key,gift.Reference);
+            var role=Array.IndexOf(members,key);
+            RoyalLocalizedText[] names=[new("تاج آزمایشی","Fixture Crown"),new("شاه دریا آزمایشی","Fixture Sea King"),
+                new("شاه صحرا آزمایشی","Fixture Desert King"),new("شاه جنگل آزمایشی","Fixture Forest King")];
+            var roleChar=new RoyalCharacterDefinition(new("fixture-showcase-character-"+role,"1"),names[role],
+                new("افسانه‌ای","Fiction"),new("fixture-historical-inspiration","1"));
+            var roleArt=new RoyalStoryAsset(new("fixture-showcase-art-"+role,"1"),"fixture_showcase_art_"+role);
+            var roleStory=new RoyalStoryDefinition(new("fixture-showcase-story-"+role,"1"),names[role],
+                new("روایت مصنوعی","Synthetic narrative"),new("افسانه‌ای","Fiction"),roleChar.Key,roleArt.Key);
+            assert(storyStore.PublishCharacter(roleChar,Approval(roleChar.Key))==RoyalPublicationDecision.InsertRevision&&
+                storyStore.PublishArtwork(roleArt,Approval(roleArt.Key))==RoyalPublicationDecision.InsertRevision&&
+                storyStore.PublishStory(roleStory,Approval(roleStory.Key))==RoyalPublicationDecision.InsertRevision,
+                "synthetic distinct fictional display content");
+            var def=new RoyalPublishedCollection(key.Id,key.Revision,["fixture-piece"],roleStory.Key,gift.Reference);
             assert(store.Publish(def,gift,Approval(key))==RoyalPublicationDecision.InsertRevision,"publish isolated small victory fixture");
             var schedule=key==seasonalKey?new RoyalCollectionSchedule(key,schedulePolicy,RoyalCollectionPeriod.Seasonal,quarter,RoyalArchivePolicy.ContinueExisting,true):Permanent(key);
             var scheduleApproval=Approval(key);
@@ -213,6 +225,80 @@ internal static class RoyalRegistryPostgresSmoke
             assert(rewardLedger.RecordCompletion(player,entry.Definition,entry.Reward)==RoyalCompletionStatus.Proposed,
                 "fixture completion from effective ownership");
         }
+        // S09-W04: actual persisted showcase state on the same synthetic
+        // completed collection fixture. Only an opaque alias and chosen artwork.
+        var social=new SocialProfileStore(cs);var ct=CancellationToken.None;
+        var settings=await social.EnsureOwnSettingsAsync(player,ct)??throw new InvalidOperationException("fixture profile");
+        var alias=settings.PublicProfileId;
+        var catalog=new RoyalPublishedCollections(members.Select(key=>
+            new RoyalPublishedCollections.Entry(store.Read(key)!.Definition,false)));
+        var storySnapshot=storyStore.Read();bool showcaseHeld=false;
+        var showcase=new RoyalProfileShowcaseStore(cs,catalog,storySnapshot,(_,_,_)=>showcaseHeld?null:false);
+        var selection=members.Skip(1).ToArray();
+        var ownShowcase=await showcase.ReadOwnAsync(player,ct);
+        assert(ownShowcase is {Version:0,Visible:false}&&
+            await showcase.ReadVisibleAsync(players[2],alias,false,ct)==null&&
+            await showcase.ReplaceAsync(player,0,settings.Privacy.Version,selection,ct)==null,
+            "private-default showcase cannot enable on private profile");
+        var publicSettings=await social.ChangePrivacyAsync(player,settings.Privacy.Version,SocialVisibility.Public,true,false,
+            SocialRegionDisclosure.None,ct)??throw new InvalidOperationException("fixture privacy");
+        assert(await showcase.ReadVisibleAsync(players[2],alias,false,ct)==null,"public profile alone never opts into artwork");
+        var other=await social.EnsureOwnSettingsAsync(players[2],ct)??throw new InvalidOperationException("fixture viewer");
+        var otherPublic=await social.ChangePrivacyAsync(players[2],other.Privacy.Version,SocialVisibility.Public,true,false,
+            SocialRegionDisclosure.None,ct)??throw new InvalidOperationException("fixture viewer privacy");
+        assert(await showcase.ReplaceAsync(players[2],0,otherPublic.Privacy.Version,selection,ct)==null,
+            "unowned completed artwork cannot be selected");
+        assert(await showcase.ReplaceAsync(player,0,publicSettings.Privacy.Version-1,selection,ct)==null&&
+            await showcase.ReplaceAsync(player,0,publicSettings.Privacy.Version,[members[1],members[1]],ct)==null,
+            "stale consent and duplicate artwork rejected");
+        var optIn=await showcase.ReplaceAsync(player,0,publicSettings.Privacy.Version,selection,ct);
+        assert(optIn is {Version:1,Visible:true}&&optIn.Selected.SequenceEqual(selection),"explicit selective owner opt-in");
+        var en=await showcase.ReadVisibleAsync(players[2],alias,false,ct);
+        var fa=await showcase.ReadVisibleAsync(players[2],alias,true,ct);
+        assert(en!=null&&en.PublicProfileId==alias&&en.Artwork.Select(x=>x.Title).SequenceEqual(
+            new[]{"Fixture Sea King","Fixture Desert King","Fixture Forest King"})&&
+            en.Artwork.All(x=>x.Kind==RoyalShowcaseContentKind.Fiction&&x.ClassificationLabel=="Fiction")&&
+            fa!=null&&fa.Artwork.Count==3&&fa.Artwork.All(x=>x.Kind==RoyalShowcaseContentKind.Fiction&&x.ClassificationLabel=="افسانه‌ای"),
+            "sea, desert, forest fictional badge despite historical inspiration; only selected artworks");
+        assert(await showcase.ReadVisibleAsync(players[2],player,false,ct)==null,"account ID is not public alias");
+        showcaseHeld=true;assert(await showcase.ReadVisibleAsync(players[2],alias,false,ct)==null,
+            "unknown/held review suppresses artwork without disclosing reason");
+        showcaseHeld=false;
+        assert(await social.ApplyFriendActionAsync(players[2],player,0,SocialFriendAction.Block,ct)==SocialFriendStatus.Proposed&&
+            await showcase.ReadVisibleAsync(players[2],alias,false,ct)==null&&
+            await showcase.ReadVisibleAsync(player,alias,false,ct)!=null,
+            "viewer block overrides public visibility without hiding owner's own view");
+        assert(await social.ApplyFriendActionAsync(players[2],player,1,SocialFriendAction.Unblock,ct)==SocialFriendStatus.Proposed&&
+            await showcase.ReadVisibleAsync(players[2],alias,false,ct)!=null,"unblock restores already opted-in visibility");
+        var friendsPrivacy=await social.ChangePrivacyAsync(player,publicSettings.Privacy.Version,SocialVisibility.FriendsOnly,true,false,
+            SocialRegionDisclosure.None,ct)??throw new InvalidOperationException("fixture privacy revision");
+        var restored=await social.ChangePrivacyAsync(player,friendsPrivacy.Privacy.Version,SocialVisibility.Public,true,false,
+            SocialRegionDisclosure.None,ct)??throw new InvalidOperationException("fixture restored privacy");
+        assert(await showcase.ReadVisibleAsync(players[2],alias,false,ct)==null,"restoring public does not restore stale consent");
+        assert((await showcase.ReplaceAsync(player,1,restored.Privacy.Version,selection,ct)) is {Version:2,Visible:true}&&
+            await showcase.HideAsync(player,ct),"fresh consent and reason-free hide");
+        assert((await showcase.ReadOwnAsync(player,ct)) is {Version:3,Visible:false,Selected.Count:0}&&
+            await showcase.ReadVisibleAsync(players[2],alias,false,ct)==null&&
+            await showcase.ReplaceAsync(player,2,restored.Privacy.Version,selection,ct)==null,
+            "hide clears selection and fences delayed enable");
+        var fictionalStory=defs[1].Story;
+        var newHistorical=new RoyalContentRevision("fixture-independent-history","1");
+        var historyArt=new RoyalStoryAsset(new("fixture-independent-history-art","1"),"fixture_history_art");
+        var review=new RoyalReviewedHistoricalDisplay(newHistorical,new("تاریخی مصنوعی","Synthetic historical"),
+            historyArt,Guid.NewGuid(),now);
+        assert(RoyalShowcaseContent.Historical(storySnapshot,fictionalStory,review with {Key=fictionalStory},now,false)==null&&
+            RoyalShowcaseContent.Historical(storySnapshot,newHistorical,null,now,false)==null&&
+            RoyalShowcaseContent.Historical(storySnapshot,newHistorical,review with {ReviewDecisionId=Guid.Empty},now,false)==null&&
+            RoyalShowcaseContent.Historical(storySnapshot,newHistorical,review,now,false) is
+                {Kind:RoyalShowcaseContentKind.ReviewedHistorical,ClassificationLabel:"Reviewed historical content"},
+            "fiction cannot be relabelled; distinct independently reviewed synthetic historical lane");
+        var p3=new RoyalClubShowcaseDesignCandidate(true,true,true,true,true,true,true,true,true,true);
+        assert(RoyalClubShowcaseDesignReview.Evaluate(p3)==RoyalClubShowcaseEvaluation.IndependentApprovalRequired&&
+            RoyalClubShowcaseDesignReview.Evaluate(p3 with {NoOwnershipTransfer=false})==RoyalClubShowcaseEvaluation.RejectUnsafeDesign&&
+            RoyalClubShowcaseDesignReview.Evaluate(p3 with {NoRankEffect=false})==RoyalClubShowcaseEvaluation.RejectUnsafeDesign&&
+            RoyalClubShowcaseDesignReview.Evaluate(p3 with {NoProgressPooling=false})==RoyalClubShowcaseEvaluation.RejectUnsafeDesign,
+            "P3 is a design assessment only; independent approval required, no transfer, rank or pooled progress");
+        Console.WriteLine("PASS: selective Royal showcase PostgreSQL privacy, revocation, classification and P3 design gate");
         var puzzle=new RoyalContentRevision("fixture-hall","1");
         var hallGift=new RoyalCosmeticDefinition(new("fixture-hall-reward","1"),RoyalCosmeticKind.Badge,"fixture_hall_badge");
         RoyalHallSymbol[] syntheticAnswer=[RoyalHallSymbol.Root,RoyalHallSymbol.Wind,RoyalHallSymbol.Wave];

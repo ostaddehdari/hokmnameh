@@ -99,6 +99,8 @@
     <Compile Include="../../src/Hokmnameh.Api/PostgresRoyalSchedule.cs" Link="Api/PostgresRoyalSchedule.cs" />
     <Compile Include="../../src/Hokmnameh.Api/PostgresRoyalVictoryLedger.cs" Link="Api/PostgresRoyalVictoryLedger.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalStoryRegistryStore.cs" Link="Api/RoyalStoryRegistryStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalProfileShowcase.cs" Link="Api/RoyalProfileShowcase.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalProfileShowcaseStore.cs" Link="Api/RoyalProfileShowcaseStore.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalFocusSelection.cs" Link="Api/RoyalFocusSelection.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalSeasonalCollections.cs" Link="Api/RoyalSeasonalCollections.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalStoryRegistry.cs" Link="Api/RoyalStoryRegistry.cs" />
