@@ -56,6 +56,8 @@
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/PracticeReviewRules.cs" Link="Ui/PracticeReviewRules.cs" />
     <Compile Include="../../src/Hokmnameh.Api/WalletLedgerReceipt.cs" Link="Api/WalletLedgerReceipt.cs" />
     <Compile Include="../../src/Hokmnameh.Api/PostgresWalletLedger.cs" Link="Api/PostgresWalletLedger.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/CosmeticCatalog.cs" Link="Api/CosmeticCatalog.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/PostgresCosmeticInventory.cs" Link="Api/PostgresCosmeticInventory.cs" />
     <Compile Include="../../src/Hokmnameh.Api/SponsoredSkinSnapshot.cs" Link="Api/SponsoredSkinSnapshot.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedBehaviorLedgerReceipt.cs" Link="Api/RankedBehaviorLedgerReceipt.cs" />
     <Compile Include="../../src/Hokmnameh.Api/PostgresRankedBehaviorLedger.cs" Link="Api/PostgresRankedBehaviorLedger.cs" />
