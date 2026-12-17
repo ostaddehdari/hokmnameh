@@ -1077,7 +1077,7 @@ Assert(rejectedSeats == 1 && guardedStore.Events.Count(e => e.Kind == "card-play
         }
         int actor = view.GetProperty(phase == GamePhase.ChoosingTrump ? "hakem" : "turn").GetInt32();
         var actorView = ControlState(actor);
-        var game = actorView.GetProperty("game");
+        var actorGame = actorView.GetProperty("game");
         var version = actorView.GetProperty("stateVersion").GetInt64();
         if (phase == GamePhase.ChoosingTrump)
         {
@@ -1086,8 +1086,8 @@ Assert(rejectedSeats == 1 && guardedStore.Events.Count(e => e.Kind == "card-play
             continue;
         }
         Assert(phase == GamePhase.Playing, "match remains in legal playing phase");
-        int[] legal = ClassicRules.LegalCards(game.GetProperty("hand").EnumerateArray().Select(x => x.GetInt32()).ToArray(),
-            game.GetProperty("ledSuit").GetInt32());
+        int[] legal = ClassicRules.LegalCards(actorGame.GetProperty("hand").EnumerateArray().Select(x => x.GetInt32()).ToArray(),
+            actorGame.GetProperty("ledSuit").GetInt32());
         if (actor == 0)
         {
             int before = controlStore.Events.Count;
