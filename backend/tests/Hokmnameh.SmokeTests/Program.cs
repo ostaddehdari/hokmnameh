@@ -1061,6 +1061,61 @@ Assert(rejectedSeats == 1 && guardedStore.Events.Count(e => e.Kind == "card-play
     AssertCutError(() => controlRoom.Play(controlPlayers[0], new VersionedPlayRequest(
         initial.GetProperty("game").GetProperty("hand")[0].GetInt32(), Guid.NewGuid(), beforeLeave)),
         "stale_state", 409);
+    // Continue the same match with three authentic human seats and one
+    // replacement bot. The deterministic test driver never advances clocks
+    // for human moves; it uses only that seat's current public/private view.
+    controlRoom.Leave(controlPlayers[0], new SeatControlRequest(2, Guid.NewGuid()));
+    int automatedMoves = 0;
+    for (int step = 0; step < 1000 && controlRoom.View().Phase != (int)GamePhase.Finished; step++)
+    {
+        var view = ControlState(0).GetProperty("game");
+        var phase = (GamePhase)view.GetProperty("phase").GetInt32();
+        if (phase == GamePhase.Waiting)
+        {
+            Assert(controlRoom.Tick(), "seat-control match starts its next round");
+            continue;
+        }
+        int actor = view.GetProperty(phase == GamePhase.ChoosingTrump ? "hakem" : "turn").GetInt32();
+        var actorView = ControlState(actor);
+        var game = actorView.GetProperty("game");
+        var version = actorView.GetProperty("stateVersion").GetInt64();
+        if (phase == GamePhase.ChoosingTrump)
+        {
+            if (actor == 0) Assert(controlRoom.Tick(), "replacement bot selects trump");
+            else controlRoom.ChooseTrump(controlPlayers[actor], new VersionedTrumpRequest(0, Guid.NewGuid(), version));
+            continue;
+        }
+        Assert(phase == GamePhase.Playing, "match remains in legal playing phase");
+        int[] legal = ClassicRules.LegalCards(game.GetProperty("hand").EnumerateArray().Select(x => x.GetInt32()).ToArray(),
+            game.GetProperty("ledSuit").GetInt32());
+        if (actor == 0)
+        {
+            int before = controlStore.Events.Count;
+            Assert(controlRoom.Tick(), "replacement bot continues the match");
+            var move = controlStore.Events[before];
+            Assert(move.Kind == "card-auto-played" && move.ActorSeat == 0 &&
+                legal.Contains(move.PublicValue ?? -1), "replacement bot plays a legal continuation card");
+            automatedMoves++;
+        }
+        else controlRoom.Play(controlPlayers[actor], new VersionedPlayRequest(legal[0], Guid.NewGuid(), version));
+    }
+    Assert(controlRoom.View().Phase == (int)GamePhase.Finished && automatedMoves > 0 &&
+        controlStore.Events[^1].Kind == "round-closed" &&
+        controlStore.Checkpoints[^1].StateVersion == controlStore.Events.Count,
+        "three humans and replacement bot complete a full match with durable closing audit");
+    using (var evidence = Evidence())
+    {
+        var replay = MatchReplay.Rebuild(evidence);
+        var finalView = ControlState(1).GetProperty("game");
+        Assert(replay.Game.Phase == GamePhase.Finished &&
+            replay.Game.WinnerTeam == finalView.GetProperty("winnerTeam").GetInt32() &&
+            replay.Game.Score.SequenceEqual(finalView.GetProperty("matchPoints").EnumerateArray().Select(x => x.GetInt32())) &&
+            replay.StateVersion == controlStore.Events.Count,
+            "full seat-control match replay preserves result and exact audit version");
+    }
+    Assert(controlStore.Outcomes.Count == controlStore.Events.Count(e => e.Kind == "round-closed") &&
+        controlStore.Outcomes.All(x => (x.EligibleSeats & 1) == 0),
+        "round outcome never credits the abandoned seat");
     foreach (var proof in controlStore.Proofs) proof.Dispose();
 }
 
@@ -2034,10 +2089,12 @@ sealed class CapturingCutStore : IMatchEventStore, IMatchCheckpointStore
     public List<MatchEventV1> Events { get; } = new();
     public List<ReplayRoundSecretV1> Proofs { get; } = new();
     public List<RoomCheckpointV1> Checkpoints { get; } = new();
+    public List<RoundOutcomeV1> Outcomes { get; } = new();
     public void SaveCheckpoint(RoomCheckpointV1 checkpoint) => Checkpoints.Add(checkpoint);
     public void Append(Guid roomId, CommandV1 command, int? publicValue, E04Round? preparedRound,
         RoundOutcomeV1? outcome)
     {
+        if (outcome != null) Outcomes.Add(outcome);
         Events.Add(new MatchEventV1(command.Sequence, command.ActionId, command.ActorSeat,
             command.RulesetVersion, command.Timestamp, command.Sequence, command.Kind, publicValue));
         if (preparedRound != null)
