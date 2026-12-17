@@ -312,3 +312,29 @@ jobs:
           for tier in 100 500 1000 4000; do
             dotnet run --project backend/tests/Hokmnameh.SmokeTests --no-build -c Release -- --s12-local-scenarios "$tier"
           done
+
+  domain-synthetic-acceptance:
+    name: S12 E04, ranked and Royal synthetic acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Build domain acceptance harness
+        run: dotnet build backend/tests/Hokmnameh.SmokeTests/Hokmnameh.SmokeTests.csproj -c Release -warnaserror
+      - name: E04 rules, independent vector and timeline
+        run: |
+          set -euo pipefail
+          node docs/verify-e04-decision-v1.mjs
+          dotnet run --project backend/tests/Hokmnameh.SmokeTests --no-build -c Release -- --s12-e04
+      - name: Ranked deterministic cases and bounded local scenarios
+        run: |
+          set -euo pipefail
+          dotnet run --project backend/tests/Hokmnameh.SmokeTests --no-build -c Release -- --s12-mm01
+          dotnet run --project backend/tests/Hokmnameh.SmokeTests --no-build -c Release -- --s12-mm01-load
+      - name: Royal award and claim cases
+        run: dotnet run --project backend/tests/Hokmnameh.SmokeTests --no-build -c Release -- --s12-rl01
