@@ -37,6 +37,12 @@ internal static class RoyalRegistryPostgresSmoke
             "same story revision cannot change");
         assert(store.Publish(d2,reward2,a2)==RoyalPublicationDecision.InsertRevision&&store.Read(k1)?.Definition.OrderedPieces.Count==12,
             "new revision keeps old definition");
+        var scheduleStore=new PostgresRoyalSchedule(cs);
+        var schedulePolicy=new RoyalContentRevision("fixture-schedule-policy","1");
+        RoyalCollectionSchedule Permanent(RoyalContentRevision key)=>new(key,schedulePolicy,RoyalCollectionPeriod.Permanent,null,null,true);
+        var s1=Approval(k1);var s2=Approval(k2);
+        assert(scheduleStore.Publish(Permanent(k1),s1)==RoyalPublicationDecision.InsertRevision&&scheduleStore.Publish(Permanent(k1),s1)==RoyalPublicationDecision.ExactReplay&&
+            scheduleStore.Publish(Permanent(k2),s2)==RoyalPublicationDecision.InsertRevision,"approved permanent schedules immutable");
         var admin=Guid.NewGuid();
         RoyalContentChangeStatus Change(RoyalContentRevision key,long version,RoyalContentStatus status,Guid? evidence=null)=>
             store.ChangeAvailability(key,admin,evidence??Guid.NewGuid(),"synthetic lifecycle rehearsal",version,status).Status;
@@ -98,11 +104,19 @@ internal static class RoyalRegistryPostgresSmoke
         var victory=new PostgresRoyalVictoryLedger(cs);var awards=new RoyalAwardLedger(cs);
         var members=drafts.Select(d=>new RoyalContentRevision(d.Id,"fixture-victory")).ToArray();
         var defs=new List<RoyalPublishedCollection>();
+        var quarter=RankedSeasonPolicy.WindowContaining(DateTimeOffset.UtcNow);
+        var seasonalKey=members[1];
         foreach(var key in members)
         {
             var gift=new RoyalCosmeticDefinition(new("fixture-victory-"+key.Id,"1"),RoyalCosmeticKind.Badge,"fixture_badge");
             var def=new RoyalPublishedCollection(key.Id,key.Revision,["fixture-piece"],story.Key,gift.Reference);
             assert(store.Publish(def,gift,Approval(key))==RoyalPublicationDecision.InsertRevision,"publish isolated small victory fixture");
+            var schedule=key==seasonalKey?new RoyalCollectionSchedule(key,schedulePolicy,RoyalCollectionPeriod.Seasonal,quarter,RoyalArchivePolicy.ContinueExisting,true):Permanent(key);
+            var scheduleApproval=Approval(key);
+            assert(scheduleStore.Publish(schedule,scheduleApproval)==RoyalPublicationDecision.InsertRevision&&
+                scheduleStore.Publish(schedule,scheduleApproval)==RoyalPublicationDecision.ExactReplay,"approved fixture schedule");
+            if(key==seasonalKey)assert(scheduleStore.Publish(schedule with {ArchivePolicy=RoyalArchivePolicy.ReadOnly},scheduleApproval)==RoyalPublicationDecision.Conflict,
+                "archive policy cannot change without new collection revision");
             assert(Change(key,1,RoyalContentStatus.Active)==RoyalContentChangeStatus.Proposed,"explicit activation of victory fixture");
             defs.Add(def);
         }
@@ -189,6 +203,77 @@ internal static class RoyalRegistryPostgresSmoke
         {
             audit.Parameters.AddWithValue("a",player);audit.Parameters.AddWithValue("m",correctedMatch.MatchId);
             using var row=audit.ExecuteReader();assert(row.Read()&&Enumerable.Range(0,4).All(n=>row.GetInt64(n)==1),"correction keeps historical row and audit/outbox/appeal");
+        }
+        // Actual persisted Hall puzzle process; all content, approval, clue evidence
+        // and answer below are disposable test-only, not a published production answer.
+        var rewardLedger=new RoyalRewardLedger(cs,(_,_,_)=>false);
+        foreach(var key in members)
+        {
+            var entry=store.Read(key)!;
+            assert(rewardLedger.RecordCompletion(player,entry.Definition,entry.Reward)==RoyalCompletionStatus.Proposed,
+                "fixture completion from effective ownership");
+        }
+        var puzzle=new RoyalContentRevision("fixture-hall","1");
+        var hallGift=new RoyalCosmeticDefinition(new("fixture-hall-reward","1"),RoyalCosmeticKind.Badge,"fixture_hall_badge");
+        RoyalHallSymbol[] syntheticAnswer=[RoyalHallSymbol.Root,RoyalHallSymbol.Wind,RoyalHallSymbol.Wave];
+        var policy=new RoyalHallPuzzlePolicy(puzzle,true,members.Select((key,n)=>new RoyalHallRequirement((RoyalHallRequirementRole)n,key)),
+            hallGift.Reference,new("fixture-memory-gate","1"),syntheticAnswer);
+        var clueEvidence=Enum.GetValues<RoyalHallSymbol>().ToDictionary(symbol=>symbol,symbol=>Guid.NewGuid());
+        bool released=true,reviewHeld=false;
+        var hall=new RoyalHallPuzzleStore(cs,(db,tx,key)=>PostgresRoyalRegistry.Read(db,tx,key)?.Definition,
+            (_,_,_)=>reviewHeld?null:false,(_,_,_)=>released,
+            (_,_,a,key,symbol,evidence)=>a==player&&key==puzzle&&clueEvidence.GetValueOrDefault(symbol)==evidence);
+        assert(hall.PublishPolicy(policy,hallGift,default)==RoyalPublicationDecision.Conflict,"Hall policy needs authorized publication");
+        var puzzleApproval=Approval(puzzle);
+        assert(hall.PublishPolicy(policy,hallGift,puzzleApproval)==RoyalPublicationDecision.InsertRevision&&
+            hall.PublishPolicy(policy,hallGift,puzzleApproval)==RoyalPublicationDecision.ExactReplay,"unique approved puzzle");
+        assert(hall.Submit(player,puzzle,syntheticAnswer).Status==RoyalHallPuzzleStatus.Locked&&
+            hall.Submit(players[2],puzzle,syntheticAnswer).Status==RoyalHallPuzzleStatus.Locked,"Hall requires own completions AND clues");
+        assert(hall.RecordClue(player,puzzle,RoyalHallSymbol.Root,Guid.NewGuid())==RoyalHallClueWrite.Unavailable,"untrusted clue evidence refused");
+        foreach(var (symbol,evidence) in clueEvidence)
+            assert(hall.RecordClue(player,puzzle,symbol,evidence)==RoyalHallClueWrite.Recorded&&
+                hall.RecordClue(player,puzzle,symbol,evidence)==RoyalHallClueWrite.Replay,"clue recorded once");
+        assert(hall.RecordClue(player,puzzle,RoyalHallSymbol.Wave,clueEvidence[RoyalHallSymbol.Root])==RoyalHallClueWrite.Conflict,
+            "one evidence cannot masquerade as another clue");
+        assert(hall.Submit(player,puzzle,syntheticAnswer.Reverse().ToArray()).Status==RoyalHallPuzzleStatus.Incorrect&&
+            hall.ReadPending(200).All(x=>x.AccountId!=player),"wrong answer does not create reward");
+        var unlocks=await Task.WhenAll(Enumerable.Range(0,4).Select(_=>Task.Run(()=>hall.Submit(player,puzzle,syntheticAnswer))));
+        assert(unlocks.Count(x=>x.Status==RoyalHallPuzzleStatus.Proposed)==1&&unlocks.Count(x=>x.Status==RoyalHallPuzzleStatus.Replay)==3,
+            "simultaneous correct submissions create one achievement and gate");
+        var pendingHall=hall.ReadPending(200).Single(x=>x.AccountId==player);
+        reviewHeld=true;assert(hall.Settle(pendingHall)==RoyalHallSettlement.Held,"review hold preserves pending Hall grant");
+        reviewHeld=false;released=false;assert(hall.Settle(pendingHall)==RoyalHallSettlement.Held,"paused release preserves pending Hall grant");
+        released=true;
+        var settlements=await Task.WhenAll(Task.Run(()=>hall.Settle(pendingHall)),Task.Run(()=>hall.Settle(pendingHall)));
+        assert(settlements.Count(x=>x==RoyalHallSettlement.Settled)==1&&settlements.Count(x=>x==RoyalHallSettlement.AlreadySettled)==1,
+            "Hall inventory and settlement exactly once");
+        var revision2=puzzle with {Revision="2"};
+        var secondPolicy=new RoyalHallPuzzlePolicy(revision2,true,policy.Requirements,hallGift.Reference,policy.MemoryGate,syntheticAnswer);
+        assert(hall.PublishPolicy(secondPolicy,hallGift,Approval(revision2))==RoyalPublicationDecision.InsertRevision&&
+            hall.Submit(player,revision2,syntheticAnswer).Status==RoyalHallPuzzleStatus.Replay,"republished puzzle cannot grant again");
+        using(var hallAudit=new NpgsqlCommand("""
+            SELECT (SELECT count(*) FROM royal_hall_unlocks_v1 WHERE account_id=@a),
+                   (SELECT count(*) FROM royal_hall_gate_entitlements_v1 WHERE account_id=@a),
+                   (SELECT count(*) FROM royal_hall_cosmetic_settlements_v1 WHERE account_id=@a),
+                   (SELECT count(*) FROM royal_cosmetic_inventory_v1 WHERE account_id=@a AND reward_id=@r)
+            """,c))
+        {
+            hallAudit.Parameters.AddWithValue("a",player);hallAudit.Parameters.AddWithValue("r",hallGift.Reference.Id);
+            using var row=hallAudit.ExecuteReader();assert(row.Read()&&Enumerable.Range(0,4).All(n=>row.GetInt64(n)==1),
+                "one durable achievement, gate, settlement and cosmetic");
+        }
+        assert((await new PostgresWalletLedger(cs).ReadAuthorizedAsync(player)).Count==0,"wrong or correct puzzle does not debit or mint currency");
+        // Historical quarter boundary: same approved revision, existing progress
+        // versus new account. No season rollover mutates ownership or publication.
+        using(var tx=c.BeginTransaction())
+        {
+            assert(PostgresRoyalSchedule.Access(c,tx,player,seasonalKey,quarter.EndsBefore,false)==RoyalSeasonalAccess.ExistingProgressMayContinue&&
+                PostgresRoyalSchedule.Access(c,tx,players[2],seasonalKey,quarter.EndsBefore,false)==RoyalSeasonalAccess.Unavailable&&
+                PostgresRoyalSchedule.Access(c,tx,player,seasonalKey,quarter.EndsBefore,true)==RoyalSeasonalAccess.ExistingProgressOnly,
+                "approved quarterly archive continues existing players only; pause keeps read-only history");
+            assert(PostgresRoyalSchedule.Access(c,tx,players[2],members[0],quarter.EndsBefore,false)==RoyalSeasonalAccess.Open,
+                "permanent revision survives quarter rollover");
+            tx.Commit();
         }
     }
 }
