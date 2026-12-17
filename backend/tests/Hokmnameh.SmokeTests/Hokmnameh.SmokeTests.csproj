@@ -113,6 +113,7 @@
     <Compile Include="../../src/Hokmnameh.Api/LuckyCardCosmeticClaim.cs" Link="Api/LuckyCardCosmeticClaim.cs" />
     <Compile Include="../../src/Hokmnameh.Api/PostgresLuckyCardStore.cs" Link="Api/PostgresLuckyCardStore.cs" />
     <Compile Include="../../src/Hokmnameh.Api/TableReactionCatalog.cs" Link="Api/TableReactionCatalog.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/TableReactionDelivery.cs" Link="Api/TableReactionDelivery.cs" />
     <Compile Include="../../../unity/Packages/com.hokmnameh.core/Runtime/ArenaRound.cs" Link="Core/ArenaRound.cs" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Npgsql" Version="10.0.3" />
