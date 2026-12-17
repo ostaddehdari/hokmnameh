@@ -51,11 +51,20 @@ namespace Hokmnameh.Unity
         private readonly Stopwatch _clock = Stopwatch.StartNew();
         private TimeSpan _deadline, _nextHeartbeat;
         private long _version;
-        private readonly Guid _matchId = Guid.NewGuid();
+        private readonly Guid _matchId;
+        private readonly Func<Guid, ulong, string, E04Round> _createCut;
         private E04Round? _pendingCut;
         private int _pendingHakem;
         public HokmGame Game { get; }
-        public LanHost() { Game = new HokmGame(_matchId); }
+        public LanHost() : this(Guid.NewGuid(), E04Shuffle.CreateRandom) { }
+        // Production uses the random factory; deterministic acceptance can
+        // supply the same committed seed/nonce as a backend authority.
+        internal LanHost(Guid matchId, Func<Guid, ulong, string, E04Round> createCut)
+        {
+            _matchId = matchId;
+            _createCut = createCut ?? throw new ArgumentNullException(nameof(createCut));
+            Game = new HokmGame(_matchId);
+        }
         public int CutSeat => _pendingCut == null ? -1 : (_pendingHakem + 3) % 4;
         public string CutCommitment => _pendingCut?.CommitmentHex ?? "";
         public bool CanCut => CutSeat == 0 && _clock.Elapsed < _deadline;
@@ -254,7 +263,7 @@ namespace Hokmnameh.Unity
         }
         private void BeginCut(int hakem)
         {
-            _pendingCut = E04Shuffle.CreateRandom(_matchId, (ulong)(Game.Round + 1), ClassicRules.ImmutableId);
+            _pendingCut = _createCut(_matchId, (ulong)(Game.Round + 1), ClassicRules.ImmutableId);
             _pendingHakem = hakem;
             _version++;
             _deadline = _clock.Elapsed + TimeSpan.FromSeconds(8);
