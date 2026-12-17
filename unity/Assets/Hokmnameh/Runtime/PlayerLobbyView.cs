@@ -39,13 +39,14 @@ namespace Hokmnameh.Unity
         private readonly Dictionary<string, RectInt> _faRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
         private bool _persian, _buildingPersian, _academyOpen;
         private Font _font;
-        private Rect _lastArea;
-        private Vector2Int _lastScreen;
-        private static readonly Color32 Ink = new Color32(12, 24, 27, 255);
-        private static readonly Color32 Panel = new Color32(24, 50, 51, 255);
-        private static readonly Color32 Brass = new Color32(241, 202, 126, 255);
-        private static readonly Color32 Paper = new Color32(248, 242, 226, 255);
-        private static readonly Color32 Muted = new Color32(179, 201, 202, 255);
+        private readonly LobbySafeAreaState _safeAreaState = new LobbySafeAreaState();
+        private static readonly Color32 Ink = Token(UiDesignSystem.Ink);
+        private static readonly Color32 Panel = Token(UiDesignSystem.Panel);
+        private static readonly Color32 Brass = Token(UiDesignSystem.Brass);
+        private static readonly Color32 Paper = Token(UiDesignSystem.Paper);
+        private static readonly Color32 Muted = Token(UiDesignSystem.Muted);
+
+        private static Color32 Token(uint rgb) => new Color32((byte)((rgb >> 16) & 255), (byte)((rgb >> 8) & 255), (byte)(rgb & 255), 255);
 
         public static PlayerLobbyView Create(Transform parent, Action<int> practice, Action<int> onlinePractice,
             Action freePlay, Action tools, Action<bool> rankedRehearsal = null)
@@ -93,6 +94,8 @@ namespace Hokmnameh.Unity
 
         private void Update()
         {
+            // Safe-area may change without a resolution event (system bars/cutouts).
+            ApplySafeArea();
 #if ENABLE_LEGACY_INPUT_MANAGER
             if ((_overlay != LobbyOverlay.None || _academyOpen) && Input.GetKeyDown(KeyCode.Escape))
             {
@@ -152,7 +155,7 @@ namespace Hokmnameh.Unity
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             var scaler = GetComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(640, 960);
+            scaler.referenceResolution = new Vector2(UiDesignSystem.ReferenceWidth, UiDesignSystem.ReferenceHeight);
             scaler.matchWidthOrHeight = .5f;
 
             if (FindFirstObjectByType<EventSystem>(FindObjectsInactive.Include) == null)
@@ -773,21 +776,17 @@ namespace Hokmnameh.Unity
 
         private void ApplySafeArea()
         {
+            if (_safe == null) return;
             int width = Screen.width, height = Screen.height;
             Rect area = Screen.safeArea;
-            if (!SafeAreaLayout.TryClip(width, height, area.x, area.y, area.width, area.height, out var bounds))
+            if (!_safeAreaState.Refresh(width, height, area.x, area.y, area.width, area.height,
+                out var bounds, out bool visible)) return;
+            if (visible)
             {
-                if (_safe.gameObject.activeSelf) _safe.gameObject.SetActive(false);
-                return;
-            }
-            var screen = new Vector2Int(width, height);
-            if (area != _lastArea || screen != _lastScreen)
-            {
-                _lastArea = area; _lastScreen = screen;
                 _safe.anchorMin = new Vector2(bounds.Left / width, bounds.Bottom / height);
                 _safe.anchorMax = new Vector2(bounds.Right / width, bounds.Top / height);
             }
-            if (!_safe.gameObject.activeSelf) _safe.gameObject.SetActive(true);
+            if (_safe.gameObject.activeSelf != visible) _safe.gameObject.SetActive(visible);
         }
 
         private Button Card(RectTransform parent, string title, string detail, float x0, float y0, float x1, float y1, Action action)
