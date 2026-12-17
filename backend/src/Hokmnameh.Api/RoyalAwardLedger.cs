@@ -36,8 +36,20 @@ internal sealed class RoyalAwardLedger(string connectionString)
             : new(review);
     }
 
+    // The future ranked settlement coordinator must use this path, never the rehearsal overload
+    // receiving caller-supplied focus and collection. A committed snapshot/revision is read under
+    // the same transaction as result, ownership, progress and outbox.
+    internal RoyalReviewedAward ApplyCommittedReviewed(Guid accountId,RoyalAdjudicatedMatch match,
+        string participationPolicyRevision,RoyalAwardReviewReceipt? receipt)
+    {
+        ArgumentNullException.ThrowIfNull(match);
+        var review=RoyalAwardReviewGate.Evaluate(accountId,match,participationPolicyRevision,receipt);
+        return review==RoyalReviewGateStatus.Clear
+            ?new(review,Apply(accountId,match,null,null,participationPolicyRevision,true)):new(review);
+    }
+
     private RoyalStoredAward Apply(Guid accountId, RoyalAdjudicatedMatch match, RoyalFocusAtStart? lockedFocus,
-        RoyalPublishedCollection? publishedRevision, string participationPolicyRevision)
+        RoyalPublishedCollection? publishedRevision, string participationPolicyRevision,bool committedOnly=false)
     {
         ArgumentNullException.ThrowIfNull(match);
         if (accountId == Guid.Empty || match.MatchId == Guid.Empty ||
@@ -51,6 +63,31 @@ internal sealed class RoyalAwardLedger(string connectionString)
         try
         {
             if (!Lock(c, tx, match.MatchId, accountId)) return new(RoyalAwardStatus.Conflict);
+            if(committedOnly)
+            {
+                using(var active=Command(c,tx,"SELECT EXISTS(SELECT 1 FROM accounts WHERE id=@account AND status='active')",("account",accountId)))
+                    if(active.ExecuteScalar() is not true)return new(RoyalAwardStatus.Conflict);
+                // Exact four-row snapshot (including null Focus) is required. A
+                // later Pause cannot rewrite the collection already frozen at start.
+                using(var snapshot=Command(c,tx,"""
+                    SELECT account_id,collection_id,revision,focus_version,locked_at
+                    FROM royal_match_focus_v1 WHERE match_id=@match
+                    """,("match",match.MatchId)))
+                {
+                    using var row=snapshot.ExecuteReader();var accounts=new HashSet<Guid>();
+                    while(row.Read())
+                    {
+                        var a=row.GetGuid(0);
+                        if(!accounts.Add(a)||!match.Seats.Any(s=>s is not null&&s.AccountId==a)||row.GetFieldValue<DateTimeOffset>(4)!=match.StartedAt)
+                            return new(RoyalAwardStatus.Conflict);
+                        if(a==accountId&&!row.IsDBNull(1))lockedFocus=new(match.MatchId,a,row.GetString(1),row.GetString(2),
+                            row.GetInt64(3),match.StartedAt);
+                    }
+                    if(accounts.Count!=4||!accounts.Contains(accountId))return new(RoyalAwardStatus.Conflict);
+                }
+                if(lockedFocus!=null)
+                    publishedRevision=PostgresRoyalRegistry.Read(c,tx,new(lockedFocus.CollectionId,lockedFocus.CollectionRevision))?.Definition;
+            }
             using (var victory = Command(c, tx, """
                 SELECT EXISTS (SELECT 1 FROM royal_victory_records_v1
                     WHERE match_id=@match AND (account_id=@account OR result_id<>@result))

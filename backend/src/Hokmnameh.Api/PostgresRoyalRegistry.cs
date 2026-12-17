@@ -71,7 +71,7 @@ internal sealed class PostgresRoyalRegistry(string connectionString)
     internal RoyalRegistryEntry? Read(RoyalContentRevision key)
     {using var c=Open();using var tx=c.BeginTransaction();return Read(c,tx,key);}
 
-    private static RoyalRegistryEntry? Read(NpgsqlConnection c,NpgsqlTransaction tx,RoyalContentRevision key)
+    internal static RoyalRegistryEntry? Read(NpgsqlConnection c,NpgsqlTransaction tx,RoyalContentRevision key)
     {
         using var cmd=Cmd(c,tx,"""
             SELECT r.pieces,r.story_id,r.story_revision,r.reward_id,r.reward_revision,d.kind,d.asset_key,a.paused,a.version
