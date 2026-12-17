@@ -431,6 +431,7 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     await RankedQueuePolicySmoke.RunAsync(otpDb, Assert);
     await RankedReadyPostgresSmoke.RunAsync(otpDb, Assert);
     await RankedPolicyRegistrySmoke.RunAsync(otpDb, Assert);
+    await WalletPostgresSmoke.RunAsync(otpDb, Assert);
     Console.WriteLine("PASS: mock IPPanel OTP, guest upgrade, fixed-code rejection, replay and cooldown");
 }
 // S04-W03-T02: exercise the real PostgreSQL behavior-review query and
