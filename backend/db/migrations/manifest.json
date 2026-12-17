@@ -176,6 +176,11 @@
       "version": "035_ranked_recovery",
       "file": "035_ranked_recovery.sql",
       "sha256": "c0946fd67f697eeeb2f53ca8e74223a39ba53187dc971b1801451367182ce1fd"
+    },
+    {
+      "version": "036_ranked_party_queue",
+      "file": "036_ranked_party_queue.sql",
+      "sha256": "e580736b2aa6fa1b8d08364a7814fc41c27ebd3e2697bd27de11bdf41c263706"
     }
   ]
 }
