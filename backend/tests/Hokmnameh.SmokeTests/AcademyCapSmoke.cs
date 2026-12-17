@@ -80,7 +80,7 @@ internal static class AcademyCapSmoke
         var before=await academy.ReadAsync(owner.AccountId,CancellationToken.None);
         Require(before.CompletedRounds==12 && before.PracticeXp==120 && !before.StarterClaimed,
             "academy counts eligible capped rounds without inventing XP or starter credit");
-        var claims=await Task.WhenAll(Enumerable.Range(0,4).Select(_ => academy.ClaimAsync(owner.AccountId,CancellationToken.None)));
+        var claims=await Task.WhenAll(Enumerable.Range(0,16).Select(_ => academy.ClaimAsync(owner.AccountId,CancellationToken.None)));
         var rejected=await academy.ClaimAsync(other.AccountId,CancellationToken.None);
         Require(claims.All(c=>c.StarterClaimed && c.StarterCredit==200) &&
             !rejected.StarterClaimed && rejected.StarterCredit==0,
@@ -92,7 +92,7 @@ internal static class AcademyCapSmoke
             count.Parameters.AddWithValue("owner",owner.AccountId);
             await using var row=await count.ExecuteReaderAsync();
             Require(await row.ReadAsync() && row.GetInt64(0)==1 && row.GetInt64(1)==200,
-                "four concurrent claims persist exactly one 200-credit ledger entry");
+                "sixteen concurrent claims persist exactly one 200-credit ledger entry");
         }
         var evidence=new LuckyCardMatchEvidence(new RoyalAdjudicatedMatch(first,Guid.NewGuid(),
             RoyalMatchMode.Practice,RoyalAdjudicationStatus.Final,at,at.AddMinutes(1),0,
