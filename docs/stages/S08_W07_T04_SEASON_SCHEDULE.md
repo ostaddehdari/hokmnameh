@@ -1,0 +1,3 @@
+# S08-W07-T04 — immutable approved seasonal archive policy
+
+Published collection revision has separate explicitly approved immutable permanent or ranked calendar-quarter schedule and archive policy. Missing schedule fails closed for new Focus and new match-start snapshots; existing historical snapshots and definitions remain. New Focus requires open or approved ContinueExisting with effective progress; pause overrides; No new focus on expired read-only or unknown schedule. Disposable DB fixture covers exact replay, policy change conflict, end-boundary continuation for existing owner only, permanent across rollover. Production archive choice, approved sizes/assets, trusted live settlement and staging still pending.

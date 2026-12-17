@@ -226,6 +226,11 @@
       "version": "045_royal_canonical_lifecycle",
       "file": "045_royal_canonical_lifecycle.sql",
       "sha256": "2c294668859390a41d571f825160e8b91f880cc1c99fdfc9aaf15750191dfbe3"
+    },
+    {
+      "version": "046_royal_collection_schedules",
+      "file": "046_royal_collection_schedules.sql",
+      "sha256": "fc2d99e832f8d278f54a82884ac9b9e2872853047270e449ec1ff1bdc3a6460e"
     }
   ]
 }

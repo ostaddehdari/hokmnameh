@@ -117,6 +117,8 @@ internal sealed class PostgresRoyalRegistry(string connectionString)
             SELECT lifecycle_status FROM royal_content_availability_v1 WHERE collection_id=@id AND collection_revision=@rev FOR SHARE
             """,("id",key.Id),("rev",key.Revision)))
             if(availability.ExecuteScalar() is not short state||state!=(short)RoyalContentStatus.Active)return new(RoyalFocusStatus.Unavailable,current);
+        var access=PostgresRoyalSchedule.Access(c,tx,account,key,Now(),false);
+        if(access is not(RoyalSeasonalAccess.Open or RoyalSeasonalAccess.ExistingProgressMayContinue))return new(RoyalFocusStatus.Unavailable,current);
         var entry=Read(c,tx,key);if(entry==null)return new(RoyalFocusStatus.Conflict,current);
         var plan=RoyalFocusPlanning.Select(account,expectedVersion,key.Id,key.Revision,Now(),current,
             new([new(entry.Definition,entry.Paused)]));
@@ -165,7 +167,18 @@ internal sealed class PostgresRoyalRegistry(string connectionString)
         {
             var current=ReadFocus(c,tx,a);
             if(current!=null&&current.SelectedAt>started)return null;
-            selections.Add(a,current==null?null:new(match,a,current.CollectionId,current.CollectionRevision,current.Version,started));
+            bool mayFreeze=false;
+            if(current!=null)
+            {
+                var key=new RoyalContentRevision(current.CollectionId,current.CollectionRevision);
+                using(var availability=Cmd(c,tx,"""
+                    SELECT lifecycle_status FROM royal_content_availability_v1 WHERE collection_id=@id AND collection_revision=@rev FOR SHARE
+                    """,("id",key.Id),("rev",key.Revision)))
+                    mayFreeze=availability.ExecuteScalar() is short state&&state==(short)RoyalContentStatus.Active;
+                var access=PostgresRoyalSchedule.Access(c,tx,a,key,started,!mayFreeze);
+                mayFreeze=access is RoyalSeasonalAccess.Open or RoyalSeasonalAccess.ExistingProgressMayContinue;
+            }
+            selections.Add(a,current==null||!mayFreeze?null:new(match,a,current.CollectionId,current.CollectionRevision,current.Version,started));
         }
         foreach(var (a,focus) in selections)
         {

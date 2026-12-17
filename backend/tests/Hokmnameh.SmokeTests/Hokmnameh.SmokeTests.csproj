@@ -89,6 +89,7 @@
     <Compile Include="../../src/Hokmnameh.Api/RoyalRewardClaims.cs" Link="Api/RoyalRewardClaims.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalPublishedCollections.cs" Link="Api/RoyalPublishedCollections.cs" />
     <Compile Include="../../src/Hokmnameh.Api/PostgresRoyalRegistry.cs" Link="Api/PostgresRoyalRegistry.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/PostgresRoyalSchedule.cs" Link="Api/PostgresRoyalSchedule.cs" />
     <Compile Include="../../src/Hokmnameh.Api/PostgresRoyalVictoryLedger.cs" Link="Api/PostgresRoyalVictoryLedger.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalStoryRegistryStore.cs" Link="Api/RoyalStoryRegistryStore.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalFocusSelection.cs" Link="Api/RoyalFocusSelection.cs" />
@@ -96,6 +97,7 @@
     <Compile Include="../../src/Hokmnameh.Api/RoyalStoryRegistry.cs" Link="Api/RoyalStoryRegistry.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalContentLifecycle.cs" Link="Api/RoyalContentLifecycle.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalHallPuzzle.cs" Link="Api/RoyalHallPuzzle.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalHallPuzzleStore.cs" Link="Api/RoyalHallPuzzleStore.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalOperationalHealth.cs" Link="Api/RoyalOperationalHealth.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalAwardReviewGate.cs" Link="Api/RoyalAwardReviewGate.cs" />
     <Compile Include="../../src/Hokmnameh.Api/MatchSoftCoinBudget.cs" Link="Api/MatchSoftCoinBudget.cs" />
