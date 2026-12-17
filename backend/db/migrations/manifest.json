@@ -166,6 +166,11 @@
       "version": "033_ranked_rating_storage",
       "file": "033_ranked_rating_storage.sql",
       "sha256": "4fe18d8e209f71a8d48a037cf29187a780c603f126c4906955b987a02374a8ee"
+    },
+    {
+      "version": "034_ranked_behavior_ledger",
+      "file": "034_ranked_behavior_ledger.sql",
+      "sha256": "94b85b2a8f8fed604275de603b8579dc518703734936c2a0c716d433f3d1b0e6"
     }
   ]
 }
