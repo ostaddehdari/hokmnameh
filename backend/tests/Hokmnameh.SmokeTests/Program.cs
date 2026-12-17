@@ -969,6 +969,101 @@ await Task.WhenAll(Task.Run(() => guardedRoom.Play(guardedPlayers[0],
 Assert(rejectedSeats == 1 && guardedStore.Events.Count(e => e.Kind == "card-played") == 1 &&
     guardedStore.Events.Count == beforeMove + 1,
     "different seats with one state version cannot commit two card moves");
+// S04-W03-T01: control transfer, network interruption and replay evidence.
+// A removed transport is not an explicit leave, and a replacement bot cannot
+// accept a manual command from the old controller.
+{
+    var controlClock = new ManualTimeProvider(DateTimeOffset.Parse("2026-01-03T00:00:00Z"));
+    var controlPlayers = Enumerable.Range(0, 4).Select(_ => Guid.NewGuid()).ToArray();
+    var controlStore = new CapturingCutStore();
+    var controlMatch = Guid.NewGuid();
+    var controlRoom = new GameRoom(controlMatch, controlMatch.ToString("N")[..8].ToUpperInvariant(),
+        "free", controlPlayers[0], 30, ClassicRules.ImmutableId, controlClock, controlStore);
+    for (int seat = 1; seat < 4; seat++) controlRoom.Join(controlPlayers[seat]);
+    JsonElement ControlState(int seat)
+    {
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(controlRoom.State(controlPlayers[seat]), JsonOptions.Default));
+        return doc.RootElement.Clone();
+    }
+    ReplayBundleV1 Evidence() => new ReplayBundleV1(controlMatch, ClassicRules.ImmutableId,
+        controlStore.Events.Count, controlStore.Events.ToArray(), controlStore.Proofs.Select(p =>
+            new ReplayRoundSecretV1(p.Round, (byte[])p.Seed.Clone(), (byte[])p.Nonce.Clone(),
+                p.Commitment, p.Cut, p.Algorithm)).ToArray());
+
+    controlRoom.ChooseTrump(controlPlayers[0], new VersionedTrumpRequest(0, Guid.NewGuid(), controlStore.Events.Count));
+    var initial = ControlState(0);
+    var beforeLeave = initial.GetProperty("stateVersion").GetInt64();
+    var leave = new SeatControlRequest(0, Guid.NewGuid());
+    AssertCutError(() => controlRoom.Leave(Guid.NewGuid(), leave), "command_not_member", 403);
+    controlRoom.Leave(controlPlayers[0], leave);
+    controlRoom.Leave(controlPlayers[0], leave);
+    var abandoned = ControlState(0);
+    Assert(abandoned.GetProperty("yourControl").GetString() == "replacement-bot" &&
+        abandoned.GetProperty("controlEpoch").GetInt32() == 1 &&
+        !abandoned.GetProperty("isYourTurn").GetBoolean() &&
+        abandoned.GetProperty("stateVersion").GetInt64() == beforeLeave + 1 &&
+        controlStore.Events.Count(e => e.Kind == "seat-abandoned") == 1 &&
+        controlStore.Events[^1].ActionId == leave.ActionId,
+        "explicit leave transfers control exactly once to a replacement bot");
+    AssertCutError(() => controlRoom.Play(controlPlayers[0], new VersionedPlayRequest(
+        initial.GetProperty("game").GetProperty("hand")[0].GetInt32(), Guid.NewGuid(), beforeLeave + 1)),
+        "seat_controlled_by_bot", 409);
+    int[] replacementLegal;
+    using (var evidence = Evidence()) replacementLegal = MatchReplay.Rebuild(evidence).Game.LegalCards(0);
+    Assert(replacementLegal.Length > 0 && controlRoom.Tick() &&
+        controlStore.Events[^1].Kind == "card-auto-played" && controlStore.Events[^1].ActorSeat == 0 &&
+        replacementLegal.Contains(controlStore.Events[^1].PublicValue ?? -1) &&
+        controlStore.Checkpoints[^1].StateVersion == controlStore.Events.Count,
+        "replacement bot takes a legal turn immediately and commits the checkpoint");
+
+    // Simulate socket loss without a leave command. Only the deadline can
+    // trigger automatic play for this still-human seat.
+    var socketId = Guid.NewGuid();
+    using var interruptedSocket = new CapturingSocket();
+    controlRoom.RegisterSocket(socketId, interruptedSocket, controlPlayers[1]);
+    controlRoom.RemoveSocket(socketId);
+    var interrupted = ControlState(1);
+    Assert(interrupted.GetProperty("yourControl").GetString() == "human" &&
+        interrupted.GetProperty("controlEpoch").GetInt32() == 0 &&
+        interrupted.GetProperty("isYourTurn").GetBoolean() && !controlRoom.Tick(),
+        "network interruption does not abandon the seat or play before the deadline");
+    int[] timeoutLegal;
+    using (var evidence = Evidence()) timeoutLegal = MatchReplay.Rebuild(evidence).Game.LegalCards(1);
+    controlClock.Advance(TimeSpan.FromSeconds(30));
+    Assert(timeoutLegal.Length > 0 && controlRoom.Tick() &&
+        controlStore.Events[^1].Kind == "card-auto-played" && controlStore.Events[^1].ActorSeat == 1 &&
+        timeoutLegal.Contains(controlStore.Events[^1].PublicValue ?? -1) &&
+        ControlState(1).GetProperty("yourControl").GetString() == "human" &&
+        controlStore.Events.Count(e => e.Kind == "seat-abandoned") == 1,
+        "expired human turn is automatic play, not evidence of explicit abandonment");
+
+    // Restore the room with the replacement bot still controlling seat zero.
+    using (var evidence = Evidence())
+        controlRoom = GameRoom.Restore(controlStore.Checkpoints[^1], evidence, controlStore, 30, controlClock);
+    Assert(ControlState(0).GetProperty("yourControl").GetString() == "replacement-bot" &&
+        ControlState(0).GetProperty("controlEpoch").GetInt32() == 1 &&
+        ControlState(1).GetProperty("yourControl").GetString() == "human",
+        "replay restores replacement control without turning a timeout into abandonment");
+    AssertCutError(() => controlRoom.Reclaim(controlPlayers[0], new SeatControlRequest(0, Guid.NewGuid())),
+        "stale_control_epoch", 409);
+    var reclaim = new SeatControlRequest(1, Guid.NewGuid());
+    controlRoom.Reclaim(controlPlayers[0], reclaim);
+    controlRoom.Reclaim(controlPlayers[0], reclaim);
+    var reclaimed = ControlState(0);
+    Assert(reclaimed.GetProperty("yourControl").GetString() == "human" &&
+        reclaimed.GetProperty("controlEpoch").GetInt32() == 2 &&
+        reclaimed.GetProperty("stateVersion").GetInt64() == controlStore.Checkpoints[^1].StateVersion &&
+        controlStore.Events.Count(e => e.Kind == "seat-reclaimed") == 1 &&
+        controlStore.Events[^1].ActionId == reclaim.ActionId,
+        "reclaim is versioned, idempotent and retains the original account seat");
+    AssertCutError(() => controlRoom.Play(controlPlayers[0], initial.GetProperty("game").GetProperty("hand")[0].GetInt32()),
+        "versioned_command_required", 409);
+    AssertCutError(() => controlRoom.Play(controlPlayers[0], new VersionedPlayRequest(
+        initial.GetProperty("game").GetProperty("hand")[0].GetInt32(), Guid.NewGuid(), beforeLeave)),
+        "stale_state", 409);
+    foreach (var proof in controlStore.Proofs) proof.Dispose();
+}
+
 var failRoom = new GameRoom(Guid.NewGuid(), "FAILSTOP", "free", failPlayers[0], 30,
     ClassicRules.ImmutableId, eventStore: new ThrowOnTrumpStore());
 for (int seat = 1; seat < 4; seat++) failRoom.Join(failPlayers[seat]);
