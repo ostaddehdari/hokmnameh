@@ -82,6 +82,8 @@
     <Compile Include="../../src/Hokmnameh.Api/RankedSessionAllocator.cs" Link="Api/RankedSessionAllocator.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedIntegrityReview.cs" Link="Api/RankedIntegrityReview.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalLegacyAwards.cs" Link="Api/RoyalLegacyAwards.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalAwardLedger.cs" Link="Api/RoyalAwardLedger.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalRewardLedger.cs" Link="Api/RoyalRewardLedger.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalRewardClaims.cs" Link="Api/RoyalRewardClaims.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalPublishedCollections.cs" Link="Api/RoyalPublishedCollections.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalFocusSelection.cs" Link="Api/RoyalFocusSelection.cs" />

@@ -1,0 +1,3 @@
+# S08-W03 — RL-01 durable award and cross-device rehearsal
+
+Existing canonical award/reward ledgers are tested together against disposable PostgreSQL: ranked-only final reviewed result with terminal audit, one piece per match/account, concurrent different wins, unique ownership, changed revision/result conflict, account switch and separate revision progress. Completion, claim and multi-worker delivery are exercised without live awards. Missing review holds grant. This does not certify provenance of the actual final result, approved production sizes or season schedule, match-start focus persistence, device login/session transport, or Unity Editor acceptance. No reward activated.

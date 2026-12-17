@@ -285,7 +285,8 @@ internal sealed class RoyalAwardLedger(string connectionString)
         using (var match = Command(c, tx, """
             SELECT EXISTS (SELECT 1 FROM recorded_matches
                 WHERE id=@match AND game_mode='ranked' AND started_at=@started
-                AND ended_at > started_at AND ended_at<=@adjudicated AND winning_team=@winner)
+                AND ended_at > started_at AND ended_at<=@adjudicated AND @adjudicated<=now()
+                AND audit_checksum IS NOT NULL AND length(audit_checksum)>0 AND winning_team=@winner)
             """, ("match", result.MatchId), ("started", result.StartedAt), ("adjudicated", result.AdjudicatedAt),
             ("winner", (short)result.WinningTeam)))
             if (match.ExecuteScalar() is not true) return false;
