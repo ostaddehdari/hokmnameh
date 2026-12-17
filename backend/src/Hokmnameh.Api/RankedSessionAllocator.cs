@@ -111,10 +111,10 @@ internal sealed class RankedSessionAllocator
             expectedRevision, _clock.GetUtcNow());
         if (candidate == null)
             throw new GameRuleException("Four committed Ready answers are required before allocation");
-        return AllocateCandidate(candidate);
+        return AllocateCandidate(candidate, fence, expectedRevision);
     }
 
-    private RankedAllocation AllocateCandidate(RankedReadyCandidate candidate)
+    private RankedAllocation AllocateCandidate(RankedReadyCandidate candidate,long fence,int expectedRevision)
     {
         var seats = ValidateRoster(candidate);
         var fingerprint = Fingerprint(candidate, seats);
@@ -136,6 +136,18 @@ internal sealed class RankedSessionAllocator
         if (!_registeredServers.Contains(candidate.ServerId) || now >= candidate.ReadyDeadline ||
             now < candidate.ReadyOpenedAt || seats.Any(s => s.ReadyAt > now))
             throw new GameRuleException("Ranked reservation expired, not Ready, or server unavailable");
+
+        // Serialize with Ready expiry/return and re-read the authoritative
+        // persisted journal inside the allocation transaction. A caller's
+        // stale all-ready object cannot create a match after its tickets return.
+        var persisted=PostgresRankedReadyStore.ReadForAllocationAsync(connection,tx,candidate.ReservationId)
+            .GetAwaiter().GetResult();
+        RankedReadyCandidate? durableCandidate;
+        try { durableCandidate=persisted?.ToAllocatorCandidate(candidate.ReservationId,fence,expectedRevision,now); }
+        catch(InvalidOperationException){throw new GameRuleException("Stale committed Ready journal");}
+        if(durableCandidate==null||!CryptographicOperations.FixedTimeEquals(fingerprint,
+            Fingerprint(durableCandidate,ValidateRoster(durableCandidate))))
+            throw new GameRuleException("Missing or changed committed Ready journal");
 
         // Active human account check is local. Session/party/eligibility/network policy
         // are validated by the trusted matchmaking dependency before supplying this record.
@@ -247,6 +259,24 @@ internal sealed class RankedSessionAllocator
         }
         if (stored.Allocation.State != "return_pending" || MatchExists(connection, tx, matchId))
             throw new GameRuleException("Ranked queue return is not pending or match exists");
+
+        // An internal receipt alone is insufficient. The fenced Ready journal
+        // must have committed its expiry and returned the exact intact tickets.
+        var returnedReady=PostgresRankedReadyStore.ReadForAllocationAsync(connection,tx,stored.Allocation.ReservationId)
+            .GetAwaiter().GetResult();
+        var ticketIds=stored.Allocation.Seats.Select(s=>s.QueueTicketId).Distinct().Order().ToArray();
+        if(returnedReady is not {Status:RankedReadyStatus.Expired} ||
+            !returnedReady.ReadyTicketsToReturn().Select(x=>x.TicketId).Order().SequenceEqual(ticketIds))
+            throw new GameRuleException("Durable queue return not yet committed");
+        using(var tickets=new NpgsqlCommand("""
+            SELECT count(*) FROM ranked_queue_tickets_v1
+            WHERE ticket_id=ANY(@ids) AND reservation_id IS NULL AND state IN ('queued','cancelled')
+            """,connection,tx))
+        {
+            tickets.Parameters.AddWithValue("ids",ticketIds);
+            if(tickets.ExecuteScalar() is not long count||count!=ticketIds.Length)
+                throw new GameRuleException("Returned queue ticket state is inconsistent");
+        }
         using (var update = new NpgsqlCommand("""
             UPDATE ranked_session_allocations_v1 SET state='returned',queue_receipt_id=@receipt,
                 returned_at=now() WHERE candidate_id=@candidate AND state='return_pending'
