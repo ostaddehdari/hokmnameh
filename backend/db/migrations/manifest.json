@@ -81,6 +81,26 @@
       "version": "016_durable_event_chain",
       "file": "016_durable_event_chain.sql",
       "sha256": "dd0b1be7623e0e08f0a18edaf29eadad349fb5d033cea89a08776a05c062e98c"
+    },
+    {
+      "version": "017_royal_award_ledger",
+      "file": "017_royal_award_ledger.sql",
+      "sha256": "ae0e67bcbb883f5e27ea1b727e99967c53e7284964d2ca8f060ac018a89d5692"
+    },
+    {
+      "version": "018_royal_reward_claims",
+      "file": "018_royal_reward_claims.sql",
+      "sha256": "1e4603a36e3dffedc00af62efa053aeaf0351fc255eeb939813e975b636b30e1"
+    },
+    {
+      "version": "019_social_profiles_friend_pairs",
+      "file": "019_social_profiles_friend_pairs.sql",
+      "sha256": "e46e78512c028122ef8227eb5067b3820a07afccd7faaf7e3069dc2315362b24"
+    },
+    {
+      "version": "020_royal_story_hall",
+      "file": "020_royal_story_hall.sql",
+      "sha256": "86751b8524e75812ee24f26938938981e95707ee912b6d03d3ffce0534489e9b"
     }
   ]
 }
