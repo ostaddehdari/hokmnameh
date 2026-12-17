@@ -232,6 +232,96 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
         "OTP on a fresh account preserves generated nickname instead of exposing phone");
     Console.WriteLine("PASS: mock IPPanel OTP, guest upgrade, fixed-code rejection, replay and cooldown");
 }
+// S04-W03-T02: exercise the real PostgreSQL behavior-review query and
+// appeal write contract with synthetic accounts and isolated audit fixtures.
+if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } behaviorDb)
+{
+    var behaviorDbSettings = new Npgsql.NpgsqlConnectionStringBuilder(behaviorDb);
+    if (behaviorDbSettings.Host != "127.0.0.1" || behaviorDbSettings.Database != "hokmnameh_ci")
+        throw new InvalidOperationException("Behavior fixture requires isolated loopback CI database");
+    var behaviorConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>
+        { ["ConnectionStrings:Postgres"] = behaviorDb }).Build();
+    var behaviorAuth = new AuthService(behaviorConfig);
+    var reviewOwner = (await behaviorAuth.CreateGuestAsync(CancellationToken.None)).AccountId;
+    var reviewOther = (await behaviorAuth.CreateGuestAsync(CancellationToken.None)).AccountId;
+    var reviewService = new BehaviorReview(behaviorDb);
+    await using var reviewConnection = new Npgsql.NpgsqlConnection(behaviorDb);
+    await reviewConnection.OpenAsync(CancellationToken.None);
+    async Task<Guid> ReviewFixture(string mode, int days, params string[] eventKinds)
+    {
+        var reviewFixtureId = Guid.NewGuid();
+        await using var cmd = new Npgsql.NpgsqlCommand("""
+            INSERT INTO recorded_matches(id,ruleset_version,game_mode,started_at,audit_sequence)
+            VALUES(@match,@rules,@mode,now()-make_interval(days => @days),cardinality(@events));
+            INSERT INTO match_participants(match_id,account_id,seat)
+            VALUES(@match,@owner,0),(@match,@other,1);
+            INSERT INTO match_events_v1(match_id,sequence,action_id,actor_seat,ruleset_version,
+                happened_at,state_version,kind,public_value)
+            SELECT @match,seq,gen_random_uuid(),CASE WHEN kind='timeout-foreign' THEN 1 ELSE 0 END,
+                @rules,now()-make_interval(days => @days)-interval '10 minutes'+seq*interval '1 second',
+                seq,CASE WHEN kind='timeout-foreign' THEN 'card-auto-played' ELSE kind END,
+                CASE WHEN kind='seat-abandoned' AND seq=1 THEN 1
+                     WHEN kind='seat-reclaimed' THEN 2
+                     WHEN kind='seat-abandoned' THEN 3 ELSE 0 END
+            FROM unnest(@events) WITH ORDINALITY AS fixture_event(kind,seq)
+            """, reviewConnection);
+        cmd.Parameters.AddWithValue("match",reviewFixtureId);
+        cmd.Parameters.AddWithValue("rules",ClassicRules.ImmutableId);
+        cmd.Parameters.AddWithValue("mode",mode);
+        cmd.Parameters.AddWithValue("days",days);
+        cmd.Parameters.AddWithValue("events",eventKinds);
+        cmd.Parameters.AddWithValue("owner",reviewOwner);
+        cmd.Parameters.AddWithValue("other",reviewOther);
+        await cmd.ExecuteNonQueryAsync(CancellationToken.None);
+        return reviewFixtureId;
+    }
+    var neutralReview = await reviewService.ReadAsync(reviewOwner,CancellationToken.None);
+    Assert(neutralReview.ExplicitLeaveMatches == 0 && neutralReview.ReviewTier == "none" &&
+        neutralReview.Incidents.Length == 0, "behavior no-evidence account has no review tier");
+    var neutralFixture = await ReviewFixture("free",0,"card-auto-played");
+    var practiceFixture = await ReviewFixture("practice",0,"seat-abandoned");
+    var oldFixture = await ReviewFixture("free",31,"seat-abandoned");
+    neutralReview = await reviewService.ReadAsync(reviewOwner,CancellationToken.None);
+    Assert(neutralReview.ExplicitLeaveMatches == 0 && neutralReview.ReviewTier == "none" &&
+        neutralReview.Incidents.Length == 1 && neutralReview.Incidents[0].ControlContext == "automatic-unclassified",
+        "behavior ignores practice and expired evidence; automatic timeout does not raise review tier");
+    var reviewMatch = await ReviewFixture("free",0,"seat-abandoned","card-auto-played","seat-reclaimed",
+        "seat-abandoned","timeout-foreign");
+    var firstReview = await reviewService.ReadAsync(reviewOwner,CancellationToken.None);
+    Assert(firstReview.ExplicitLeaveMatches == 1 && firstReview.ReviewTier == "notice" &&
+        firstReview.Incidents.Single(i => i.MatchId == reviewMatch && i.EventSequence == 2).ControlContext == "replacement-bot" &&
+        firstReview.Incidents.Single(i => i.MatchId == reviewMatch && i.EventSequence == 1).ReclaimedAt.HasValue,
+        "behavior counts each match once, proves replacement context and records reclaim");
+    var otherReview = await reviewService.ReadAsync(reviewOther,CancellationToken.None);
+    Assert(otherReview.ExplicitLeaveMatches == 0 && otherReview.ReviewTier == "none" &&
+        otherReview.Incidents.Length == 1 && otherReview.Incidents[0].EventSequence == 5 &&
+        otherReview.Incidents[0].ControlContext == "automatic-unclassified",
+        "behavior evidence is account-scoped; a different seat timeout is not explicit departure");
+    Assert(!await reviewService.AppealAsync(reviewOther,reviewMatch,1,"connection",CancellationToken.None) &&
+        !await reviewService.AppealAsync(reviewOwner,neutralFixture,1,"connection",CancellationToken.None) &&
+        !await reviewService.AppealAsync(reviewOwner,practiceFixture,1,"connection",CancellationToken.None) &&
+        !await reviewService.AppealAsync(reviewOwner,oldFixture,1,"connection",CancellationToken.None) &&
+        !await reviewService.AppealAsync(reviewOwner,reviewMatch,1,"invalid",CancellationToken.None),
+        "behavior appeals reject foreign, automatic, practice, expired and invalid requests");
+    Assert(await reviewService.AppealAsync(reviewOwner,reviewMatch,1,"connection",CancellationToken.None) &&
+        await reviewService.AppealAsync(reviewOwner,reviewMatch,1,"other",CancellationToken.None),
+        "behavior own appeal is idempotent");
+    var appealed = (await reviewService.ReadAsync(reviewOwner,CancellationToken.None)).Incidents
+        .Single(i => i.MatchId == reviewMatch && i.EventSequence == 1);
+    Assert(appealed.AppealRequested && appealed.AppealReason == "connection" &&
+        appealed.AppealRequestedAt.HasValue, "behavior appeal retains the original reason and timestamp");
+    await ReviewFixture("free",0,"seat-abandoned");
+    Assert((await reviewService.ReadAsync(reviewOwner,CancellationToken.None)).ReviewTier == "review",
+        "behavior second distinct explicit departure escalates to review");
+    await ReviewFixture("free",0,"seat-abandoned");
+    await ReviewFixture("free",0,"seat-abandoned");
+    await ReviewFixture("free",0,Enumerable.Repeat("card-auto-played",105).ToArray());
+    var highReview = await reviewService.ReadAsync(reviewOwner,CancellationToken.None);
+    Assert(highReview.ExplicitLeaveMatches == 4 && highReview.ReviewTier == "priority-review" &&
+        highReview.Incidents.Length == 100,
+        "behavior priority tier uses distinct full-window evidence rather than the 100-incident presentation limit");
+}
+
 try { DevPhoneAuth.Normalize("12345"); throw new Exception("FAILED: invalid phone accepted"); }
 catch (DevPhoneException e) when (e.Code == "invalid_phone")
 { Console.WriteLine("PASS: invalid phone rejected"); }
