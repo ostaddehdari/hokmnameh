@@ -1,0 +1,3 @@
+# S09-W02 — private social chat moderation and review rehearsal
+
+Disposable PostgreSQL and synthetic marker lexicon: friend consent, encrypted evidence, exact concurrent send, obfuscation folding, rejected content never delivered, key-unavailable fail closed. Authorized nonparticipant staff, own-case/report, progressive restriction, independent appeal and overturn. Synthetic quality confusion matrix only, not real classifier accuracy; bounded expired-no-case prune, retain review evidence, authorized deleted-account-only erasure. No real lexicon, user records, legal decision, staff grants, production keys, policy thresholds or live endpoints activated.
