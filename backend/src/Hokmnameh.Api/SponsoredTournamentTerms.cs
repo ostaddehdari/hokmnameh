@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Configuration;
+
 namespace Hokmnameh.Api;
 
 internal readonly record struct SponsorRevision(Guid Id, int Revision)
