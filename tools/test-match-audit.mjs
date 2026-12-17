@@ -333,6 +333,33 @@ assert.equal(resumedState.stateVersion, versionBeforePlay + 1);
 assert.equal(resumedState.state.hand.length, 12);
 resumedWs.close();
 assertSeatProjection(resumedState, cutRoom.id, 0, 12, true);
+
+ // S04-W02-T02: the Unity resume read uses the previous high-water cursor,
+ // which is not an authorization token. Compare the current private snapshot
+ // with the reconnected seat's WebSocket delivery, not a cached old snapshot.
+const resumeBase = `/api/v1/rooms/${cutRoom.id}`;
+const httpResume = await request(resumeBase + '?afterStateVersion=' + versionBeforePlay, tokens[0]);
+assertSeatProjection(httpResume, cutRoom.id, 0, 12);
+assert.equal(httpResume.stateVersion,resumedState.stateVersion);
+assert.deepEqual(httpResume.game.hand,resumedState.state.hand);
+const peerResume = await request(resumeBase + '?afterStateVersion=' + versionBeforePlay,tokens[1]);
+assertSeatProjection(peerResume,cutRoom.id,1,13);
+assert.equal(peerResume.stateVersion,httpResume.stateVersion);
+assert.ok(peerResume.game.hand.every(card => !httpResume.game.hand.includes(card)),
+  'resume cursor never changes authenticated private seat');
+async function resumeRejected(url,token,status,code) {
+  const result=await fetch(base+url,{headers:token?{authorization:`Bearer ${token}`}:{}});
+  assert.equal(result.status,status,'resume refusal status');
+  if (status===401) { assert.equal(await result.text(),''); return; }
+  const body=await result.json();
+  assert.equal(body.code,code,'typed resume refusal');
+  assert.ok(!('game' in body) && !('state' in body) && !('privateRoundDeals' in body),
+    'resume refusal does not return private state');
+}
+await resumeRejected(resumeBase+'?afterStateVersion='+ (httpResume.stateVersion+1),tokens[0],409,'resume_cursor_ahead');
+await resumeRejected(resumeBase+'?afterStateVersion=-2',tokens[0],400,'invalid_resume_cursor');
+await resumeRejected(resumeBase+'?afterStateVersion='+versionBeforePlay,null,401);
+
 // Use a separate synthetic guest with a private practice hand. This permits
 // cross-room tests in both directions and a revoked bearer that once owned
 // the requested room, rather than revoking an already unauthorized identity.
@@ -376,6 +403,7 @@ for (const badToken of [null, forgedBearer]) {
   await assertRoomRefusal(roomReadPath, badToken, 401);
   await assertWsRefusal(wsPath, badToken, 401);
 }
+await resumeRejected(resumeBase+'?afterStateVersion='+versionBeforePlay,foreign.accessToken,403,'resume_not_member');
 await assertRoomRefusal(roomReadPath, foreign.accessToken, 400);
 await assertWsRefusal(wsPath, foreign.accessToken, 403);
 await assertRoomRefusal(foreignRead, tokens[0], 400);
@@ -386,6 +414,8 @@ const foreignLogout = await fetch(base + '/api/v1/identity/logout', {
 assert.equal(foreignLogout.status, 204, 'synthetic room owner logged out');
 await assertRoomRefusal(foreignRead, foreign.accessToken, 401);
 await assertWsRefusal(foreignWs, foreign.accessToken, 401);
+await resumeRejected(foreignRead+'?afterStateVersion=0',foreign.accessToken,401);
+console.log('PASS: S04-W02-T02 cursor resume returns current private original seat; rejects future cursor, invalid cursor, foreign or revoked bearer');
 console.log('PASS: S02-W07-T04 wire privacy rejects absent, forged, foreign and revoked fresh room access; seat spoof ignored; private hands and secret fields isolated');
 // Reproduce a legacy partial join in which the seat predates its checkpoint.
 // Recovery must quarantine the inconsistent roster after restart.
