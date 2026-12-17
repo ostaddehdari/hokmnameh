@@ -312,7 +312,7 @@ namespace Hokmnameh.Unity
             if (_lostSeats.Contains(seat) || _clock.Elapsed >= _deadline)
             {
                 if (Game.Phase == GamePhase.ChoosingTrump) Game.ChooseTrump(seat, HokmBot.PickTrump(Game, seat));
-                else Game.Play(seat, HokmBot.ChooseCard(Game, seat));
+                else Game.Play(seat, HokmBot.ChooseCard(Game, seat, PracticeDifficultyPresentation.LanReplacementDifficulty));
                 Changed();
             }
         }

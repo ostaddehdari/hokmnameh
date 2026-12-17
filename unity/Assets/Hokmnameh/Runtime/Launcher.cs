@@ -20,8 +20,7 @@ namespace Hokmnameh.Unity
         private HokmGame _practice;
         private PracticeExit _practiceExit;
         private int _practiceDifficulty = HokmBot.Intermediate;
-        private static readonly string[] PracticeLevels = { "Beginner", "Intermediate", "Hard" };
-        private static readonly string[] PracticeLevelKeys = { "beginner", "intermediate", "hard" };
+        private static readonly string[] PracticeLevels = PracticeDifficultyPresentation.ToolbarLabels();
         private readonly MatchStatusFa _botStatusFa = new MatchStatusFa("BotStatusFa", 5f);
         private LanHost _host;
         private LanClient _client;
@@ -175,7 +174,7 @@ namespace Hokmnameh.Unity
 
         private void StartOfflinePractice(int difficulty)
         {
-            _practiceDifficulty = Mathf.Clamp(difficulty, HokmBot.Beginner, HokmBot.Hard);
+            _practiceDifficulty = PracticeDifficultyPresentation.Clamp(difficulty);
             _practiceExit = PracticeExit.None;
             _error = "";
             _matchScroll = Vector2.zero;
@@ -404,7 +403,7 @@ namespace Hokmnameh.Unity
 
         private void StartOnlinePractice(int difficulty)
         {
-            _practiceDifficulty = Mathf.Clamp(difficulty, HokmBot.Beginner, HokmBot.Hard);
+            _practiceDifficulty = PracticeDifficultyPresentation.Clamp(difficulty);
             _online = new OnlineClient(this, _onlineUrl, _onlineSession);
             _phoneDemo = false;
             _mode = Mode.Online;
@@ -923,17 +922,15 @@ namespace Hokmnameh.Unity
         private void DrawPracticeLevel(bool online, int difficulty)
         {
             // The online badge uses the accepted room value, not the pregame picker.
-            if (difficulty < HokmBot.Beginner || difficulty > HokmBot.Hard) return;
-            DrawBotLine((online ? "Online practice: " : "Offline practice: ") + PracticeLevels[difficulty],
-                online ? "online" : "offline", PracticeLevelKeys[difficulty]);
+            if (PracticeDifficultyPresentation.TryPractice(online, difficulty, out var text, out var labels))
+                DrawBotLine(text, labels);
         }
 
         private void DrawLanReplacement(int seat)
         {
             // Use the table's one-based seat label rather than the private join slot.
-            int tableSeat = seat + 1;
-            DrawBotLine("Table seat " + tableSeat + ": replacement bot (Intermediate)",
-                "seat", MatchStatusFa.Number(tableSeat), "lan-replacement", "intermediate");
+            if (PracticeDifficultyPresentation.TryLanReplacement(seat, out var text, out var labels))
+                DrawBotLine(text, labels);
         }
 
         private void DrawOnlineControls(bool showClock = true)
