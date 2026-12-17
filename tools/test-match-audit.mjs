@@ -365,7 +365,25 @@ db(`INSERT INTO match_participants(match_id,account_id,seat)
 assert.equal(db(`SELECT count(*) FROM match_participants WHERE match_id='${interruptedJoin.id}'`), '2');
 assert.equal(db(`SELECT seat1 IS NULL FROM match_room_checkpoints_v1 WHERE match_id='${interruptedJoin.id}'`), 't');
 // A fresh test API process starts the long V1 round with its own rate window.
-const splitRestart = spawnSync('docker', ['compose', 'restart', 'api'], { encoding: 'utf8' });
+// S04-W03-T03: retain durable seat control across worker-process loss.
+// All accounts and rooms in this script are isolated CI-generated fixtures.
+const explicitLeaveId = randomUUID();
+const leavePath = `/api/v2/rooms/${cutRoom.id}/leave`;
+const leaveReceipt = await request(leavePath, tokens[0], 'POST',
+  { actionId: explicitLeaveId, controlEpoch: 0 });
+assert.equal(leaveReceipt.yourControl, 'replacement-bot');
+assert.equal(leaveReceipt.controlEpoch, 1);
+assert.equal(db(`SELECT count(*) FROM match_events_v1 WHERE match_id='${cutRoom.id}'
+  AND action_id='${explicitLeaveId}' AND kind='seat-abandoned'`), '1');
+
+// Use a real ungraceful API/container stop only inside the disposable CI project.
+// For manual invocations retain the existing graceful local restart.
+if (process.env.CI === 'true') {
+  const workerCrash = spawnSync('docker', ['compose', 'kill', '-s', 'SIGKILL', 'api'], { encoding: 'utf8' });
+  assert.equal(workerCrash.status, 0, 'isolated worker crash injection failed');
+}
+const splitRestart = spawnSync('docker', process.env.CI === 'true'
+  ? ['compose', 'up', '-d', 'api'] : ['compose', 'restart', 'api'], { encoding: 'utf8' });
 assert.equal(splitRestart.status, 0, 'isolated V2/V1 split restart failed');
 let splitReady = false;
 for (let attempt = 0; attempt < 30; attempt++) {
@@ -379,7 +397,20 @@ const interruptedLookup = await fetch(base + `/api/v1/rooms/${interruptedJoin.id
 });
 assert.equal(interruptedLookup.status, 404, 'inconsistent durable seat roster was exposed after restart');
 const restoredCut = await request(`/api/v1/rooms/${cutRoom.id}`, tokens[0]);
-assert.equal(restoredCut.stateVersion, versionBeforePlay + 1);
+assert.equal(restoredCut.stateVersion, leaveReceipt.stateVersion);
+assert.equal(restoredCut.yourControl, 'replacement-bot');
+assert.equal(restoredCut.controlEpoch, 1);
+assert.equal(restoredCut.isYourTurn, false);
+assert.equal(db(`SELECT count(*) FROM match_events_v1 WHERE match_id='${cutRoom.id}'
+  AND action_id='${explicitLeaveId}' AND kind='seat-abandoned'`), '1');
+const reclaimPath = `/api/v2/rooms/${cutRoom.id}/reclaim`;
+const reclaimCommand = { actionId: randomUUID(), controlEpoch: 1 };
+const reclaimReceipt = await request(reclaimPath, tokens[0], 'POST', reclaimCommand);
+assert.equal(reclaimReceipt.yourControl, 'human');
+assert.equal(reclaimReceipt.controlEpoch, 2);
+assert.equal((await request(reclaimPath, tokens[0], 'POST', reclaimCommand)).controlEpoch, 2);
+assert.equal(db(`SELECT count(*) FROM match_events_v1 WHERE match_id='${cutRoom.id}'
+  AND action_id='${reclaimCommand.actionId}' AND kind='seat-reclaimed'`), '1');
 assert.equal(restoredCut.game.hand.length, 12);
 assert.equal(restoredCut.game.cutIndex, 17);
 assert.equal((await request(`/api/v1/rooms/${cutRoom.id}`, tokens[1])).game.hand
@@ -388,9 +419,10 @@ const repeatedAfterRestart = await sendMove(tokens[0], lead);
 assert.equal(repeatedAfterRestart.status, 409);
 assert.equal((await repeatedAfterRestart.json()).code, 'duplicate_action');
 const restoredWs = await connectRoom(base, wsPath, tokens[0]);
-assert.equal((await restoredWs.read()).stateVersion, restoredCut.stateVersion);
+assert.equal((await restoredWs.read()).stateVersion, reclaimReceipt.stateVersion);
 restoredWs.close();
 console.log('PASS: cut room resumed after API restart with private seat, version and action history');
+console.log('PASS: S04-W03-T03 durable replacement control recovered after process loss; idempotent human reclaim');
 const created = await request('/api/v1/rooms', tokens[0], 'POST', { mode: 'free' });
 const room = created.room;
 assert.match(room.id, /^[0-9a-f-]{36}$/i);
