@@ -206,6 +206,11 @@
       "version": "041_match_soft_coin_budget",
       "file": "041_match_soft_coin_budget.sql",
       "sha256": "d6b454746a4ca608457ec68dc2a71e192c9db145305ece3bd63936daa35335f4"
+    },
+    {
+      "version": "042_lucky_card",
+      "file": "042_lucky_card.sql",
+      "sha256": "53dc70e06a17593b71eb59a88d76c9a8758f966ac52be342cd73c6925f87297a"
     }
   ]
 }

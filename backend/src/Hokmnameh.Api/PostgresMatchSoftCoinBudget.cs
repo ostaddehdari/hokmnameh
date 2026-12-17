@@ -71,7 +71,7 @@ internal sealed class PostgresMatchSoftCoinBudget(string connectionString)
         {return new(MatchSoftCoinDecision.Conflict);}
     }
 
-    private static async Task<bool> MatchVerified(NpgsqlConnection c,NpgsqlTransaction tx,RoyalAdjudicatedMatch match,CancellationToken ct)
+    internal static async Task<bool> MatchVerified(NpgsqlConnection c,NpgsqlTransaction tx,RoyalAdjudicatedMatch match,CancellationToken ct)
     {
         var gameMode=match.Mode==RoyalMatchMode.Ranked?"ranked":"free";
         await using(var guard=new NpgsqlCommand("""
