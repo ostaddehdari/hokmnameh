@@ -57,6 +57,7 @@
     <Compile Include="../../src/Hokmnameh.Api/WalletLedgerReceipt.cs" Link="Api/WalletLedgerReceipt.cs" />
     <Compile Include="../../src/Hokmnameh.Api/SponsoredSkinSnapshot.cs" Link="Api/SponsoredSkinSnapshot.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedBehaviorLedgerReceipt.cs" Link="Api/RankedBehaviorLedgerReceipt.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/PostgresRankedBehaviorLedger.cs" Link="Api/PostgresRankedBehaviorLedger.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoundEventEnvelope.cs" Link="Api/RoundEventEnvelope.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoundDealProjection.cs" Link="Api/RoundDealProjection.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoundEventHashChain.cs" Link="Api/RoundEventHashChain.cs" />
