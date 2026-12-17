@@ -1,0 +1,6 @@
+# S13 CI acceptance evidence scope
+
+- W01: Headless end-to-end QA suite is now explicit in PR CI. Existing PG and loopback suites continue to exercise the actual wallet, membership and gameplay contracts. The separate device-cohort script uses temporary synthetic shape fixtures, a non-APK file and no signing keys. It must not be used as evidence of real physical review.
+- W02: No Android build, signing, channel deployment or distribution is authorized by these tests. S12's synthetic signature verifier tests the release gate, not a real candidate. The preflight input contract and draft release notes remain unchanged; physical device and independent privacy/signing review are open.
+- W03: Disposable PostgreSQL tests exercise the actual internal consent store (default absence, concurrent deduplication, closed UTC cohorts, bounded expiry, cascade erasure). They do not collect actual telemetry. A loopback Kestrel harness exercises actual compatibility middleware, default off and guarded mixed-version admission, without real client connections or a deployment. It does not establish WebSocket upgrade, distributed rollback or hosted client compatibility.
+- CI logs hold actual outcomes; no feature activation or release authorization follows from a green job.

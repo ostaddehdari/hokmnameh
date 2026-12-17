@@ -338,3 +338,19 @@ jobs:
           dotnet run --project backend/tests/Hokmnameh.SmokeTests --no-build -c Release -- --s12-mm01-load
       - name: Royal award and claim cases
         run: dotnet run --project backend/tests/Hokmnameh.SmokeTests --no-build -c Release -- --s12-rl01
+
+  beta-synthetic-acceptance:
+    name: S13 local QA and synthetic device evidence checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Automated headless beta regression
+        run: dotnet run --project backend/tests/Hokmnameh.SmokeTests -c Release -- --s13-qa
+      - name: Synthetic four-receipt shape validation and rejection
+        run: node tools/test-s13-device-cohort.mjs
