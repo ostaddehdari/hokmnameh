@@ -32,7 +32,8 @@ namespace Hokmnameh.Unity
         private LobbyOverlay _overlay;
         private Action _openOnlineProfile;
         private Action<bool> _openRankedRehearsal;
-        private Texture2D _faAtlas, _luckyFaAtlas, _rankedFaAtlas, _crownMotionFaAtlas;
+        private Texture2D _faAtlas, _luckyFaAtlas, _rankedFaAtlas, _crownMotionFaAtlas, _metricFaAtlas;
+        private readonly Dictionary<string, RectInt> _metricFaRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
         private readonly Dictionary<string, RectInt> _crownMotionFaRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
         private readonly Dictionary<string, RectInt> _rankedFaRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
         private readonly Dictionary<string, RectInt> _luckyFaRects = new Dictionary<string, RectInt>(StringComparer.Ordinal);
@@ -127,8 +128,12 @@ namespace Hokmnameh.Unity
             var selected = events.currentSelectedGameObject;
             if (selected != null && selected.activeInHierarchy)
             {
-                if (!selected.transform.IsChildOf(_safe)) return;
-                if (selected.TryGetComponent<Button>(out var active) && active.IsInteractable()) return;
+                var activeModal = ActiveOverlayRoot();
+                bool insideLobby = selected.transform.IsChildOf(_safe);
+                bool insideModal = activeModal != null && selected.transform.IsChildOf(activeModal);
+                bool interactable = selected.TryGetComponent<Button>(out var active) && active.IsInteractable();
+                if (LobbyPresentationPolicy.KeepSelection(_overlay != LobbyOverlay.None,
+                    insideLobby, insideModal, interactable)) return;
             }
 #if UNITY_EDITOR
             if (_overlay == LobbyOverlay.RoyalRehearsal)
@@ -146,6 +151,24 @@ namespace Hokmnameh.Unity
                 _overlay == LobbyOverlay.Rules ? (_persian ? _rulesBackFa : _rulesBack) :
                 _academyOpen ? (_persian ? _academyFirstFa : _academyFirst) :
                 (_persian ? _homeAcademyFa : _homeAcademy));
+        }
+
+        private RectTransform ActiveOverlayRoot()
+        {
+            switch (_overlay)
+            {
+                case LobbyOverlay.Dashboard: return _persian ? _dashboardFa : _dashboard;
+                case LobbyOverlay.Legacy: return _persian ? _legacyFa : _legacy;
+                case LobbyOverlay.CrownPreview: return _persian ? _crownFa : _crown;
+                case LobbyOverlay.HallPreview: return _persian ? _hallFa : _hall;
+                case LobbyOverlay.Rules: return _persian ? _rulesFa : _rules;
+                case LobbyOverlay.RankedPreview: return _persian ? _rankedFa : _ranked;
+                case LobbyOverlay.LuckyCard: return _persian ? _luckyFa : _lucky;
+#if UNITY_EDITOR
+                case LobbyOverlay.RoyalRehearsal: return _royalRoot;
+#endif
+                default: return null;
+            }
         }
 
         private void Build(Action<int> practice, Action<int> onlinePractice, Action freePlay, Action tools)
@@ -197,6 +220,9 @@ namespace Hokmnameh.Unity
             _faAtlas = Resources.Load<Texture2D>("Hokmnameh/LobbyFa");
             var list = Resources.Load<TextAsset>("Hokmnameh/LobbyFaRects");
             if (!TryReadLabels(_faAtlas, list, _faRects)) return false;
+            _metricFaAtlas = Resources.Load<Texture2D>("Hokmnameh/LobbyMetricFa");
+            if (!TryReadLabels(_metricFaAtlas, Resources.Load<TextAsset>("Hokmnameh/LobbyMetricFaRects"), _metricFaRects))
+                _metricFaRects.Clear();
             _luckyFaAtlas = Resources.Load<Texture2D>("Hokmnameh/LuckyCardFa");
             if (!TryReadLabels(_luckyFaAtlas, Resources.Load<TextAsset>("Hokmnameh/LuckyCardFaRects"), _luckyFaRects))
                 _luckyFaRects.Clear();
@@ -715,18 +741,19 @@ namespace Hokmnameh.Unity
             home = Place(_safe, persian ? "Home FA" : "Home EN", 0, 0, 1, 1);
             academy = Place(_safe, persian ? "Academy FA" : "Academy EN", 0, 0, 1, 1);
             Title(home, "HOKMNAMEH", "CHOOSE A TABLE");
-            var openAcademy = Card(home, "Academy", "PRACTICE WITH BOTS", .05f, .47f, .48f, .71f, OpenAcademy);
+            BuildMetricStrip(home, persian);
+            var openAcademy = Card(home, "Academy", "PRACTICE WITH BOTS", .05f, .385f, .48f, .608f, OpenAcademy);
             if (persian) _homeAcademyFa = openAcademy;
             else _homeAcademy = openAcademy;
-            Card(home, "Free Play", "CASUAL ONLINE", .52f, .47f, .95f, .71f, freePlay);
-            var ranked = Card(home, "Ranked", "FORMAT PREVIEW", .05f, .19f, .48f, .43f, OpenRankedPreview);
+            Card(home, "Free Play", "CASUAL ONLINE", .52f, .385f, .95f, .608f, freePlay);
+            var ranked = Card(home, "Ranked", "FORMAT PREVIEW", .05f, .154f, .48f, .367f, OpenRankedPreview);
             if (persian) _rankedEntryFa = ranked;
             else _rankedEntry = ranked;
-            Card(home, "Sponsored", "NOT OPEN YET", .52f, .19f, .95f, .43f, null);
-            var entry = Card(home, "Dashboard", null, .05f, .035f, .48f, .15f, OpenDashboard);
+            Card(home, "Sponsored", "NOT OPEN YET", .52f, .154f, .95f, .367f, null);
+            var entry = Card(home, "Dashboard", null, .05f, .015f, .48f, .138f, OpenDashboard);
             if (persian) _dashboardEntryFa = entry;
             else _dashboardEntry = entry;
-            Card(home, "Local play & options", null, .52f, .035f, .95f, .15f, tools);
+            Card(home, "Local play & options", null, .52f, .015f, .95f, .138f, tools);
             Label(Place(home, "Access", .26f, .722f, .94f, .78f), "No coin entry fee", Muted, 25);
 
             Title(academy, "ACADEMY", "PLAY AT YOUR PACE");
@@ -745,10 +772,29 @@ namespace Hokmnameh.Unity
                 }
                 Card(academy, levels[i], null, .52f, top - .15f, .95f, top, () => onlinePractice(level));
             }
-            Card(academy, "Back to tables", null, .05f, .035f, .48f, .15f, ReturnFromAcademy);
-            var rulesEntry = Card(academy, "Rules of Hokm", null, .52f, .035f, .95f, .15f, OpenRules);
+            Card(academy, "Back to tables", null, .05f, .015f, .48f, .138f, ReturnFromAcademy);
+            var rulesEntry = Card(academy, "Rules of Hokm", null, .52f, .015f, .95f, .138f, OpenRules);
             if (persian) _rulesEntryFa = rulesEntry;
             else _rulesEntry = rulesEntry;
+        }
+
+        private void BuildMetricStrip(RectTransform home, bool persian)
+        {
+            // The anonymous/offline lobby has no authenticated wallet snapshot.
+            // Unknown metrics are represented by a dash, never an invented balance.
+            var strip = Place(home, "Account metrics", .05f, .624f, .95f, .713f);
+            string[] labels = LobbyPresentationPolicy.MetricLabels();
+            for (int i = 0; i < labels.Length; i++)
+            {
+                int visual = persian ? labels.Length - 1 - i : i;
+                float left = visual / (float)labels.Length;
+                float right = (visual + 1) / (float)labels.Length;
+                var tile = Place(strip, labels[i], left + .006f, 0, right - .006f, 1);
+                Paint(tile, Panel);
+                Label(Place(tile, "Metric label", .05f, .48f, .95f, .95f), labels[i], Muted, 20);
+                Label(Place(tile, "Unknown until verified", .06f, .06f, .94f, .46f),
+                    LobbyPresentationPolicy.UnknownValue, Paper, 24, FontStyle.Bold);
+            }
         }
 
         private void Title(RectTransform page, string heading, string subheading)
@@ -828,6 +874,7 @@ namespace Hokmnameh.Unity
             if (_buildingPersian)
             {
                 if (_faRects.TryGetValue(value, out crop)) atlas = _faAtlas;
+                else if (_metricFaRects.TryGetValue(value, out crop)) atlas = _metricFaAtlas;
                 else if (_luckyFaRects.TryGetValue(value, out crop)) atlas = _luckyFaAtlas;
                 else if (_rankedFaRects.TryGetValue(value, out crop)) atlas = _rankedFaAtlas;
                 else if (_crownMotionFaRects.TryGetValue(value, out crop)) atlas = _crownMotionFaAtlas;
