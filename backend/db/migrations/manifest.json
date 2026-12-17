@@ -186,6 +186,11 @@
       "version": "037_ranked_ready_journal",
       "file": "037_ranked_ready_journal.sql",
       "sha256": "04421045a9365ff4742511e5925730b4ac3f2aaaf280571abf2371ea39bdaa85"
+    },
+    {
+      "version": "038_ranked_policy_rehearsal",
+      "file": "038_ranked_policy_rehearsal.sql",
+      "sha256": "bf9aa61ee3a3557ed0ada38924a38b8d88744d0982845abfb7c85ea23cb5f911"
     }
   ]
 }

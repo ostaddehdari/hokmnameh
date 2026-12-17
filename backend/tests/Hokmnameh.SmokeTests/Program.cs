@@ -430,6 +430,7 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     await RankedRecoverySmoke.RunAsync(otpDb, Assert);
     await RankedQueuePolicySmoke.RunAsync(otpDb, Assert);
     await RankedReadyPostgresSmoke.RunAsync(otpDb, Assert);
+    await RankedPolicyRegistrySmoke.RunAsync(otpDb, Assert);
     Console.WriteLine("PASS: mock IPPanel OTP, guest upgrade, fixed-code rejection, replay and cooldown");
 }
 // S04-W03-T02: exercise the real PostgreSQL behavior-review query and
@@ -753,6 +754,7 @@ RankedPresentationSmoke.Run(Assert);
 Assert(RankedMm01Scenarios.Run() == 25, "25 synthetic MM-01 scenarios (candidate policies, not live matchmaking)");
 RankedRecoverySmoke.Run(Assert);
 RankedQueuePolicySmoke.Run(Assert);
+RankedPolicyRegistrySmoke.Run(Assert);
 await LanHostLossSmoke.RunAsync();
 await E04AcceptanceScenarios.RunLanParityAsync();
 var lanGame = new HokmGame();
