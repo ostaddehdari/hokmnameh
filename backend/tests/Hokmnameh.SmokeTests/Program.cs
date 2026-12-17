@@ -306,7 +306,9 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     var boundCode = boundPayload.RootElement.GetProperty("params").GetProperty("verify_code").GetString()!;
     var boundVerify = new DevPhoneVerify(boundChallenge.ChallengeId,boundChallenge.Phone,boundCode);
     var foreignContext = new DefaultHttpContext();
-    foreignContext.Request.Headers.Authorization = "Bearer " + prior.AccessToken;
+    foreignContext.Request.Headers.Authorization = "Bearer " + newOtpIdentity.AccessToken;
+    Assert((await accounts.ValidateAsync(foreignContext.Request,CancellationToken.None))?.AccountId == newOtpIdentity.AccountId,
+        "foreign OTP context uses another valid account bearer");
     foreignContext.Request.Headers["X-Hokm-Device-Id"] = boundDevice;
     await ExpectInvalidContext(boundVerify,foreignContext,"OTP rejects a different bearer with the correct device");
     var wrongDeviceContext = new DefaultHttpContext();
