@@ -43,6 +43,7 @@ jobs:
           python3 -m json.tool deploy/operations-contract.json >/dev/null
           node tools/verify-s01-operations.mjs
           node tools/test-health-monitor.mjs
+          node tools/test-release-evidence.mjs
           git diff --check
       - name: Confirm no tracked local env file
         run: |
@@ -290,3 +291,24 @@ jobs:
 
 # Deployment is deliberately NOT triggered by push or pull_request.
 # Production requires a separately authorized operator, backup, and verified VPS access.
+
+  local-synthetic-acceptance:
+    name: S12 local 100-4000 synthetic seats
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Build local scenario harness
+        run: dotnet build backend/tests/Hokmnameh.SmokeTests/Hokmnameh.SmokeTests.csproj -c Release -warnaserror
+      - name: Measure all four process-local tiers
+        shell: bash
+        run: |
+          set -euo pipefail
+          for tier in 100 500 1000 4000; do
+            dotnet run --project backend/tests/Hokmnameh.SmokeTests --no-build -c Release -- --s12-local-scenarios "$tier"
+          done

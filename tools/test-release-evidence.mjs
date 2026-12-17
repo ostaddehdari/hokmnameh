@@ -1,0 +1,67 @@
+import {generateKeyPairSync,sign,createHash} from 'node:crypto';
+import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {strict as assert} from 'node:assert';
+
+const root=mkdtempSync(join(tmpdir(),'hokm-release-gate-synthetic-'));
+const sha=x=>createHash('sha256').update(x).digest('hex');
+const now=Math.floor(Date.now()/1000)*1000;
+const at=seconds=>new Date(now+1000*seconds).toISOString().replace('.000Z','Z');
+const keys=()=>generateKeyPairSync('ed25519');
+const policyKey=keys(),reviewKey=keys();
+const pem=k=>k.publicKey.export({type:'spki',format:'pem'}).toString();
+const file=n=>join(root,n);
+const candidate='1'.repeat(40);
+const data=Buffer.from('Synthetic gate test artifact, not an APK or release receipt.');
+const artifactHash=sha(data);
+const policy={schemaVersion:'hokmnameh-release-policy-v1',environment:'production',
+  validFrom:at(-7200),validUntil:at(3600),unityEditor:'6000.3.0f1',
+  android:{applicationId:'com.fixture.hokm',minVersionCode:1,minTargetApi:34,minDeviceApi:23},
+  crash:{minWindowHours:1,minSessions:100,maxCrashRateBps:100},
+  maxEvidenceAgeHours:3,recovery:{maxRestoreSeconds:60,maxRecoveryPointSeconds:120},evidencePublicKeyPem:pem(reviewKey)};
+const receipt=n=>sha('fixture-receipt-'+n);
+const policyBytes=Buffer.from(JSON.stringify(policy));
+const evidence={schemaVersion:'hokmnameh-release-evidence-v1',candidateCommit:candidate,environment:'staging',
+  policySha256:sha(policyBytes),issuedAt:at(-5),
+  android:{applicationId:policy.android.applicationId,unityEditor:policy.unityEditor,versionName:'1.0.0',versionCode:1,
+    targetApi:34,apkSha256:artifactHash,releaseSigningVerified:true,signedAt:at(-5500),buildReceiptSha256:receipt('build')},
+  crash:{apkSha256:artifactHash,windowStart:at(-5400),windowEnd:at(-1500),sessions:100,crashedSessions:1,receiptSha256:receipt('crash')},
+  devices:Array.from({length:4},(_,i)=>({alias:'device-fixture'+i,platform:'android',physical:true,androidApi:34,apkSha256:artifactHash,
+    testedAt:at(-1400),installLaunch:true,localPair:true,onlineMatch:true,reconnect:true,backgroundResume:true,receiptSha256:receipt('device'+i)})),
+  security:{testedAt:at(-1300),receiptSha256:receipt('security'),permissionIsolation:true,replayResistance:true,rateLimits:true,telemetryReview:true,dependencyReview:true},
+  recovery:{backupSha256:receipt('backup'),restoreReceiptSha256:receipt('restore'),rollbackReceiptSha256:receipt('rollback'),
+    encryptedOffHostVerified:true,isolatedRestore:true,migrationLedgerVerified:true,rollbackReadinessVerified:true,
+    recoveryPointAt:at(-1260),simulatedFailureAt:at(-1200),restoredAt:at(-1160),rollbackVerifiedAt:at(-1100),
+    restoreDurationSeconds:40,rollbackImageDigest:'sha256:'+receipt('image')}};
+function writeEvidence(value,wrong=false){
+  const bytes=Buffer.from(JSON.stringify(value));writeFileSync(file('evidence.json'),bytes);
+  writeFileSync(file('evidence.sig'),sign(null,bytes,(wrong?policyKey:reviewKey).privateKey));
+}
+function check(value,expected,wrong=false,commit=candidate,artifact=data){
+  writeEvidence(value,wrong);
+  writeFileSync(file('fixture.apk'),artifact);
+  const r=spawnSync(process.execPath,['tools/verify-release-evidence.mjs',commit,file('policy.json'),file('policy.sig'),
+    file('trust.pem'),file('evidence.json'),file('evidence.sig'),file('fixture.apk')],{encoding:'utf8',timeout:10000});
+  const out=JSON.parse((r.status===0?r.stdout:r.stderr).trim());
+  assert.equal(r.status===0,expected==='EVIDENCE_ACCEPTED');
+  assert.equal(r.status===0?out.status:out.reason,expected);
+  // No raw signature, key, synthetic policy or fixture artifact contents printed.
+  console.log('PASS: synthetic release evidence gate '+expected);
+}
+try{
+  writeFileSync(file('policy.json'),policyBytes);
+  writeFileSync(file('policy.sig'),sign(null,policyBytes,policyKey.privateKey));
+  writeFileSync(file('trust.pem'),pem(policyKey));
+  check(evidence,'EVIDENCE_ACCEPTED');
+  check(evidence,'evidence_signature',true);
+  check(evidence,'evidence_scope',false,'2'.repeat(40));
+  check({...evidence,devices:evidence.devices.slice(0,3)},'four_devices_required');
+  check({...evidence,devices:[evidence.devices[0],evidence.devices[0],...evidence.devices.slice(2)]},'device_acceptance');
+  check({...evidence,crash:{...evidence.crash,crashedSessions:2}},'crash_acceptance');
+  check({...evidence,security:{...evidence.security,permissionIsolation:false}},'security_acceptance');
+  check({...evidence,recovery:{...evidence.recovery,restoreDurationSeconds:61}},'recovery_acceptance');
+  check(evidence,'android_evidence_rejected',false,candidate,Buffer.from('different synthetic artifact'));
+  console.log('PASS: synthetic release gate positive and eight negative scenarios; no actual signed Android artifact or device evidence');
+}finally{rmSync(root,{recursive:true,force:true});}
