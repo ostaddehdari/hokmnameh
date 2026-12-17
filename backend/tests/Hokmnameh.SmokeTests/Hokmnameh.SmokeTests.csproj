@@ -84,6 +84,8 @@
     <Compile Include="../../src/Hokmnameh.Api/RoyalLegacyAwards.cs" Link="Api/RoyalLegacyAwards.cs" />
     <Compile Include="../../src/Hokmnameh.Api/SocialProfiles.cs" Link="Api/SocialProfiles.cs" />
     <Compile Include="../../src/Hokmnameh.Api/SocialProfileStore.cs" Link="Api/SocialProfileStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/SocialChatModeration.cs" Link="Api/SocialChatModeration.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/SocialChatStore.cs" Link="Api/SocialChatStore.cs" />
     <Compile Include="../../src/Hokmnameh.Api/SocialClubs.cs" Link="Api/SocialClubs.cs" />
     <Compile Include="../../src/Hokmnameh.Api/SocialLeaderboard.cs" Link="Api/SocialLeaderboard.cs" />
     <Compile Include="../../src/Hokmnameh.Api/SocialClubStore.cs" Link="Api/SocialClubStore.cs" />

@@ -424,7 +424,11 @@ internal sealed class SocialChatStore(string connectionString, ISocialChatAuthor
         catch { await db.DisposeAsync(); throw; }
     }
 
-    private DateTimeOffset Now() => clock.GetUtcNow().ToUniversalTime();
+    private DateTimeOffset Now()
+    {
+        var utc=clock.GetUtcNow().ToUniversalTime();
+        return utc.AddTicks(-(utc.Ticks%10)); // PostgreSQL timestamptz precision
+    }
 
     private bool Authorized(Guid actor, SocialChatStaffPermission permission) =>
         actor != Guid.Empty && authority.HasStaffPermission(actor, permission);
