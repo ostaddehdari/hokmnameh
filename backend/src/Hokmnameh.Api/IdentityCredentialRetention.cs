@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Npgsql;
+using Microsoft.Extensions.Configuration;
 
 namespace Hokmnameh.Api;
 

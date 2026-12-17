@@ -10,6 +10,7 @@
     <Compile Include="../../../unity/Packages/com.hokmnameh.core/Runtime/E04Shuffle.cs" Link="Rules/E04Shuffle.cs" />
     <Compile Include="../../../unity/Packages/com.hokmnameh.core/Runtime/CardCut.cs" Link="Rules/CardCut.cs" />
     <Compile Include="../../src/Hokmnameh.Api/Rooms.cs" Link="Api/Rooms.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/IdentityCredentialRetention.cs" Link="Api/IdentityCredentialRetention.cs" />
     <Compile Include="../../src/Hokmnameh.Api/AuthService.cs" Link="Api/AuthService.cs" />
     <Compile Include="../../src/Hokmnameh.Api/DevPhoneAuth.cs" Link="Api/DevPhoneAuth.cs" />
     <Compile Include="../../src/Hokmnameh.Api/IpPanelPatternSender.cs" Link="Api/IpPanelPatternSender.cs" />
