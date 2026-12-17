@@ -55,6 +55,7 @@
     <Compile Include="../../src/Hokmnameh.Api/RoundEventHashChain.cs" Link="Api/RoundEventHashChain.cs" />
     <Compile Include="../../src/Hokmnameh.Api/AuditRevealEligibility.cs" Link="Api/AuditRevealEligibility.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/DealAnimationTimeline.cs" Link="Ui/DealAnimationTimeline.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/MatchInputPolicy.cs" Link="Ui/MatchInputPolicy.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedCandidateSelection.cs" Link="Api/RankedCandidateSelection.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedCandidateBucket.cs" Link="Api/RankedCandidateBucket.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedDuoParty.cs" Link="Api/RankedDuoParty.cs" />

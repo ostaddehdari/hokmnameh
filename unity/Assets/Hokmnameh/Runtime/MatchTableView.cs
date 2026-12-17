@@ -130,7 +130,7 @@ namespace Hokmnameh.Unity
             var phase = (GamePhase)view.phase;
             if (offlinePractice) BeginPracticeRound(view.round);
             var stamp = new TurnStamp(view);
-            bool playing = phase == GamePhase.Playing && view.turn == view.yourSeat && canAct;
+            bool playing = MatchInputPolicy.CanAct(phase, GamePhase.Playing, view.turn, view.yourSeat, authorityFresh, canAct, wasEnabled);
             int[] legal = playing ? ClassicRules.LegalCards(view.hand, view.ledSuit) : Array.Empty<int>();
             if (!playing || !_selectionTurn.Equals(stamp) || Array.IndexOf(legal, _selected) < 0)
                 ClearSelection();
@@ -180,11 +180,12 @@ namespace Hokmnameh.Unity
             if (choosing && view.yourSeat == view.hakem)
             {
                 GUILayout.BeginHorizontal();
-                GUI.enabled = wasEnabled && canAct;
+                bool mayChoose = MatchInputPolicy.CanAct(phase, GamePhase.ChoosingTrump, view.hakem, view.yourSeat, authorityFresh, canAct, wasEnabled);
+                GUI.enabled = mayChoose;
                 for (int visual = 0; visual < SuitNames.Length; ++visual)
                 {
                     int suit = persian ? SuitNames.Length - 1 - visual : visual;
-                    if (TrumpButton(persian, suit)) trump(suit);
+                    if (TrumpButton(persian, suit) && mayChoose) trump(suit);
                 }
                 GUI.enabled = wasEnabled;
                 GUILayout.EndHorizontal();
@@ -260,8 +261,9 @@ namespace Hokmnameh.Unity
             {
                 GUI.enabled = wasEnabled && playing && _selected >= 0;
                 string cardLabel = _selected >= 0 ? CardText(_selected) : null;
-                if (ActionButton(persian, "Play selected card", cardLabel == null ? "Play selected card" : "Play " + cardLabel,
-                        49, cardLabel) || keyboardConfirm)
+                bool tapped = ActionButton(persian, "Play selected card", cardLabel == null ? "Play selected card" : "Play " + cardLabel,
+                        49, cardLabel);
+                if ((tapped || keyboardConfirm) && MatchInputPolicy.CanConfirm(playing, _selected, legal))
                 {
                     int card = _selected;
                     ClearSelection();
