@@ -37,6 +37,7 @@
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/ClientReleaseProtocol.cs" Link="Ui/ClientReleaseProtocol.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanSecureChannel.cs" Link="Ui/LanSecureChannel.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanWire.cs" Link="Ui/LanWire.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanAddressQrMatrix.cs" Link="Ui/LanAddressQrMatrix.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanInvite.cs" Link="Ui/LanInvite.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/DevPhoneEndpointGuard.cs" Link="Ui/DevPhoneEndpointGuard.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedRatingReceipt.cs" Link="Api/RankedRatingReceipt.cs" />
