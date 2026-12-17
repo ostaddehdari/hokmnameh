@@ -736,6 +736,8 @@ foreach (int level in new[] { HokmBot.Beginner, HokmBot.Intermediate, HokmBot.Ha
         trainingStore.Checkpoints.Last().PracticeDifficulty == level,
         "practice bot level is immutable room/checkpoint metadata " + level);
 }
+RoyalPresentationSmoke.Run(Assert);
+await RoyalAcceptanceScenarios.RunAsync();
 await LanDiscoverySmoke.RunAsync();
 await LanAuthoritySmoke.RunAsync();
 await LanAuthoritySmoke.RunSessionAsync();

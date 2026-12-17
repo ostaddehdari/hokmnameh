@@ -1,0 +1,5 @@
+# S06-W06 / S08 / S09 read-only Royal and social presentation acceptance
+
+The pure Royal showcase projection rejects stale/private samples, invalid asset keys, unreviewed classifications and hidden directional overrides while preserving Persian joiners. The fixture verifies English/Persian fiction/historical labels and no field leakage from denied views. Social projections distinguish verified zero from unknown and mask all stale values. The existing 30 synthetic Royal acceptance cases run in standard CI, including eligibility, immutable Focus, claim reconciliation, archive, and no sponsor effect. No real inventory, balance, API command, or live reward is changed.
+
+The editor rehearsal remains a rehearsal. Real collection progress, server-confirmed Focus/Claim, offline read-only archive, screen-reader and actual device acceptance are still required. Live feature activation depends on the approved S08 policy and persistent backend contracts. Do not claim device accessibility or real reward delivery from these pure tests.

@@ -30,6 +30,8 @@
     <Compile Include="../../src/Hokmnameh.Api/DecisionQualityModel.cs" Link="Api/DecisionQualityModel.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/ProfileHudLayout.cs" Link="Ui/ProfileHudLayout.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/ProfileHudText.cs" Link="Ui/ProfileHudText.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/RoyalShowcasePresentation.cs" Link="Ui/RoyalShowcasePresentation.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/SocialLeaderboardPresentation.cs" Link="Ui/SocialLeaderboardPresentation.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/StarterAvatarId.cs" Link="Ui/StarterAvatarId.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/SafeAreaLayout.cs" Link="Ui/SafeAreaLayout.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/UiDesignSystem.cs" Link="Ui/UiDesignSystem.cs" />
