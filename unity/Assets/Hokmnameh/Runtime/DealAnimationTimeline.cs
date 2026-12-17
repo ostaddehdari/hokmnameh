@@ -99,7 +99,12 @@ namespace Hokmnameh.Unity
                 cursor == E04DealPlan.Cursor(1) ? 1 : cursor == E04DealPlan.Cursor(2) ? 2 : -1;
             if (stage < 0 || (stage == 0 && phase != GamePhase.ChoosingTrump && phase != GamePhase.DealingSecond) ||
                 (stage == 1 && phase != GamePhase.DealingFinal) || (stage == 2 && phase != GamePhase.Playing))
+            {
+                // An unusable authority projection must not keep old motion
+                // visible or replay queued cards when a coherent baseline returns.
+                RequireFreshBaseline();
                 return;
+            }
 
             if (_awaitingBaseline)
             {

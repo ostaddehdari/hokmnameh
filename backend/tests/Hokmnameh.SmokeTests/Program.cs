@@ -25,6 +25,7 @@ void AssertCutError(Action action, string code, int status)
 if (args is ["--s06-design"])
 {
     UiDesignSystemSmoke.Run(Assert);
+    MatchPresentationSmoke.Run(Assert);
     return;
 }
 if (args is ["--sponsor-skin-parity"])
@@ -80,6 +81,7 @@ if (args is ["--s14-arena-rules"])
     return;
 }
 UiDesignSystemSmoke.Run(Assert);
+MatchPresentationSmoke.Run(Assert);
 var patternHandler = new PatternCaptureHandler();
 using (var http = new HttpClient(patternHandler))
 {
