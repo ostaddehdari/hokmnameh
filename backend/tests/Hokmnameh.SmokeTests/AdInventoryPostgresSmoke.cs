@@ -1,0 +1,123 @@
+using System.Security.Cryptography;
+using Hokmnameh.Api;
+using Npgsql;
+
+internal static class AdInventoryPostgresSmoke
+{
+    private sealed class Clock(DateTimeOffset now):TimeProvider
+    {public DateTimeOffset Current=now;public override DateTimeOffset GetUtcNow()=>Current;}
+    internal static async Task RunAsync(string cs,Action<bool,string> assert)
+    {
+        var cfg=new NpgsqlConnectionStringBuilder(cs);
+        if(cfg.Database!="hokmnameh_ci"||cfg.Host is not("localhost" or "127.0.0.1"))return;
+        var now=DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        var clock=new Clock(now);var store=new AdInventoryStore(cs,clock);
+        using var db=new NpgsqlConnection(cs);db.Open();
+        var a=Guid.NewGuid();var b=Guid.NewGuid();var s=Guid.NewGuid();var s2=Guid.NewGuid();var sb=Guid.NewGuid();
+        foreach(var owner in new[]{a,b})
+        {
+            Exec(db,"INSERT INTO accounts(id) VALUES(@a)",("a",owner));
+            var nickname="ad_"+owner.ToString("N")[..12];
+            Exec(db,"INSERT INTO profiles(account_id,nickname,nickname_normalized,level) VALUES(@a,@n,@n,7)",("a",owner),("n",nickname));
+        }
+        foreach(var (owner,session) in new[]{(a,s),(a,s2),(b,sb)})
+        {
+            // Random synthetic hash is a fixture DB row, not a usable credential.
+            Exec(db,"INSERT INTO auth_sessions(id,account_id,token_hash,expires_at) VALUES(@s,@a,@h,@end)",
+                ("s",session),("a",owner),("h",SHA256.HashData(session.ToByteArray())),("end",now.AddHours(2)));
+        }
+        var facts=new AdTargetingFacts(a,s,"IR",AdDeviceClass.AndroidPhone);
+        AdSurfaceObservation Scene(AdTargetingFacts f,AdSurface surface,Guid? match=null)=>
+            new(f.AccountId,f.SessionId,match,surface,clock.Current,true,false);
+        AdCampaignRevision Campaign(AdSlot slot,bool targeted=false)=>new(new(Guid.NewGuid(),1),"fixture_ad",
+            slot,AdFormat.Inline,now.AddMinutes(-1),now.AddMinutes(30),targeted?"IR":null,targeted?5:null,targeted?10:null,
+            targeted?AdDeviceClass.AndroidPhone:null,1000,6000);
+        AdCampaignApproval Approval(AdCampaignRevision c)=>new(c.Key,Guid.NewGuid(),now);
+        var target=Campaign(AdSlot.LobbyBanner,true);var approval=Approval(target);
+        assert(store.Publish(target,default)==AdPublicationStatus.Rejected&&
+            store.Publish(target,approval)==AdPublicationStatus.Published&&
+            store.Publish(target,approval)==AdPublicationStatus.AlreadyPublished&&
+            store.Publish(target with {CreativeAssetId="different"},approval)==AdPublicationStatus.Conflict,"approved immutable ad campaign revision");
+        assert(store.Issue(target.Key,facts,Scene(facts,AdSurface.Lobby)).Status==AdPlacementStatus.Unavailable,
+            "targeted default private even matching region/level/device");
+        assert(store.UpdateConsent(a,s,0,true,false,true)&&
+            store.Issue(target.Key,facts,Scene(facts,AdSurface.Lobby)).Status==AdPlacementStatus.Unavailable,
+            "partial consent cannot use withheld level");
+        assert(store.UpdateConsent(a,s,1,true,true,true)&&!store.UpdateConsent(a,s,1,false,false,false),
+            "explicit versioned consent and stale update denied");
+        assert(store.Issue(target.Key,facts with {CoarseRegion="XX"},Scene(facts,AdSurface.Lobby)).Status==AdPlacementStatus.Unavailable&&
+            store.Issue(target.Key,facts with {DeviceClass=AdDeviceClass.Desktop},Scene(facts,AdSurface.Lobby)).Status==AdPlacementStatus.Unavailable,
+            "consented but mismatched region/device not selected");
+        var lobby=Scene(facts,AdSurface.Lobby);
+        foreach(var surface in Enum.GetValues<AdSurface>().Where(v=>v!=AdSurface.Lobby))
+            assert(store.Issue(target.Key,facts,Scene(facts,surface)).Status==AdPlacementStatus.Unavailable,
+                "lobby campaign unavailable outside exact safe surface");
+        assert(store.Issue(target.Key,facts,lobby with {BlockingInteraction=true}).Status==AdPlacementStatus.Unavailable&&
+            store.Issue(target.Key,facts,lobby with {Foreground=false}).Status==AdPlacementStatus.Unavailable&&
+            store.Issue(target.Key,facts,lobby with {ObservedAt=now.AddSeconds(-6)}).Status==AdPlacementStatus.Unavailable,
+            "blocking, background or stale observation does not issue placement");
+        var first=store.Issue(target.Key,facts,lobby);
+        assert(first is {Status:AdPlacementStatus.Issued,Placement.ConsentRevision:2}&&
+            store.Issue(target.Key,facts,lobby).Placement?.PlacementId==first.Placement!.PlacementId,"one scope placement exact reissue");
+        AdVerifiedRender Evidence(AdPlacement p,AdSurface surface)=>new(Guid.NewGuid(),p.PlacementId,p.AccountId,p.SessionId,p.MatchId,
+            p.Campaign,p.Slot,p.CreativeAssetId,surface,p.IssuedAt,p.IssuedAt.AddSeconds(2),7000,true,true);
+        clock.Current=now.AddSeconds(3);
+        var old=Evidence(first.Placement!,AdSurface.Lobby);
+        assert(store.UpdateConsent(a,s,2,false,false,false)&&store.Record(old)==AdImpressionStatus.Rejected,
+            "consent revoked before billing invalidates outstanding targeted placement");
+        assert(store.UpdateConsent(a,s,3,true,true,true),"fresh consent revision");
+        var renewed=store.Issue(target.Key,facts,Scene(facts,AdSurface.Lobby));
+        assert(renewed is {Status:AdPlacementStatus.Issued,Placement.ConsentRevision:4}&&
+            renewed.Placement!.PlacementId!=first.Placement!.PlacementId,"stale unbilled placement replaced, not reused");
+        clock.Current=now.AddSeconds(6);
+        var render=Evidence(renewed.Placement!,AdSurface.Lobby);
+        assert(store.Record(render with {ContinuousForeground=false})==AdImpressionStatus.Rejected&&
+            store.Record(render with {SafeSurfaceThroughout=false})==AdImpressionStatus.Rejected&&
+            store.Record(render with {VisibleUntil=render.VisibleFrom.AddMilliseconds(500)})==AdImpressionStatus.Rejected&&
+            store.Record(render with {MinimumVisibleBasisPoints=5999})==AdImpressionStatus.Rejected&&
+            store.Record(render with {SessionId=s2})==AdImpressionStatus.Rejected&&
+            store.Record(render with {Surface=AdSurface.Turn})==AdImpressionStatus.Rejected,"invalid visibility, interrupted gameplay and wrong session never billed");
+        var race=await Task.WhenAll(Task.Run(()=>store.Record(render)),Task.Run(()=>store.Record(render)));
+        assert(race.Count(v=>v==AdImpressionStatus.Recorded)==1&&race.Count(v=>v==AdImpressionStatus.Duplicate)==1&&
+            store.Record(render with {EvidenceId=Guid.NewGuid()})==AdImpressionStatus.Conflict&&
+            store.Issue(target.Key,facts,Scene(facts,AdSurface.Lobby)).Status==AdPlacementStatus.AlreadyBilled,
+            "exact concurrent replay one billing receipt and no changed-evidence duplicate");
+        var result=Campaign(AdSlot.ResultsBanner);assert(store.Publish(result,Approval(result))==AdPublicationStatus.Published,
+            "publish non-targeted result campaign");
+        Guid Match(string mode,bool complete)
+        {
+            var m=Guid.NewGuid();
+            Exec(db,"""
+                INSERT INTO recorded_matches(id,ruleset_version,game_mode,started_at,ended_at,winning_team)
+                VALUES(@m,'fixture',@mode,@start,CASE WHEN @complete THEN @end ELSE NULL END,
+                  CASE WHEN @complete THEN 0::smallint ELSE NULL END)
+                """,("m",m),("mode",mode),("start",now.AddMinutes(-10)),("end",now.AddMinutes(-1)),("complete",complete));
+            Exec(db,"INSERT INTO match_participants(match_id,account_id,seat) VALUES(@m,@a,0)",("m",m),("a",a));
+            return m;
+        }
+        var m=Match("free",true);var practice=Match("practice",true);var active=Match("free",false);
+        var otherFacts=new AdTargetingFacts(b,sb,null,null);var otherSession=facts with {SessionId=s2,CoarseRegion=null,DeviceClass=null};
+        assert(store.Issue(result.Key,otherFacts,Scene(otherFacts,AdSurface.CompletedResults,m)).Status==AdPlacementStatus.ScopeUnavailable&&
+            store.Issue(result.Key,facts,Scene(facts,AdSurface.CompletedResults,practice)).Status==AdPlacementStatus.ScopeUnavailable&&
+            store.Issue(result.Key,facts,Scene(facts,AdSurface.CompletedResults,active)).Status==AdPlacementStatus.ScopeUnavailable&&
+            store.Issue(result.Key,facts,Scene(facts,AdSurface.Turn,m)).Status==AdPlacementStatus.Unavailable,"completed eligible match and roster required");
+        var resultPlacement=store.Issue(result.Key,otherSession,Scene(otherSession,AdSurface.CompletedResults,m));
+        assert(resultPlacement is {Status:AdPlacementStatus.Issued,Placement.ConsentRevision:0},"untargeted placement does not require profiling");
+        clock.Current=now.AddSeconds(9);
+        assert(store.Record(Evidence(resultPlacement.Placement!,AdSurface.CompletedResults))==AdImpressionStatus.Recorded&&
+            store.Issue(result.Key,facts,Scene(facts,AdSurface.CompletedResults,m)).Status==AdPlacementStatus.AlreadyBilled,
+            "match billing scope cannot double count on another session");
+        Exec(db,"UPDATE auth_sessions SET revoked_at=@t WHERE id=@s",("t",clock.Current),("s",s2));
+        assert(store.Issue(result.Key,otherSession,Scene(otherSession,AdSurface.CompletedResults,m)).Status==AdPlacementStatus.ScopeUnavailable,
+            "revoked session unavailable");
+        var summary=store.ReadBillingSummary(now,now.AddMinutes(1)).Where(x=>x.Campaign==target.Key||x.Campaign==result.Key).ToArray();
+        assert(summary.Length==2&&summary.All(x=>x.ValidImpressions==1),"aggregated synthetic billing receipt counts only, no charge");
+        Console.WriteLine("PASS: ad PostgreSQL fixture consent, safe surfaces, valid impression and exact session/match billing scope");
+    }
+    private static void Exec(NpgsqlConnection db,string sql,params (string Name,object Value)[] args)
+    {
+        using var cmd=new NpgsqlCommand(sql,db);
+        foreach(var (name,value) in args)cmd.Parameters.AddWithValue(name,value);
+        cmd.ExecuteNonQuery();
+    }
+}
