@@ -66,6 +66,14 @@ internal static class RoyalLedgerPostgresSmoke
             "parallel wins allocate last distinct piece only");
         assert(rewards.RecordCompletion(account,collection,cosmetic)==RoyalCompletionStatus.Proposed&&
             rewards.RecordCompletion(account,collection,cosmetic)==RoyalCompletionStatus.Replay,"completion is idempotent");
+        // Completion committed before an outbox acknowledgement models the
+        // durable crash boundary. The consumer resolves the exact revision.
+        var consumer=new RoyalAwardCompletionConsumer(cs,rewards,(id,rev)=>id==collection.Collection.CollectionId&&rev==collection.Collection.Revision?new(collection,cosmetic):null);
+        var notification=consumer.ReadPending(200).First(n=>n.AccountId==account);
+        var unavailableConsumer=new RoyalAwardCompletionConsumer(cs,rewards,(_,_)=>null);
+        assert(unavailableConsumer.Process(notification)==RoyalAwardConsumption.Pending&&
+            consumer.Process(notification)==RoyalAwardConsumption.Acknowledged&&consumer.Process(notification)==RoyalAwardConsumption.Replay,
+            "award completion outbox recovers missing resolver and replay after completion commit");
         var request=Guid.NewGuid();var req2=Guid.NewGuid();
         assert(rewards.RequestClaim(players[1],collection,cosmetic,request)==RoyalClaimStatus.Unavailable,"account switch cannot use another player's entitlement");
         var claims=await Task.WhenAll(Task.Run(()=>rewards.RequestClaim(account,collection,cosmetic,request)),

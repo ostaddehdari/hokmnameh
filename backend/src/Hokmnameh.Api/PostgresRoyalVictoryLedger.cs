@@ -65,10 +65,10 @@ internal sealed class PostgresRoyalVictoryLedger(string connectionString)
         {
             string[] pieces;
             using(var read=Cmd(c,tx,"""
-                SELECT r.pieces,a.paused FROM royal_collection_registry_v1 r JOIN royal_collection_availability_v1 a USING(collection_id,revision)
+                SELECT r.pieces,a.lifecycle_status FROM royal_collection_registry_v1 r JOIN royal_content_availability_v1 a ON (r.collection_id,r.revision)=(a.collection_id,a.collection_revision)
                 WHERE r.collection_id=@id AND r.revision=@v FOR SHARE OF a
                 """,("id",member.Id),("v",member.Revision)))
-            {using var row=read.ExecuteReader();if(!row.Read()||row.GetBoolean(1))return RoyalVictoryDecision.Incomplete;pieces=row.GetFieldValue<string[]>(0);}
+            {using var row=read.ExecuteReader();if(!row.Read()||row.GetInt16(1)!=(short)RoyalContentStatus.Active)return RoyalVictoryDecision.Incomplete;pieces=row.GetFieldValue<string[]>(0);}
             var owned=RoyalAwardLedger.ReadActivePieces(c,tx,account,member.Id,member.Revision);
             if(!owned.Order(StringComparer.Ordinal).SequenceEqual(pieces.Order(StringComparer.Ordinal)))return RoyalVictoryDecision.Incomplete;
         }
