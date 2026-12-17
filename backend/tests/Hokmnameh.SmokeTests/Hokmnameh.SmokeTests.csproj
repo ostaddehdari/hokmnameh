@@ -37,6 +37,7 @@
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/ClientReleaseProtocol.cs" Link="Ui/ClientReleaseProtocol.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanSecureChannel.cs" Link="Ui/LanSecureChannel.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/PracticeDifficultyPresentation.cs" Link="Ui/PracticeDifficultyPresentation.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanClient.cs" Link="Ui/LanClient.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanHost.cs" Link="Ui/LanHost.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanWire.cs" Link="Ui/LanWire.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanAddressQrMatrix.cs" Link="Ui/LanAddressQrMatrix.cs" />
