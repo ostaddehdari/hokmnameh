@@ -3,7 +3,7 @@ namespace Hokmnameh.Api;
 internal readonly record struct MatchSoftCoinPosting(Guid AccountId, Guid MatchId,
     Guid ResultId, DateTimeOffset AdjudicatedAt, long Amount);
 
-internal enum MatchSoftCoinDecision { NotEligible, Conflict, AlreadyRecorded, CapReached, Proposed }
+internal enum MatchSoftCoinDecision { NotEligible, Conflict, AlreadyRecorded, CapReached, Proposed, Applied }
 
 internal readonly record struct MatchSoftCoinPlan(MatchSoftCoinDecision Decision, MatchSoftCoinPosting? Posting = null);
 

@@ -92,6 +92,7 @@
     <Compile Include="../../src/Hokmnameh.Api/RoyalOperationalHealth.cs" Link="Api/RoyalOperationalHealth.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalAwardReviewGate.cs" Link="Api/RoyalAwardReviewGate.cs" />
     <Compile Include="../../src/Hokmnameh.Api/MatchSoftCoinBudget.cs" Link="Api/MatchSoftCoinBudget.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/PostgresMatchSoftCoinBudget.cs" Link="Api/PostgresMatchSoftCoinBudget.cs" />
     <Compile Include="../../src/Hokmnameh.Api/LuckyCardChargeEligibility.cs" Link="Api/LuckyCardChargeEligibility.cs" />
     <Compile Include="../../src/Hokmnameh.Api/TableReactionCatalog.cs" Link="Api/TableReactionCatalog.cs" />
     <Compile Include="../../../unity/Packages/com.hokmnameh.core/Runtime/ArenaRound.cs" Link="Core/ArenaRound.cs" />
