@@ -135,6 +135,26 @@ internal static class PhaseRecoveryPostgresSmoke
                 Loss(Interrupt.After,Cut);
                 string[] cutKinds=[fallback?"cut-fallback":"cut-selected","round-started","deal-initial"];
                 Check(3,cutKinds);
+                using(var actual=Store().LoadReplay(id))
+                {
+                    var proof=actual.Rounds.Single();
+                    AuditReplayVerificationV1 Tamper(bool seed)
+                    {
+                        var modified=(byte[])proof.Seed.Clone();
+                        if(seed)modified[0]^=1;
+                        using var bad=new ReplayBundleV1(id,actual.Ruleset,actual.AuditSequence,actual.Events,
+                            [new ReplayRoundSecretV1(proof.Round,modified,(byte[])proof.Nonce.Clone(),proof.Commitment,
+                                seed?proof.Cut:proof.Cut==51?1:proof.Cut+1,proof.Algorithm)]);
+                        return MatchReplay.VerifyAudit(bad);
+                    }
+                    var seedFailure=Tamper(true);var cutFailure=Tamper(false);
+                    assert(!seedFailure.Verified&&seedFailure.Failure==AuditReplayFailureV1.CommitmentMismatch&&seedFailure.Sequence==2&&
+                        !cutFailure.Verified&&cutFailure.Failure==AuditReplayFailureV1.RecordedCutMismatch&&cutFailure.Sequence==2,
+                        "S02-W08-T04 redacted audit identifies seed and cut tamper at proof event");
+                    using var json=JsonDocument.Parse(JsonSerializer.Serialize(seedFailure,JsonOptions.Default));
+                    assert(json.RootElement.EnumerateObject().All(p=>new[]{"verified","failure","sequence","round","closedRounds","allRoundsClosed"}.Contains(p.Name)),
+                        "audit failure report exposes only approved metadata");
+                }
                 if(!fallback)assert(room.Cut(accounts[3],cutAction).Replayed,"lost CUT reply replays original receipt");
                 else assert(!room.Tick(),"committed CUT timeout is not applied twice");
 

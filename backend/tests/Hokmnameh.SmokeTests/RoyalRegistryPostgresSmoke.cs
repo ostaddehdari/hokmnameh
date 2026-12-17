@@ -50,6 +50,7 @@ internal static class RoyalRegistryPostgresSmoke
             "publication starts paused; approval is not activation");
         assert(Change(k1,1,RoyalContentStatus.Active)==RoyalContentChangeStatus.Proposed&&
             Change(k2,1,RoyalContentStatus.Active)==RoyalContentChangeStatus.Proposed,"explicit audited fixture activation");
+        await RoyalFocusHttpSmoke.RunAsync(cs,k1,k2,assert);
         var players=Enumerable.Range(0,4).Select(_=>Guid.NewGuid()).ToArray();var player=players[0];
         using var c=new NpgsqlConnection(cs);c.Open();
         foreach(var a in players){using var insert=new NpgsqlCommand("INSERT INTO accounts(id) VALUES(@a)",c);insert.Parameters.AddWithValue("a",a);insert.ExecuteNonQuery();}

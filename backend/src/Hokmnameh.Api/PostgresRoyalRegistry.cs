@@ -133,6 +133,15 @@ internal sealed class PostgresRoyalRegistry(string connectionString)
         tx.Commit();return new(RoyalFocusStatus.Proposed,next);
     }
 
+    internal RoyalFocusReply ReadOwnFocus(Guid account)
+    {
+        if(account==Guid.Empty)return new(RoyalFocusStatus.Conflict,null);
+        using var c=Open();using var tx=c.BeginTransaction();
+        if(!LockAccount(c,tx,account))return new(RoyalFocusStatus.Conflict,null);
+        var current=ReadFocus(c,tx,account);tx.Commit();
+        return new(RoyalFocusStatus.Unchanged,current);
+    }
+
     private static RoyalFocusSelection? ReadFocus(NpgsqlConnection c,NpgsqlTransaction tx,Guid account)
     {
         using var cmd=Cmd(c,tx,"SELECT collection_id,revision,version,selected_at FROM royal_active_focus_v1 WHERE account_id=@a",("a",account));
