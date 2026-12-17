@@ -23,6 +23,8 @@ internal readonly record struct WalletLedgerPlan(WalletLedgerWriteDecision Decis
 internal sealed class WalletLedgerReceipt
 {
     public WalletLedgerKey Key { get; }
+    internal Guid AccountId => _accountId;
+    internal WalletCurrency Currency => _currency;
     private readonly Guid _accountId;
     private readonly WalletCurrency _currency;
     private readonly long _delta;

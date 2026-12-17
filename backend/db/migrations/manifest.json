@@ -191,6 +191,11 @@
       "version": "038_ranked_policy_rehearsal",
       "file": "038_ranked_policy_rehearsal.sql",
       "sha256": "bf9aa61ee3a3557ed0ada38924a38b8d88744d0982845abfb7c85ea23cb5f911"
+    },
+    {
+      "version": "039_wallet_ledger",
+      "file": "039_wallet_ledger.sql",
+      "sha256": "cefe11be916834a581a7d88647d66f74b432fc962df5cf0eead90ebbcee7f6c8"
     }
   ]
 }
