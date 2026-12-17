@@ -76,6 +76,81 @@ internal static class IdentityCredentialRetentionSmoke
                 "retention removes only old expired credentials and preserves quota history, active/revoked sessions, account and consent");
         }
         Console.WriteLine("PASS: S03-W01-T02 credential retention is idempotent on disposable PostgreSQL");
+        // Concurrency and FK deletion are tested only in this disposable database,
+        // on identities created above/below, never via a live account-erasure job.
+        var auth = new AuthService(config);
+        var rival = await auth.CreateGuestAsync(CancellationToken.None);
+        await using var contender = new NpgsqlConnection(database);
+        await contender.OpenAsync();
+        await using var winnerTx = await db.BeginTransactionAsync();
+        await using var winner = new NpgsqlCommand("""
+            UPDATE accounts SET phone_e164='+12025550129',phone_verified_at=now(),is_guest=false
+            WHERE id=@account
+            """,db,winnerTx);
+        winner.Parameters.AddWithValue("account",guest.AccountId);
+        Require(await winner.ExecuteNonQueryAsync() == 1,"unique-phone winner fixture prepared");
+        await using var loser = new NpgsqlCommand("""
+            UPDATE accounts SET phone_e164='+12025550129',phone_verified_at=now(),is_guest=false
+            WHERE id=@account
+            """,contender) { CommandTimeout = 15 };
+        loser.Parameters.AddWithValue("account",rival.AccountId);
+        var conflictingWrite = loser.ExecuteNonQueryAsync();
+        await using var observer = new NpgsqlConnection(database);
+        await observer.OpenAsync();
+        bool waitingOnLock = false;
+        for (var poll = 0; poll < 100 && !conflictingWrite.IsCompleted; poll++)
+        {
+            await using var activity = new NpgsqlCommand("""
+                SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+                    WHERE pid=@pid AND wait_event_type='Lock')
+                """,observer);
+            activity.Parameters.AddWithValue("pid",contender.ProcessID);
+            if (await activity.ExecuteScalarAsync() is true) { waitingOnLock = true; break; }
+            await Task.Delay(25);
+        }
+        await winnerTx.CommitAsync();
+        bool uniqueViolation = false;
+        try { await conflictingWrite; }
+        catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
+        { uniqueViolation = true; }
+        Require(waitingOnLock && uniqueViolation,
+            "concurrent verified-phone assignment waits for PostgreSQL lock then rejects duplicate");
+        await using (var verify = new NpgsqlCommand("""
+            SELECT count(*) FILTER (WHERE phone_e164='+12025550129' AND phone_verified_at IS NOT NULL),
+                   count(*) FILTER (WHERE id=@rival AND is_guest AND phone_e164 IS NULL)
+            FROM accounts WHERE id IN (@guest,@rival)
+            """,db))
+        {
+            verify.Parameters.AddWithValue("guest",guest.AccountId);
+            verify.Parameters.AddWithValue("rival",rival.AccountId);
+            await using var result = await verify.ExecuteReaderAsync();
+            Require(await result.ReadAsync() && result.GetInt64(0)==1 && result.GetInt64(1)==1,
+                "unique phone race leaves one owner and preserves losing guest");
+        }
+        // The synthetic account has no match history. Test schema cascade,
+        // not the product's legal-retention/anonymization policy.
+        await using (var erase = new NpgsqlCommand("DELETE FROM accounts WHERE id=@account",db))
+        {
+            erase.Parameters.AddWithValue("account",guest.AccountId);
+            Require(await erase.ExecuteNonQueryAsync()==1,"disposable fixture account deleted");
+        }
+        await using (var check = new NpgsqlCommand("""
+            SELECT NOT EXISTS(SELECT 1 FROM accounts WHERE id=@guest)
+               AND NOT EXISTS(SELECT 1 FROM profiles WHERE account_id=@guest)
+               AND NOT EXISTS(SELECT 1 FROM auth_sessions WHERE account_id=@guest)
+               AND NOT EXISTS(SELECT 1 FROM phone_challenges_v1 WHERE account_id=@guest)
+               AND NOT EXISTS(SELECT 1 FROM account_consents_v1 WHERE account_id=@guest)
+               AND EXISTS(SELECT 1 FROM accounts WHERE id=@rival)
+               AND EXISTS(SELECT 1 FROM auth_sessions WHERE account_id=@rival)
+            """,db))
+        {
+            check.Parameters.AddWithValue("guest",guest.AccountId);
+            check.Parameters.AddWithValue("rival",rival.AccountId);
+            Require(await check.ExecuteScalarAsync() is true,
+                "disposable account cascade removes only its identity, profile, sessions, challenges and consent");
+        }
+        Console.WriteLine("PASS: S03-W01-T02 verified phone race and isolated identity FK deletion");
+
     }
 
     private static void Require(bool valid,string message)
