@@ -285,6 +285,7 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     Assert(newOtpIdentity.AccountId != prior.AccountId && newOtpIdentity.Nickname ==
         "Guest-" + newOtpIdentity.AccountId.ToString("N")[..8] && newOtpIdentity.Nickname != newOtpChallenge.Phone,
         "OTP on a fresh account preserves generated nickname instead of exposing phone");
+    await IdentityCredentialRetentionSmoke.RunAsync(otpDb);
     Console.WriteLine("PASS: mock IPPanel OTP, guest upgrade, fixed-code rejection, replay and cooldown");
 }
 try { DevPhoneAuth.Normalize("12345"); throw new Exception("FAILED: invalid phone accepted"); }
