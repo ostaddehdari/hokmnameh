@@ -75,12 +75,17 @@ namespace Hokmnameh.Unity
         internal bool IsGuestSeatReclaimable(int seat) => seat is >= 1 and <= 3 &&
             _lostSeats.Contains(seat) && !_peers.ContainsKey(seat);
 
-        public void Start()
+        public void Start() { Start(IPAddress.Any, Port); }
+
+        // The same listener and authority are exercised on an isolated ephemeral
+        // loopback port in the headless smoke test, without exposing test listeners.
+        internal int Start(IPAddress address, int port)
         {
             if (_disposed || _listener != null) throw new InvalidOperationException("Host already started or closed");
-            _listener = new TcpListener(IPAddress.Any, Port);
+            _listener = new TcpListener(address, port);
             _listener.Start(8);
             Task.Run(AcceptLoop);
+            return ((IPEndPoint)_listener.LocalEndpoint).Port;
         }
 
         private async Task AcceptLoop()
