@@ -161,6 +161,11 @@
       "version": "032_identity_challenge_scope",
       "file": "032_identity_challenge_scope.sql",
       "sha256": "7f0b0107c3af61123fa956e14c644280a40adcc5128a826ce8e579341e3bc6ed"
+    },
+    {
+      "version": "033_ranked_rating_storage",
+      "file": "033_ranked_rating_storage.sql",
+      "sha256": "4fe18d8e209f71a8d48a037cf29187a780c603f126c4906955b987a02374a8ee"
     }
   ]
 }
