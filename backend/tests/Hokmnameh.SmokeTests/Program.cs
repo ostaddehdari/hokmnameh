@@ -22,6 +22,11 @@ void AssertCutError(Action action, string code, int status)
         Assert(e.Code == code && e.StatusCode == status, "typed cut error " + code);
     }
 }
+if (args is ["--s06-design"])
+{
+    UiDesignSystemSmoke.Run(Assert);
+    return;
+}
 if (args is ["--sponsor-skin-parity"])
 {
     SponsoredSkinParityFixture.Run(Assert);
@@ -74,6 +79,7 @@ if (args is ["--s14-arena-rules"])
     ArenaRulesScenarios.Run();
     return;
 }
+UiDesignSystemSmoke.Run(Assert);
 var patternHandler = new PatternCaptureHandler();
 using (var http = new HttpClient(patternHandler))
 {
