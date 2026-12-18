@@ -42,7 +42,7 @@ namespace Hokmnameh.Unity
             return isActiveAndEnabled&&!_inlinePaused&&Application.isFocused&&
                 _safe!=null&&_safe.gameObject.activeInHierarchy&&!_academyOpen&&_overlay==LobbyOverlay.None&&
                 slot!=null&&slot.isActiveAndEnabled&&
-                LobbyInlineAdRoute.Fits(area.width*.43d,area.height*.10d);
+                LobbyInlineAdRoute.FitsViewport(Screen.width,Screen.height,area.x,area.y,area.width,area.height);
         }
         private void ResetInlineRoute()
         {
@@ -63,13 +63,23 @@ namespace Hokmnameh.Unity
         // ONLY for a future authorized creative delivery bridge. The bridge
         // must capture a single-use ticket before requesting and verify creative/authorization/consent
         // against its authoritative response. Nothing calls these in distribution.
-        internal Guid CaptureInlinePlacementEpoch()=>InlineSafe()&&_inlineAccountScope!=Guid.Empty?
-            _inlineRoute.Issue(Time.realtimeSinceStartupAsDouble):Guid.Empty;
+        internal Guid CaptureInlinePlacementEpoch()
+        {
+            // Reconcile geometry before an off-frame delivery/request. The
+            // normal safe-area hook rotates the route on any geometry/DPI change.
+            ApplySafeArea();
+            bool safe=InlineSafe()&&_inlineAccountScope!=Guid.Empty;
+            Guid ticket=_inlineRoute.Issue(Time.realtimeSinceStartupAsDouble,safe);
+            if(!safe)ResetInlineRoute();
+            return ticket;
+        }
         internal bool PresentInlinePlacement(Guid ticket,Texture approvedCreative,TimeSpan validity)
         {
-            if(!InlineSafe()||_inlineAccountScope==Guid.Empty||
-                !_inlineRoute.TryConsume(ticket,Time.realtimeSinceStartupAsDouble))return false;
-            return ActiveInlineSlot.Present(InlineAdSlotView.Surface.Lobby,null,approvedCreative,validity);
+            ApplySafeArea();
+            bool safe=InlineSafe()&&_inlineAccountScope!=Guid.Empty;
+            bool consumed=_inlineRoute.TryConsume(ticket,Time.realtimeSinceStartupAsDouble,safe);
+            if(!safe){ResetInlineRoute();return false;}
+            return consumed&&ActiveInlineSlot.Present(InlineAdSlotView.Surface.Lobby,null,approvedCreative,validity);
         }
 
         private void OnApplicationFocus(bool focused){ResetInlineRoute();}

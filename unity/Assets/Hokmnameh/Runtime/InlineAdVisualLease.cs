@@ -47,6 +47,11 @@ namespace Hokmnameh.Unity
         internal void Reset(){scope=epoch=Guid.Empty;last=-1;CancelTicket();}
         internal static bool Fits(double width,double height) =>
             Finite(width)&&Finite(height)&&width>=144&&height>=72;
+        internal static bool FitsViewport(float screenWidth,float screenHeight,float x,float y,float width,float height)
+        {
+            return SafeAreaLayout.TryClip(screenWidth,screenHeight,x,y,width,height,out var clipped)&&
+                Fits((clipped.Right-clipped.Left)*.43d,(clipped.Top-clipped.Bottom)*.10d);
+        }
         internal Guid Observe(Guid accountSession,bool safe,bool fa,double now)
         {
             if(accountSession==Guid.Empty||!safe||!Finite(now)||now<0||
@@ -61,14 +66,20 @@ namespace Hokmnameh.Unity
             expected!=Guid.Empty&&expected==Capture(now);
         // A route epoch alone does not distinguish two requests on the
         // same foreground page. Only the newest ticket can be consumed once.
-        internal Guid Issue(double now)
+        internal Guid Issue(double now,bool safeNow)
         {
+            // A callback can sample the real screen between normal route
+            // observations. An unsafe sample invalidates the entire route.
+            if(!safeNow){Reset();return Guid.Empty;}
             CancelTicket();pendingRoute=Capture(now);
             if(pendingRoute==Guid.Empty)return Guid.Empty;
             return pendingTicket=Guid.NewGuid();
         }
-        internal bool TryConsume(Guid ticket,double now)
+        internal bool TryConsume(Guid ticket,double now,bool safeNow)
         {
+            // Refusal must not leave the old ticket reusable if the actual
+            // screen becomes safe before the next per-frame observation.
+            if(!safeNow){Reset();return false;}
             if(ticket==Guid.Empty||ticket!=pendingTicket)return false;
             var expected=pendingRoute;CancelTicket();
             return Allows(expected,now);
