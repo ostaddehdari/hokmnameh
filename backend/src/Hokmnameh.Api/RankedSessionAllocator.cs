@@ -339,7 +339,7 @@ internal sealed class RankedSessionAllocator
         return SHA256.HashData(Encoding.UTF8.GetBytes(canonical.ToString()));
     }
 
-    private static void LockCandidate(NpgsqlConnection connection, NpgsqlTransaction tx, Guid candidateId)
+    internal static void LockCandidate(NpgsqlConnection connection, NpgsqlTransaction tx, Guid candidateId)
     {
         if (candidateId == Guid.Empty) throw new GameRuleException("Candidate ID is required");
         using var cmd = new NpgsqlCommand("""
@@ -365,11 +365,11 @@ internal sealed class RankedSessionAllocator
         return stored;
     }
 
-    private sealed record StoredAllocation(RankedAllocation Allocation, byte[] Fingerprint, Guid? QueueReceiptId);
+    internal sealed record StoredAllocation(RankedAllocation Allocation, byte[] Fingerprint, Guid? QueueReceiptId);
 
     // Existing allocations are always read from persistent rows, never regenerated.
     // The row lock also fences the future worker-start transaction.
-    private static StoredAllocation? Read(NpgsqlConnection connection, NpgsqlTransaction tx, Guid candidateId)
+    internal static StoredAllocation? Read(NpgsqlConnection connection, NpgsqlTransaction tx, Guid candidateId)
     {
         Guid reservationId, matchId, serverId;
         string ruleset, state;
