@@ -95,7 +95,37 @@ internal static class RealtimeTransportSmoke
         mailbox.Publish(mb, "older after consume", 11);
         Check(!mailbox.TryRead(out _, out _), "high-watermark survives mailbox drain");
 
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        // These are shape fixtures; the actual authority projections are tested
+        // separately in EndToEndQaScenarios. A real socket sees the full envelope.
+        string Frame(long v,bool push=true) => JsonSerializer.Serialize(new Dictionary<string,object?>
+        {
+            [push?"state":"game"]=null,["stateVersion"]=v,["room"]=new {id="fixture",code="QA",mode="free",
+                rulesetVersion="iranian-hokm-classic-v1",playerCount=1,phase=0,started=false,
+                cutPhase=(string?)null,cutDeadline=(string?)null},
+            ["snapshotProof"]=null,["isYourTurn"]=false,["isYourCut"]=false,["yourControl"]="human",
+            ["controlEpoch"]=0,["turnDeadline"]=null,["payload"]=new {note="سلام"},
+            // HTTP must not have a WS type; unknown extension fields remain allowed.
+            [push?"type":"fixture"]=push?"state":"http",["roomId"]="fixture"
+        },new JsonSerializerOptions { Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        string firstFrame=Frame(12),http=Frame(12,false);
+        Check(RealtimeEnvelope.TryRoomStateVersion(http,false,out var httpVersion)&&httpVersion==12,
+            "canonical HTTP room state");
+        foreach(var bad in new[]{
+            http.Replace("\"stateVersion\":12","\"stateVersion\":12,\"StateVersion\":13"),
+            http.Replace("\"stateVersion\":12,",""),
+            http.Replace("\"isYourTurn\":false,",""),
+            http.Replace("\"controlEpoch\":0","\"controlEpoch\":0.0"),
+            http.Replace("\"playerCount\":1","\"playerCount\":1,\"playerCount\":2"),
+            http.Replace("\"started\":false,",""),
+            http.Replace("\"snapshotProof\":null","\"snapshotProof\":{}"),
+            http.Replace("\"game\":null","\"game\":{}"),
+            firstFrame
+        }) Check(!RealtimeEnvelope.TryRoomStateVersion(bad,false,out _),"ambiguous/incomplete HTTP room envelope");
+        Check(RealtimeEnvelope.TryRoomStateVersion(firstFrame,true,out var pushVersion)&&pushVersion==12&&
+              !RealtimeEnvelope.TryRoomStateVersion(newest,true,out _),"full push shape required before mailbox");
+        Console.WriteLine("PASS: S04-W02-T03 canonical complete HTTP and WebSocket room envelopes reject duplicates, defaulted fields and wrong types");
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         var board = Guid.NewGuid().ToString("D");
         var fixtureBearer = "fixture-" + Guid.NewGuid().ToString("N");
         var firstSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -123,30 +153,36 @@ internal static class RealtimeTransportSmoke
             {
                 if (attempt == 1)
                 {
-                    // A malformed high version must not poison the mailbox's
-                    // version fence. Both poison frames precede the healthy frame.
-                    await Text(socket, "{\"type\":\"state\",\"stateVersion\":9999,\"payload\":{\"state\":}}", ct.Token);
-                    await Text(socket, "{\"type\":\"state\",\"stateVersion\":9998,\"payload\":{\"seat\":0,\"seat\":1}}", ct.Token);
-                    await Text(socket, newest, ct.Token, fragment: true);
-                    await Text(socket, "{\"type\":\"state\",\"stateVersion\":11}", ct.Token);
-                    await Text(socket, "{\"type\":\"pong\",\"hidden\":{\"type\":\"state\",\"stateVersion\":999}}", ct.Token);
-                    await Text(socket, "{\"type\":\"state\",\"stateVersion\":99,\"stateVersion\":100}", ct.Token);
+                    await Text(socket, firstFrame, ct.Token, fragment: true);
+                    await Text(socket, Frame(11), ct.Token);
+                    await Text(socket, "{\"type\":\"pong\"}", ct.Token);
                     firstSent.TrySetResult();
                     firstAck.TrySetResult(await ReadAck(socket, ct.Token));
-                    // Force the actual receive limit and reconnect rather than
-                    // only resetting an isolated in-memory mailbox.
-                    await Text(socket, new string('x', 65537), ct.Token);
+                    // Reject a malformed high cursor and end its connection.
+                    // It must not merely preserve the old authority lease.
+                    await Text(socket, "{\"type\":\"state\",\"stateVersion\":9999,\"payload\":{\"state\":}}", ct.Token);
                 }
                 else if (attempt == 2)
                 {
-                    await Text(socket, "{\"type\":\"state\",\"stateVersion\":14}", ct.Token);
+                    // Even valid JSON that omits the actual room projection
+                    // cannot poison the replacement connection.
+                    await Text(socket, "{\"type\":\"state\",\"stateVersion\":9998}", ct.Token);
+                }
+                else if (attempt == 3)
+                {
+                    await Text(socket, Frame(14), ct.Token);
                     secondAck.TrySetResult(await ReadAck(socket, ct.Token));
-                    await Task.Delay(Timeout.Infinite, ct.Token);
+                    await Text(socket, new string('x',65537),ct.Token);
+                }
+                else if (attempt == 4)
+                {
+                    await Text(socket,Frame(15),ct.Token);
+                    await Task.Delay(Timeout.Infinite,ct.Token);
                 }
                 else await Task.Delay(Timeout.Infinite, ct.Token);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-            catch (WebSocketException) when (attempt == 1 && firstAck.Task.IsCompletedSuccessfully) { }
+            catch (WebSocketException) when (attempt>=1) { }
             catch (Exception ex)
             {
                 firstSent.TrySetException(ex); firstAck.TrySetException(ex); secondAck.TrySetException(ex);
@@ -159,19 +195,22 @@ internal static class RealtimeTransportSmoke
             using var realtime = new OnlineRealtime(app.Urls.Single(), board, fixtureBearer);
             await firstSent.Task.WaitAsync(deadline.Token);
             var initial = await Read(realtime, deadline.Token);
-            Check(initial.Epoch > 0 && initial.Body == newest, "actual client retained highest valid UTF-8 envelope");
+            Check(initial.Epoch > 0 && initial.Body == firstFrame, "actual client retained highest valid UTF-8 envelope");
             realtime.Acknowledge(initial.Epoch, 12);
             Check(await firstAck.Task.WaitAsync(deadline.Token) == 12, "actual socket ACK for current snapshot");
             var recovered = await Read(realtime, deadline.Token);
             Check(recovered.Epoch > initial.Epoch &&
                 RealtimeEnvelope.TryStateVersion(recovered.Body, out var n) && n == 14,
-                "oversize receive rejected and new physical loopback connection restored");
+                "malformed and incomplete envelopes ended their connections; valid replacement restored");
             realtime.Acknowledge(initial.Epoch, long.MaxValue);
             realtime.Acknowledge(recovered.Epoch, 14);
             Check(await secondAck.Task.WaitAsync(deadline.Token) == 14, "old transport ACK not sent on new socket");
-            Check(Volatile.Read(ref connections) == 2, "exactly two isolated connections");
+            var afterOversize=await Read(realtime,deadline.Token);
+            Check(afterOversize.Epoch>recovered.Epoch && RealtimeEnvelope.TryRoomStateVersion(afterOversize.Body,true,out var finalVersion)&&finalVersion==15,
+                "oversize frame ended replacement and later valid state restores");
+            Check(Volatile.Read(ref connections) == 4, "exactly four isolated connections");
             Console.WriteLine("PASS: S04-W02-T03 actual ClientWebSocket loopback, fragmented Persian UTF-8, stale/ambiguous frame rejection, oversized reconnect and ACK isolation");
-            Console.WriteLine("PASS: S04-W02-T03 malformed nested JSON and duplicate-property versions cannot poison the real transport mailbox");
+            Console.WriteLine("PASS: S04-W02-T03 malformed nested JSON and incomplete projection end authority transport without poisoning the next mailbox");
         }
         finally
         {

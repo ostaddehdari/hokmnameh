@@ -170,7 +170,27 @@ namespace Hokmnameh.Unity
     // mailbox high-watermark. Unity still validates room/seat/proof before ACK.
     internal static class RealtimeEnvelope
     {
-        internal static bool TryStateVersion(string text, out long version)
+        internal static bool TryStateVersion(string text, out long version) => TryEnvelope(text,0,out version);
+
+        // HTTP and WS projections use the same canonical, required-field
+        // boundary before Unity's permissive field deserializer sees them.
+        // Mode 0 remains the generic transport-envelope parser for fixtures.
+        internal static bool TryRoomStateVersion(string text,bool push,out long version) =>
+            TryEnvelope(text,push?2:1,out version);
+
+        private static readonly Dictionary<string,char> RoomFields = new Dictionary<string,char>(StringComparer.Ordinal)
+        { ["id"]='s',["code"]='s',["mode"]='s',["rulesetVersion"]='s',["playerCount"]='i',["phase"]='i',
+            ["started"]='b',["cutPhase"]='n',["cutDeadline"]='n' };
+        private static readonly Dictionary<string,char> GameFields = new Dictionary<string,char>(StringComparer.Ordinal)
+        { ["phase"]='i',["yourSeat"]='i',["hakem"]='i',["turn"]='i',["trump"]='i',["round"]='i',
+            ["hand"]='a',["handCounts"]='a',["tricksWon"]='a',["matchPoints"]='a',["trick"]='a',
+            ["lastTrick"]='a',["observedVoidSuits"]='a',["lastTrickWinner"]='i',["winnerTeam"]='i',
+            ["ledSuit"]='i',["ruleset"]='s',["shuffleAlgorithmId"]='s',["shuffleCommitment"]='s',
+            ["cutIndex"]='i',["dealPlanVersion"]='s',["dealCursor"]='i' };
+        private static readonly Dictionary<string,char> ProofFields = new Dictionary<string,char>(StringComparer.Ordinal)
+        { ["stateVersion"]='i',["signature"]='s' };
+
+        private static bool TryEnvelope(string text,int mode,out long version)
         {
             version = -1;
             if (string.IsNullOrEmpty(text) || text.Length > 65536) return false;
@@ -179,28 +199,41 @@ namespace Hokmnameh.Unity
             White(text, ref i);
             if (i == text.Length || text[i++] != '{') return false;
             var keys = new HashSet<string>(StringComparer.Ordinal);
+            var foldedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             while (true)
             {
                 White(text, ref i);
-                if (!Quoted(text, ref i, out var key, out var escapedKey) || escapedKey || !keys.Add(key)) return false;
+                if (!Quoted(text, ref i, out var key, out var escapedKey) || escapedKey ||
+                    !keys.Add(key) || !foldedKeys.Add(key)) return false;
                 White(text, ref i);
                 if (i == text.Length || text[i++] != ':') return false;
                 White(text, ref i);
+                if (i == text.Length) return false;
                 if (key == "type")
                 {
-                    if (hasType || !Quoted(text, ref i, out var kind, out var escapedKind) || escapedKind) return false;
+                    if (mode==1 || hasType || !Quoted(text, ref i, out var kind, out var escapedKind) || escapedKind) return false;
                     hasType = true; state = kind == "state";
                 }
                 else if (key == "stateVersion")
                 {
-                    if (hasVersion || i == text.Length || !Digit(text[i])) return false;
-                    int start = i;
-                    while (i < text.Length && Digit(text[i])) i++;
-                    if ((i - start > 1 && text[start] == '0') ||
-                        !long.TryParse(text.Substring(start, i - start), NumberStyles.None, CultureInfo.InvariantCulture, out seenVersion))
-                        return false;
+                    if (hasVersion || !Digit(text[i]) || !ReadInteger(text,ref i,out seenVersion)) return false;
                     hasVersion = true;
                 }
+                else if (mode!=0 && (key=="room" || key=="game" || key=="state" || key=="snapshotProof"))
+                {
+                    if ((mode==1&&key=="state")||(mode==2&&key=="game")) return false;
+                    if (key!="room" && text[i]=='n')
+                    { if(!Literal(text,ref i,"null"))return false; }
+                    else if(!RequiredObject(text,ref i,key=="room"?RoomFields:key=="snapshotProof"?ProofFields:GameFields,1))return false;
+                }
+                else if(mode!=0 && (key=="isYourTurn"||key=="isYourCut"))
+                { if(!TypedValue(text,ref i,'b',1))return false; }
+                else if(mode!=0 && (key=="yourControl"||key=="roomId"))
+                { if(!TypedValue(text,ref i,'s',1))return false; }
+                else if(mode!=0 && key=="controlEpoch")
+                { if(!TypedValue(text,ref i,'i',1))return false; }
+                else if(mode!=0 && key=="turnDeadline")
+                { if(!TypedValue(text,ref i,'n',1))return false; }
                 else if (!SkipValue(text, ref i, 1)) return false;
                 White(text, ref i);
                 if (i == text.Length) return false;
@@ -209,9 +242,57 @@ namespace Hokmnameh.Unity
                 if (next != ',') return false;
             }
             White(text, ref i);
-            if (i != text.Length || !hasType || !state || !hasVersion) return false;
+            if (i != text.Length || !hasVersion || (mode!=1&&(!hasType||!state))) return false;
+            if(mode!=0 && (!keys.Contains("room") || !keys.Contains(mode==1?"game":"state") ||
+                !keys.Contains("snapshotProof") || !keys.Contains("isYourTurn") || !keys.Contains("isYourCut") ||
+                !keys.Contains("yourControl") || !keys.Contains("controlEpoch") || !keys.Contains("turnDeadline") ||
+                (mode==2&&!keys.Contains("roomId")))) return false;
             version = seenVersion;
             return true;
+        }
+
+        private static bool RequiredObject(string text,ref int i,Dictionary<string,char> required,int depth)
+        {
+            if(depth>64||!Take(text,ref i,'{'))return false;
+            var keys=new HashSet<string>(StringComparer.Ordinal);
+            var folded=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            while(true)
+            {
+                White(text,ref i);
+                if(!Quoted(text,ref i,out var key,out var escaped)||escaped||!keys.Add(key)||!folded.Add(key))return false;
+                White(text,ref i);
+                if(!Take(text,ref i,':'))return false;
+                White(text,ref i);
+                if(required.TryGetValue(key,out var type))
+                { if(!TypedValue(text,ref i,type,depth+1))return false; }
+                else if(!SkipValue(text,ref i,depth+1))return false;
+                White(text,ref i);
+                if(Take(text,ref i,'}'))break;
+                if(!Take(text,ref i,','))return false;
+            }
+            foreach(var key in required.Keys)if(!keys.Contains(key))return false;
+            return true;
+        }
+
+        private static bool TypedValue(string text,ref int i,char type,int depth)
+        {
+            if(i>=text.Length||depth>64)return false;
+            char first=text[i];
+            if(type=='i')return ReadInteger(text,ref i,out _);
+            if(type=='s')return Quoted(text,ref i,out _,out _);
+            if(type=='n')return first=='n'?Literal(text,ref i,"null"):Quoted(text,ref i,out _,out _);
+            if(type=='b')return first=='t'?Literal(text,ref i,"true"):Literal(text,ref i,"false");
+            if(type=='a')return first=='['&&SkipValue(text,ref i,depth);
+            return false;
+        }
+
+        private static bool ReadInteger(string text,ref int i,out long value)
+        {
+            value=-1;int start=i;
+            Take(text,ref i,'-');
+            if(i==text.Length||!Digit(text[i]))return false;
+            if(text[i++]!='0')while(i<text.Length&&Digit(text[i]))i++;
+            return long.TryParse(text.Substring(start,i-start),NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out value);
         }
 
         private static bool Digit(char c) => c >= '0' && c <= '9';
@@ -266,7 +347,7 @@ namespace Hokmnameh.Unity
                 i++;
                 White(text, ref i);
                 if (Take(text, ref i, '}')) return true;
-                var keys = new HashSet<string>(StringComparer.Ordinal);
+                var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 while (true)
                 {
                     White(text, ref i);
@@ -419,8 +500,12 @@ namespace Hokmnameh.Unity
                             } while (!result.EndOfMessage);
                             if (result.MessageType == WebSocketMessageType.Close) break;
                             var text = StrictUtf8.GetString(message.ToArray());
-                            if (RealtimeEnvelope.TryStateVersion(text, out var version))
-                                _mailbox.Publish(epoch, text, version);
+                            if (RealtimeEnvelope.TryRoomStateVersion(text,true,out var version))
+                                _mailbox.Publish(epoch,text,version);
+                            else if (text != "{\"type\":\"pong\"}")
+                                // No invalid frame advances the mailbox cursor or leaves the
+                                // old connection's authority fresh. Reconnect and resync.
+                                throw new IOException("Unexpected realtime envelope");
                         }
                     }
                     finally

@@ -240,6 +240,8 @@ internal static class EndToEndQaScenarios
         {
             using var frame = JsonDocument.Parse(sockets[seat].Messages[^1]);
             var root = frame.RootElement;
+            Check(RealtimeEnvelope.TryRoomStateVersion(root.GetRawText(),true,out var actualPush) &&
+                actualPush==root.GetProperty("stateVersion").GetInt64(),"actual authority WS envelope shape");
             var game = root.GetProperty("state").Deserialize<GameSnapshot>(Wire);
             Check(game is not null && LanWire.IsPrivateRoundView(game, seat) &&
                 game.hand.Length == expectedHand && game.hand.All(distinct.Add), "Only one disjoint private hand per socket");
@@ -485,6 +487,8 @@ internal static class EndToEndQaScenarios
     private static SeatState Read(GameRoom room, Guid account)
     {
         var state = JsonSerializer.SerializeToElement(room.State(account), Wire);
+        Check(RealtimeEnvelope.TryRoomStateVersion(state.GetRawText(),false,out var actualHttp) &&
+            actualHttp==state.GetProperty("stateVersion").GetInt64(),"actual authority HTTP envelope shape");
         var game=state.GetProperty("game").Deserialize<GameSnapshot>(Wire) ??
             throw new InvalidOperationException("Expected a committed game state");
         Check(ValidOnlineProjection(state,room.SeatOf(account)!.Value,game),"actual authority private state projection");

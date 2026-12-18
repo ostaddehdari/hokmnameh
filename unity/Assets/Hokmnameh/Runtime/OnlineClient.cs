@@ -866,7 +866,7 @@ namespace Hokmnameh.Unity
             {
                 if (generation != _roomGeneration) return;
                 _commandPending = false;
-                if (!ApplyState(JsonUtility.FromJson<OnlineState>(data))) RecoverRoomCommand();
+                if (!TryReadHttpRoomState(data,out var incoming)||!ApplyState(incoming)) RecoverRoomCommand();
             }, null, () =>
             {
                 if (generation != _roomGeneration) return;
@@ -964,14 +964,15 @@ namespace Hokmnameh.Unity
                 {
                     try
                     {
-                        var push = JsonUtility.FromJson<OnlinePush>(json);
+                        var push = RealtimeEnvelope.TryRoomStateVersion(json,true,out var wireVersion)
+                            ? JsonUtility.FromJson<OnlinePush>(json) : null;
                         // HTTP can legitimately have advanced past a WS frame.
                         // Ignore stale/foreign-epoch messages without starving
                         // the authority lease and bounded refresh below.
                         if (epoch == _observedConnectionEpoch && epoch == CurrentConnectionEpoch &&
                             (push == null || push.stateVersion >= _lastAcceptedRoomVersion))
                         {
-                            if (push?.type == "state" && push.roomId == _roomId && push.room?.id == _roomId &&
+                            if (push?.type == "state" && push.stateVersion == wireVersion && push.roomId == _roomId && push.room?.id == _roomId &&
                                 ApplyState(new OnlineState {
                                     room = push.room, game = push.state, snapshotProof = push.snapshotProof,
                                     stateVersion = push.stateVersion, turnDeadline = push.turnDeadline,
@@ -1025,9 +1026,7 @@ namespace Hokmnameh.Unity
                     Refresh();
                     return;
                 }
-                OnlineState incoming;
-                try { incoming = JsonUtility.FromJson<OnlineState>(data); }
-                catch (ArgumentException) { InvalidateRoomSnapshotAuthority(); return; }
+                if (!TryReadHttpRoomState(data,out var incoming)) { InvalidateRoomSnapshotAuthority(); return; }
                 // A GET may return an older cursor than an already-applied WS.
                 // Do not let it settle a newer command or authority recovery.
                 if (incoming != null && incoming.stateVersion < _lastAcceptedRoomVersion) return;
@@ -1068,6 +1067,14 @@ namespace Hokmnameh.Unity
                         Status = "Room recovery paused: waiting for a current snapshot.";
                     }
                 }));
+        }
+        private static bool TryReadHttpRoomState(string data,out OnlineState incoming)
+        {
+            incoming=null;
+            if(!RealtimeEnvelope.TryRoomStateVersion(data,false,out var version))return false;
+            try { incoming=JsonUtility.FromJson<OnlineState>(data); }
+            catch (ArgumentException) { return false; }
+            return incoming!=null && incoming.stateVersion==version;
         }
         private static bool HasSignatureShape(string signature)
         {
