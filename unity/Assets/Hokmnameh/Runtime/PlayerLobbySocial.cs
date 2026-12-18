@@ -44,11 +44,13 @@ namespace Hokmnameh.Unity
         private string SocialSpeak(string value)=>_persian&&_socialFaNames.TryGetValue(value,out var translated)?translated:value;
         private void SocialAccessible(RectTransform control,string name,AccessibilityRole role,Action action=null)
         {
-            if(_socialAccessibility==null)return;
-            var node=_socialAccessibility.AddNode(SocialSpeak(name),null);node.role=role;
+            var hierarchy=_socialAccessibility;
+            if(hierarchy==null)return;
+            var node=hierarchy.AddNode(SocialSpeak(name),null);node.role=role;
             node.frameGetter=()=>
             {
-                if(control==null||!control.gameObject.activeInHierarchy)return Rect.zero;
+                if(!ReferenceEquals(hierarchy,_socialAccessibility)||_overlay!=LobbyOverlay.Social||
+                    control==null||!control.gameObject.activeInHierarchy)return Rect.zero;
                 control.GetWorldCorners(_socialCorners);
                 Vector2 min=RectTransformUtility.WorldToScreenPoint(null,_socialCorners[0]);
                 Vector2 max=RectTransformUtility.WorldToScreenPoint(null,_socialCorners[2]);
@@ -56,14 +58,23 @@ namespace Hokmnameh.Unity
             };
             if(action!=null)node.selected+=()=>
             {
-                if(_overlay!=LobbyOverlay.Social||control==null||!control.gameObject.activeInHierarchy)return false;
+                bool visible=control!=null&&control.gameObject.activeInHierarchy;
+                bool enabled=visible&&control.TryGetComponent<Selectable>(out var selectable)&&selectable.IsInteractable();
+                if(!LobbyPresentationPolicy.CanInvokeAccessibility(ReferenceEquals(hierarchy,_socialAccessibility),
+                    _overlay==LobbyOverlay.Social,visible,enabled,
+                    AssistiveSupport.isScreenReaderEnabled&&ReferenceEquals(AssistiveSupport.activeHierarchy,hierarchy)))return false;
                 action();return true;
             };
         }
         private void UpdateSocialAccessibility()
         {
-            if(_overlay==LobbyOverlay.Social&&_socialAccessibility!=null&&AssistiveSupport.isScreenReaderEnabled&&
-                AssistiveSupport.activeHierarchy!=_socialAccessibility)AssistiveSupport.activeHierarchy=_socialAccessibility;
+            if(_socialAccessibility==null)return;
+            bool visible=_overlay==LobbyOverlay.Social&&_socialRoot!=null&&_socialRoot.gameObject.activeInHierarchy;
+            if(visible&&AssistiveSupport.isScreenReaderEnabled)
+            {
+                if(AssistiveSupport.activeHierarchy!=_socialAccessibility)AssistiveSupport.activeHierarchy=_socialAccessibility;
+            }
+            else if(AssistiveSupport.activeHierarchy==_socialAccessibility)AssistiveSupport.activeHierarchy=null;
         }
         private void DestroySocialPanel()
         {
@@ -109,7 +120,7 @@ namespace Hokmnameh.Unity
             {
                 LoadSocialLabels();_socialAccessibility=new AccessibilityHierarchy();
                 _socialRoot=OverlayFrame("Social",_persian,out var pane);
-                var query=_socialQuery;var data=_socialData;var buttons=new List<Button>();
+                var query=_socialQuery;var data=_socialData;var buttons=new List<Button>();var hierarchy=_socialAccessibility;
                 void Line(string label,float x0,float y0,float x1,float y1,int size=22,string spoken=null)
                 {
                     // Place coordinates are mirrored consistently with Card.
@@ -118,7 +129,9 @@ namespace Hokmnameh.Unity
                 }
                 Button Act(string label,float x0,float y0,float x1,float y1,Action action,string spoken=null)
                 {
-                    Action guarded=()=>{if(_overlay==LobbyOverlay.Social&&ReferenceEquals(query,_socialQuery))action();};
+                    Action guarded=()=>{if(LobbyPresentationPolicy.CanInvokeModalAction(
+                        ReferenceEquals(hierarchy,_socialAccessibility),_overlay==LobbyOverlay.Social,
+                        pane!=null&&pane.gameObject.activeInHierarchy)&&ReferenceEquals(query,_socialQuery))action();};
                     var button=Card(pane,label,null,x0,y0,x1,y1,guarded);buttons.Add(button);
                     SocialAccessible((RectTransform)button.transform,spoken??label,AccessibilityRole.Button,guarded);
                     return button;
@@ -198,9 +211,9 @@ namespace Hokmnameh.Unity
                     {
                         int index=i;float left=.04f+i*.31f;
                         Act(scopes[i],left,.743f,left+.30f,.827f,()=>{_socialScope=(SocialLeaderboardPresentation.Scope)index;
-                            SelectSocial(SocialPlayerQuery.Rankings(_socialScope,_socialMetric));},SocialSpeak(scopes[i])+(i==(int)_socialScope?" (selected)":""));
+                            SelectSocial(SocialPlayerQuery.Rankings(_socialScope,_socialMetric));},SocialSpeak(scopes[i])+(i==(int)_socialScope?(_persian?"، انتخاب شده":" (selected)"):""));
                         Act(metrics[i],left,.646f,left+.30f,.73f,()=>{_socialMetric=(SocialLeaderboardPresentation.Metric)index;
-                            SelectSocial(SocialPlayerQuery.Rankings(_socialScope,_socialMetric));},SocialSpeak(metrics[i])+(i==(int)_socialMetric?" (selected)":""));
+                            SelectSocial(SocialPlayerQuery.Rankings(_socialScope,_socialMetric));},SocialSpeak(metrics[i])+(i==(int)_socialMetric?(_persian?"، انتخاب شده":" (selected)"):""));
                     }
                     Line(scopes[(int)_socialScope],.06f,.586f,.39f,.637f,20);
                     Line(metrics[(int)_socialMetric],.40f,.586f,.72f,.637f,20);

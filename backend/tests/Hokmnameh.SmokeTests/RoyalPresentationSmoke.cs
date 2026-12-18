@@ -23,7 +23,7 @@ internal static class RoyalPresentationSmoke
         foreach(bool enabled in new[]{false,true})
         foreach(bool assistive in new[]{false,true})
         {
-            assert(RoyalPanelInputPolicy.CanInvoke(scope,modal,visible,enabled,assistive)==
+            assert(LobbyPresentationPolicy.CanInvokeAccessibility(scope,modal,visible,enabled,assistive)==
                 (scope&&modal&&visible&&enabled&&assistive),"stale/hidden/disabled native accessibility action denied");
             accessCases++;
         }

@@ -54,6 +54,19 @@ internal static class UiDesignSystemSmoke
         assert(LobbyPresentationPolicy.KeepSelection(false, false, false, true), "non-modal respects other scene focus");
         assert(!LobbyPresentationPolicy.KeepSelection(false, true, false, false), "non-modal replaces disabled lobby selection");
 
+        foreach(bool current in new[]{false,true})
+        foreach(bool modal in new[]{false,true})
+        foreach(bool controlVisible in new[]{false,true})
+        {
+            assert(LobbyPresentationPolicy.CanInvokeModalAction(current,modal,controlVisible)==(current&&modal&&controlVisible),
+                "retired social/royal modal route cannot dispatch clicks even with unchanged query");
+            foreach(bool interactable in new[]{false,true})
+            foreach(bool reader in new[]{false,true})
+                assert(LobbyPresentationPolicy.CanInvokeAccessibility(current,modal,controlVisible,interactable,reader)==
+                    (current&&modal&&controlVisible&&interactable&&reader),"native action fenced on panel lifecycle, disabled control and reader");
+        }
+        Console.WriteLine("PASS: S09-W01-T03 shared modal accessibility and delayed input fences, 40 boundary cases");
+
         var state = new LobbySafeAreaState();
         assert(state.Refresh(360, 800, 0, 24, 360, 752, out var first, out var visible)
             && visible && first.Bottom == 24 && first.Top == 776, "first safe-area appears");
