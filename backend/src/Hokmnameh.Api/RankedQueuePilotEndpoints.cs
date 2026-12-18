@@ -73,6 +73,7 @@ internal static class RankedQueuePilotEndpoints
         routes.MapDelete("/tickets/{ticketId:guid}",(Guid ticketId,HttpContext http,AuthService auth,CancellationToken ct)=>
             Run(http,auth,ct,async actor=>await queue.CancelQueuedAsync(actor,ticketId,ct)?
                 Results.NoContent():Results.NotFound()));
+        RankedDuoPilotEndpoints.Map(routes,app,queue,authority,Now,Run);
         return true;
     }
 

@@ -34,7 +34,7 @@ internal static class RankedQueuePilotHttpSmoke
             var b=WebApplication.CreateBuilder(new WebApplicationOptions{EnvironmentName=env});
             b.Logging.ClearProviders();b.WebHost.UseUrls("http://127.0.0.1:0");
             b.Configuration.AddInMemoryCollection(new Dictionary<string,string?>{
-                ["ConnectionStrings:Postgres"]=cs,["Hokm:Ranked:DevelopmentQueueEnabled"]=enabled.ToString()});
+                ["ConnectionStrings:Postgres"]=cs,["Hokm:Ranked:DevelopmentQueueEnabled"]=enabled.ToString(),["Hokm:Ranked:DevelopmentInviteSeconds"]="120"});
             b.Services.AddSingleton<AuthService>();b.Services.AddSingleton<TimeProvider>(clock);
             if(authorized)b.Services.AddSingleton<IRankedQueuePilotAuthority>(authority);
             b.Services.AddRateLimiter(o=>o.AddFixedWindowLimiter("authenticated-command",l=>
@@ -114,6 +114,25 @@ internal static class RankedQueuePilotHttpSmoke
                 (await Send("/tickets/"+tickets[0].TicketId,HttpMethod.Delete,people[0])).Code==204,"owner-only cancellation");
             var queue=new PostgresRankedQueueStore(cs);
             foreach(var t in tickets.Skip(1))await queue.CancelQueuedAsync(t.FirstAccountId,t.TicketId,ct);
+            Guid partyId=Guid.NewGuid(),inviteId=Guid.NewGuid(),duoTicket=Guid.NewGuid();string partyPath="/party/"+partyId;
+            assert((await Send("/party",HttpMethod.Post,people[0],new{partyId})).Code==200&&
+                (await Send(partyPath,HttpMethod.Get,people[2])).Code==404,"private Duo party scoped to members");
+            assert((await Send(partyPath+"/change",HttpMethod.Post,people[0],new{expectedVersion=1,operation="invite",invitee=people[1].AccountId,inviteId})).Code==200&&
+                (await Send(partyPath+"/change",HttpMethod.Post,people[2],new{expectedVersion=2,operation="accept",inviteId})).Code==404&&
+                (await Send(partyPath+"/change",HttpMethod.Post,people[1],new{expectedVersion=2,operation="accept",inviteId})).Code==200,"only addressed authenticated player accepts private invitation");
+            assert((await Send(partyPath+"/change",HttpMethod.Post,people[0],new{expectedVersion=3,operation="invite",invitee=people[2].AccountId,inviteId=Guid.NewGuid()})).Code==409,
+                "Duo cannot add third member");
+            assert((await Send(partyPath+"/queue",HttpMethod.Post,people[1],new{expectedVersion=3,ticketId=duoTicket})).Code==404&&
+                (await Send(partyPath+"/queue",HttpMethod.Post,people[0],new{expectedVersion=3,ticketId=duoTicket})).Code==200,
+                "leader queues intact authenticated Duo using two trusted proofs");
+            var duoOwn=await Send("/own",HttpMethod.Get,people[1]);
+            assert(duoOwn.Data!.Value.GetProperty("ticketId").GetGuid()==duoTicket&&duoOwn.Data.Value.GetProperty("partySize").GetInt32()==2,
+                "partner sees same intact queue ticket");
+            assert((await Send(partyPath+"/change",HttpMethod.Post,people[1],new{expectedVersion=3,operation="leave"})).Code==200&&
+                (await Send("/own",HttpMethod.Get,people[0])).Data!.Value.GetProperty("state").GetString()=="idle"&&
+                (await Send("/own",HttpMethod.Get,people[1])).Data!.Value.GetProperty("state").GetString()=="idle",
+                "party leave cancels shared queue ticket, never silently creates Solo");
+            Console.WriteLine("PASS: S07-W04-T02 private authenticated Duo party pilot");
             Console.WriteLine("PASS: S07-W04-T03 / S07-W06-T02 real loopback authenticated queue/Ready, visible reason, no peer data or ghost match");
         }
         finally{await host.StopAsync(CancellationToken.None);}
