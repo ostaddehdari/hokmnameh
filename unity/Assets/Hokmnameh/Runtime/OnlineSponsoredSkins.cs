@@ -86,7 +86,14 @@ namespace Hokmnameh.Unity
                 while(!transfer.isDone)
                 {
                     if(!_sponsorFence.Accept(ticket,true)||!CurrentSponsorMatch(generation,identity,out var active)||active!=match||catalog!=_sponsorCatalog)
-                    {request.Abort();yield break;}
+                    {
+                        request.Abort();
+                        // Authority may disappear and return between paint
+                        // events. Release only this request's pending latch;
+                        // an older coroutine cannot cancel a newer ticket.
+                        if(_sponsorFence.Accept(ticket,true))InvalidateSponsorAuthority();
+                        yield break;
+                    }
                     yield return null;
                 }
                 if (_stopped || !_sponsorFence.Accept(ticket, true) || generation != _sponsorRoomGeneration || identity != _sponsorIdentity ||

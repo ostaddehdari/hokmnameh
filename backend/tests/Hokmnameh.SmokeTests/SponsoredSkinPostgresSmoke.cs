@@ -68,6 +68,14 @@ internal static class SponsoredSkinPostgresSmoke
             assert(!Hokmnameh.Unity.RealtimeEnvelope.TrySponsorSkinJson(RenderSlots(bad)),"missing/ambiguous/unknown sponsor fields rejected");
         assert(Hokmnameh.Unity.RealtimeEnvelope.TrySponsorSkinJson(RenderSlots("[]")),"empty eligible slots valid");
         Console.WriteLine("PASS: S10-W02-T02 actual isolated sponsor wire rejects missing default seat, duplicate fields and remote metadata");
+        var readFence=new Hokmnameh.Unity.RoomProjectionFence();
+        long abandoned=readFence.Generation;
+        assert(readFence.Accept(abandoned,true),"current sponsor abort may release its own pending state");
+        readFence.Invalidate();
+        long replacement=readFence.Generation;
+        assert(!readFence.Accept(abandoned,true)&&readFence.Accept(replacement,true),
+            "old sponsor coroutine cannot release replacement pending read");
+        Console.WriteLine("PASS: S10-W02-T02 sponsor read abort generation separation");
         var wire=System.Text.Json.JsonSerializer.Deserialize<Hokmnameh.Unity.SponsorView>(rawSponsor,jsonOptions);
         assert(wire is not null&&wire.ValidFor(free)&&!wire.ValidFor(full)&&wire.slots.Select(x=>x.seat).SequenceEqual(new[]{0,2,3})&&
             wire.slots.All(x=>x.skinId==approved.SkinId),"S10-W02-T02 actual isolated server projection maps to Unity wire with personal-skin precedence");

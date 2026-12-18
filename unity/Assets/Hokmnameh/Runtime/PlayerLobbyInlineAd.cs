@@ -61,14 +61,14 @@ namespace Hokmnameh.Unity
             if(epoch!=Guid.Empty)ActiveInlineSlot.SetContext(InlineAdSlotView.Surface.Lobby,null,false);
         }
         // ONLY for a future authorized creative delivery bridge. The bridge
-        // must capture before requesting and verify creative/authorization/consent
+        // must capture a single-use ticket before requesting and verify creative/authorization/consent
         // against its authoritative response. Nothing calls these in distribution.
         internal Guid CaptureInlinePlacementEpoch()=>InlineSafe()&&_inlineAccountScope!=Guid.Empty?
-            _inlineRoute.Capture(Time.realtimeSinceStartupAsDouble):Guid.Empty;
-        internal bool PresentInlinePlacement(Guid epoch,Texture approvedCreative,TimeSpan validity)
+            _inlineRoute.Issue(Time.realtimeSinceStartupAsDouble):Guid.Empty;
+        internal bool PresentInlinePlacement(Guid ticket,Texture approvedCreative,TimeSpan validity)
         {
             if(!InlineSafe()||_inlineAccountScope==Guid.Empty||
-                !_inlineRoute.Allows(epoch,Time.realtimeSinceStartupAsDouble))return false;
+                !_inlineRoute.TryConsume(ticket,Time.realtimeSinceStartupAsDouble))return false;
             return ActiveInlineSlot.Present(InlineAdSlotView.Surface.Lobby,null,approvedCreative,validity);
         }
 

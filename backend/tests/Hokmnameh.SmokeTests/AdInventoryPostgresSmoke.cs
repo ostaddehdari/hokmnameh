@@ -49,6 +49,22 @@ internal static class AdInventoryPostgresSmoke
         assert(back!=changed&&!route.Allows(changed,2.9),"return home requires new capture");
         assert(route.Observe(routeOtherSession,true,true,2.8)==Guid.Empty,"clock rollback clears route");
         route.Reset();assert(route.Capture(3)==Guid.Empty,"synchronous hide clears navigation");
+        route.Observe(routeSession,true,false,4);
+        var firstTicket=route.Issue(4);
+        var secondTicket=route.Issue(4.01);
+        assert(firstTicket!=Guid.Empty&&secondTicket!=Guid.Empty&&firstTicket!=secondTicket&&
+            !route.TryConsume(firstTicket,4.02)&&route.TryConsume(secondTicket,4.02)&&
+            !route.TryConsume(secondTicket,4.03),"same-route late and duplicate creative replies denied");
+        var oldTicket=route.Issue(4.04);
+        route.Observe(routeSession,true,true,4.05);
+        assert(!route.TryConsume(oldTicket,4.05),"route rotation discards delivery ticket");
+        var expiredTicket=route.Issue(4.06);
+        assert(!route.TryConsume(expiredTicket,4.31)&&!route.TryConsume(expiredTicket,4.07),
+            "expired delivery ticket consumed even upon refusal");
+        route.Observe(routeSession,true,true,4.4);
+        var hiddenTicket=route.Issue(4.41);route.Reset();
+        assert(!route.TryConsume(hiddenTicket,4.42)&&route.Issue(4.42)==Guid.Empty,"hide prevents delivery and new ticket");
+        Console.WriteLine("PASS: S10-W01-T03 one-shot newest creative ticket and route invalidation");
         assert(Hokmnameh.Unity.LobbyInlineAdRoute.Fits(144,72)&&
             !Hokmnameh.Unity.LobbyInlineAdRoute.Fits(143,72)&&
             !Hokmnameh.Unity.LobbyInlineAdRoute.Fits(144,double.NaN),"small or invalid reserved geometry fails closed");
