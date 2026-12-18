@@ -49,6 +49,21 @@ internal static class RankedSkillShadowReplay
         // A single evidence ID cannot be both an outcome approval and an
         // independent review in this batch (including across different matches).
         if(approvals.Overlaps(reviews))return null;
+        // No authoritative order exists between equal-start receipts sharing
+        // an account: GUID ordering must not choose one for calibration.
+        var structurallyValid=new HashSet<Guid>();
+        var starts=new Dictionary<(Guid Account,DateTimeOffset Start),int>();
+        foreach(var obs in observations)
+        {
+            var r=obs.Receipt.Result;
+            if(!ValidTerminal(obs.Receipt))continue;
+            structurallyValid.Add(r.MatchId);
+            foreach(var seat in r.Seats)
+            {
+                var key=(seat.AccountId,r.StartedAt);
+                starts[key]=starts.GetValueOrDefault(key)+1;
+            }
+        }
         var model=new RankedSkillQuality(policy.Version,policy.PerformanceScale,policy.UncertaintyMultiplier);
         // Keep observed authority intervals separately from applied rating
         // timestamps. Held/excluded terminal receipts must not silently open
@@ -59,18 +74,13 @@ internal static class RankedSkillShadowReplay
         {
             var receipt=obs.Receipt;var r=receipt.Result;
             RankedSkillShadowMatch No(RankedSkillShadowDisposition state)=>new(r.MatchId,r.ResultId,state,null,null,[]);
-            if(r.Mode!=RoyalMatchMode.Ranked||r.Status!=RoyalAdjudicationStatus.Final||
-                r.StartedAt==default||r.StartedAt.Offset!=TimeSpan.Zero||r.AdjudicatedAt.Offset!=TimeSpan.Zero||
-                r.AdjudicatedAt<=r.StartedAt||r.WinningTeam is not (0 or 1)||r.Seats==null||r.Seats.Count!=4||
-                receipt.AuditSequence<=0||receipt.AuditChecksum is not {Length:64} checksum||!checksum.All(Uri.IsHexDigit)||
-                string.IsNullOrWhiteSpace(receipt.ParticipationPolicy)||receipt.ParticipationPolicy.Length>128||
-                r.Seats.Any(s=>s==null||s.AccountId==Guid.Empty||s.Team is not (0 or 1))||
-                r.Seats.Select(s=>s.AccountId).Distinct().Count()!=4||r.Seats.Count(s=>s.Team==0)!=2)
+            if(!structurallyValid.Contains(r.MatchId))
             {rows.Add(No(RankedSkillShadowDisposition.InvalidInput));excluded++;continue;}
             // The interval is conservatively start -> adjudication (not a
             // claim of physical match duration). Even a valid terminal receipt
             // that cannot change skill still occupies this evidence interval.
-            bool overlaps=r.Seats.Any(s=>observedUntil.TryGetValue(s.AccountId,out var end)&&end>r.StartedAt);
+            bool overlaps=r.Seats.Any(s=>starts[(s.AccountId,r.StartedAt)]>1||
+                observedUntil.TryGetValue(s.AccountId,out var end)&&end>r.StartedAt);
             foreach(var s in r.Seats)
                 if(!observedUntil.TryGetValue(s.AccountId,out var end)||r.AdjudicatedAt>end)
                     observedUntil[s.AccountId]=r.AdjudicatedAt;
@@ -99,5 +109,16 @@ internal static class RankedSkillShadowReplay
         return new(policy.Version,rows.AsReadOnly(),observations.Count,applied,held,excluded,
             applied==0?null:squared/applied,new System.Collections.ObjectModel.ReadOnlyDictionary<Guid,RankedSkill>(
                 current.ToDictionary(x=>x.Key,x=>x.Value.Skill)));
+    }
+    private static bool ValidTerminal(RankedMatchAdjudicated receipt)
+    {
+        var r=receipt.Result;
+        return !(r.Mode!=RoyalMatchMode.Ranked||r.Status!=RoyalAdjudicationStatus.Final||
+                r.StartedAt==default||r.StartedAt.Offset!=TimeSpan.Zero||r.AdjudicatedAt.Offset!=TimeSpan.Zero||
+                r.AdjudicatedAt<=r.StartedAt||r.WinningTeam is not (0 or 1)||r.Seats==null||r.Seats.Count!=4||
+                receipt.AuditSequence<=0||receipt.AuditChecksum is not {Length:64} checksum||!checksum.All(Uri.IsHexDigit)||
+                string.IsNullOrWhiteSpace(receipt.ParticipationPolicy)||receipt.ParticipationPolicy.Length>128||
+                r.Seats.Any(s=>s==null||s.AccountId==Guid.Empty||s.Team is not (0 or 1))||
+                r.Seats.Select(s=>s.AccountId).Distinct().Count()!=4||r.Seats.Count(s=>s.Team==0)!=2);
     }
 }
