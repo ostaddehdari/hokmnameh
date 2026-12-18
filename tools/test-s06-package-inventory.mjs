@@ -71,6 +71,7 @@ try{
     const result=spawnSync(process.execPath,['tools/verify-s06-package-inventory.mjs',project,receiptPath],{encoding:'utf8'});
     const valid=expected==='PACKAGE_INVENTORY_SHAPE_VALID'?
       result.status===0&&JSON.parse(result.stdout).result===expected&&
+        JSON.parse(result.stdout).fullRegisteredMetadataObserved===false&&JSON.parse(result.stdout).registeredGraph===null&&
         JSON.parse(result.stdout).recordedGraph.requiresIndependentResolutionReview===true&&
         JSON.parse(result.stdout).recordedGraph.recordedNodes===Object.keys(l.dependencies).length&&
         (!l.dependencies[bridge]||JSON.parse(result.stdout).recordedGraph.versionDifferences.some(x=>
@@ -79,6 +80,44 @@ try{
     if(!valid)throw Error('synthetic package inventory unexpected: '+expected+' '+result.stderr);
     console.log('PASS: synthetic package inventory '+expected);
   }
+  // V2 reports every actual registered package and exact declared edges.
+  // V1 remains valid as a recorded-only receipt and never reports this coverage.
+  const v2cases=[
+    ['PACKAGE_INVENTORY_SHAPE_VALID',()=>{}],
+    ['PACKAGE_INVENTORY_SHAPE_VALID',(_r,l)=>l.dependencies[core]={version:'file:'+core,depth:0,source:'embedded',dependencies:{}}],
+    ['registered-core',r=>r.coreManifestSha256='0'.repeat(64)],
+    ['registered-graph',r=>r.registeredPackages.pop()],
+    ['registered-graph',r=>r.registeredPackages[2]=structuredClone(r.registeredPackages[1])],
+    ['registered-graph',r=>r.registeredPackages[2].name='com.unity.unreviewed'],
+    ['registered-version-source',r=>r.registeredPackages.find(p=>p.name===core).version='0.2.0'],
+    ['registered-version-source',r=>r.registeredPackages.find(p=>p.name===bridge).source='Git'],
+    ['registered-version-source',r=>r.registeredPackages.find(p=>p.name===bridge).version='2.1.0'],
+    ['registered-edges',r=>r.registeredPackages.find(p=>p.name===bridge).dependencies=[]],
+    ['registered-edges',r=>r.registeredPackages.find(p=>p.name===addr).dependencies[0].version='2.2.0'],
+    ['registered-edges',r=>r.registeredPackages.find(p=>p.name===addr).dependencies[0].name='com.unity.unknown'],
+    ['registered-edges',r=>r.registeredPackages.find(p=>p.name===ui).dependencies.push({name:module,version:'1.0.0'})],
+    ['inventory-shape',r=>delete r.registeredPackages]
+  ];
+  for(const [expected,edit] of v2cases){
+    const m=structuredClone(baseManifest),l=structuredClone(baseLock),r=structuredClone(baseReceipt);
+    wire(m,l);r.schemaVersion='hokmnameh-s06-package-inventory-v2';
+    r.coreManifestSha256=hash(JSON.stringify({name:core,version:'0.1.0'}));
+    r.registeredPackages=Object.entries(l.dependencies).map(([name,e])=>({name,version:e.version,source:e.source==='registry'?'Registry':'BuiltIn',
+      dependencies:Object.entries(e.dependencies).map(([name,version])=>({name,version}))}));
+    r.registeredPackages.push({name:core,version:'0.1.0',source:'Embedded',dependencies:[]});
+    edit(r,l);
+    const mb=JSON.stringify(m),lb=JSON.stringify(l);r.manifestSha256=hash(mb);r.lockSha256=hash(lb);
+    writeFileSync(manifestPath,mb);writeFileSync(lockPath,lb);writeFileSync(receiptPath,JSON.stringify(r));
+    const result=spawnSync(process.execPath,['tools/verify-s06-package-inventory.mjs',project,receiptPath],{encoding:'utf8'});
+    const valid=expected==='PACKAGE_INVENTORY_SHAPE_VALID'?
+      result.status===0&&JSON.parse(result.stdout).fullRegisteredMetadataObserved===true&&
+      JSON.parse(result.stdout).registeredGraph.registeredMetadataMatchesRecordedGraph===true&&
+      JSON.parse(result.stdout).registeredGraph.observedPackages===6&&JSON.parse(result.stdout).registeredGraph.observedEdges===3:
+      result.status===1&&result.stderr.trim()==='BLOCKED '+expected;
+    if(!valid)throw Error('synthetic registered graph unexpected: '+expected+' '+result.stderr+' '+result.stdout);
+    console.log('PASS: synthetic registered graph '+expected);
+  }
+  console.log('PASS: S06-W01-T01 full registered package metadata and embedded manifest binding; synthetic only');
   rmSync(lockPath);
   const missing=spawnSync(process.execPath,['tools/verify-s06-package-inventory.mjs',project,receiptPath],{encoding:'utf8'});
   if(missing.status!==1||missing.stderr.trim()!=='BLOCKED lock-file')throw Error('missing lock not blocked');

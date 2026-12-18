@@ -119,7 +119,45 @@ function auditGraph(project,direct,locked){
   return {recordedNodes:names.length,recordedEdges:edgeCount,embeddedCoreInLock:Object.hasOwn(locked,core),
     versionDifferences:differences,requiresIndependentResolutionReview:true};
 }
-const reasons=new Set(['usage','manifest-file','lock-file','project-version','inventory-file','manifest-json','lock-json','inventory-json','inventory-shape','inventory-binding','manifest-source','manifest-dependencies','lock-dependencies','package-resolution','registered-package','type-availability','graph-limit','graph-manifest-source','graph-direct','graph-entry','graph-embedded','graph-source','graph-dependency','graph-version-conflict','graph-unreachable','graph-depth','graph-cycle']);
+// Version 2 additionally reconciles the entire registered metadata snapshot.
+function registeredGraph(project,locked,receipt,targetsObserved){
+  const folder=join(project,'Packages',core),path=join(folder,'package.json');
+  let file,embedded;
+  try{
+    ok(lstatSync(folder).isDirectory()&&lstatSync(path).isFile(),'registered-core');
+    file=bytes(path,'registered-core');embedded=json(file,'registered-core');
+  }catch{throw Error('registered-core')}
+  ok(object(embedded)&&embedded.name===core&&version(embedded.version)&&
+    (!Object.hasOwn(embedded,'dependencies')||(object(embedded.dependencies)&&Object.keys(embedded.dependencies).length===0))&&
+    receipt.coreManifestSha256===digest(file),'registered-core');
+  const expected=new Set([...Object.keys(locked),core]);
+  const observed=new Set();let observedEdges=0;
+  ok(Array.isArray(receipt.registeredPackages)&&receipt.registeredPackages.length<=513&&
+    receipt.registeredPackages.length===expected.size,'registered-graph');
+  for(const entry of receipt.registeredPackages){
+    ok(shape(entry,['name','version','source','dependencies'])&&expected.has(entry.name)&&
+      !observed.has(entry.name)&&version(entry.version)&&Array.isArray(entry.dependencies),'registered-graph');
+    observed.add(entry.name);
+    const lockEntry=locked[entry.name],isCore=entry.name===core;
+    ok(isCore?entry.source==='Embedded'&&entry.version===embedded.version:
+      entry.version===lockEntry.version&&entry.source===(lockEntry.source==='registry'?'Registry':'BuiltIn'),
+      'registered-version-source');
+    const deps=isCore?{}:lockEntry.dependencies;
+    ok(entry.dependencies.length===Object.keys(deps).length,'registered-edges');
+    const seen=new Set();
+    for(const edge of entry.dependencies){
+      ok(++observedEdges<=4096&&shape(edge,['name','version'])&&typeof edge.name==='string'&&
+        Object.hasOwn(deps,edge.name)&&edge.version===deps[edge.name]&&!seen.has(edge.name),'registered-edges');
+      seen.add(edge.name);
+    }
+    const target=targetsObserved.get(entry.name);
+    if(target)ok(target.version===entry.version&&target.source===entry.source,'registered-target-mismatch');
+  }
+  ok(observed.size===expected.size,'registered-graph');
+  return {observedPackages:observed.size,observedEdges,embeddedCoreManifestSha256:receipt.coreManifestSha256,
+    registeredMetadataMatchesRecordedGraph:true,requiresIndependentResolutionReview:true};
+}
+const reasons=new Set(['usage','manifest-file','lock-file','project-version','inventory-file','manifest-json','lock-json','inventory-json','inventory-shape','inventory-binding','manifest-source','manifest-dependencies','lock-dependencies','package-resolution','registered-package','type-availability','graph-limit','graph-manifest-source','graph-direct','graph-entry','graph-embedded','graph-source','graph-dependency','graph-version-conflict','graph-unreachable','graph-depth','graph-cycle','registered-core','registered-graph','registered-version-source','registered-edges','registered-target-mismatch']);
 try{
   const args=process.argv.slice(2);
   ok(args.length===2,'usage');
@@ -132,8 +170,12 @@ try{
   const editor=versionLines[0].slice('m_EditorVersion: '.length);
   const manifest=json(manifestBytes,'manifest-json'),lock=json(lockBytes,'lock-json');
   const receipt=json(bytes(receiptPath,'inventory-file'),'inventory-json');
-  ok(shape(receipt,['schemaVersion','editorVersion','observedAtUtc','manifestSha256','lockSha256','uiType','tmpType','addressablesType','packages'])&&
-      receipt.schemaVersion==='hokmnameh-s06-package-inventory-v1'&&currentStamp(receipt.observedAtUtc)&&
+  const v2=receipt?.schemaVersion==='hokmnameh-s06-package-inventory-v2';
+  const fields=['schemaVersion','editorVersion','observedAtUtc','manifestSha256','lockSha256','uiType','tmpType','addressablesType','packages'];
+  if(v2)fields.push('coreManifestSha256','registeredPackages');
+  ok(shape(receipt,fields)&&
+      (v2||receipt.schemaVersion==='hokmnameh-s06-package-inventory-v1')&&currentStamp(receipt.observedAtUtc)&&
+      (!v2||(typeof receipt.coreManifestSha256==='string'&&hex.test(receipt.coreManifestSha256)))&&
       typeof receipt.uiType==='boolean'&&typeof receipt.tmpType==='boolean'&&typeof receipt.addressablesType==='boolean'&&
       typeof receipt.manifestSha256==='string'&&hex.test(receipt.manifestSha256)&&typeof receipt.lockSha256==='string'&&hex.test(receipt.lockSha256)&&
       Array.isArray(receipt.packages)&&receipt.packages.length>=2&&receipt.packages.length<=3,'inventory-shape');
@@ -164,8 +206,10 @@ try{
   }
   ok(receipt.uiType&&receipt.tmpType&&receipt.addressablesType,'type-availability');
   const graph=auditGraph(project,manifest.dependencies,lock.dependencies);
+  const observed=v2?registeredGraph(project,lock.dependencies,receipt,packages):null;
   process.stdout.write(JSON.stringify({result:'PACKAGE_INVENTORY_SHAPE_VALID',scope:'package-inventory-only',editorVersion:editor,
-    manifestSha256:receipt.manifestSha256,lockSha256:receipt.lockSha256,packages:receipt.packages,recordedGraph:graph})+'\n');
+    manifestSha256:receipt.manifestSha256,lockSha256:receipt.lockSha256,packages:receipt.packages,recordedGraph:graph,
+    registeredGraph:observed,fullRegisteredMetadataObserved:v2})+'\n');
 }catch(e){
   process.stderr.write('BLOCKED '+(reasons.has(e?.message)?e.message:'unreadable-input')+'\n');
   process.exitCode=1;
