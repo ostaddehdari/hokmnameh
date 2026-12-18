@@ -1,0 +1,60 @@
+using System;
+using UnityEngine;
+
+namespace Hokmnameh.Unity
+{
+    public sealed partial class Launcher
+    {
+        private readonly LobbyAccountTracker _lobbySnapshotTracker=new LobbyAccountTracker();
+        private OnlineClient _lobbySnapshotClient;
+        private string _lobbySnapshotAccount="",_lobbySnapshotEndpoint="",_lobbySnapshotBearer="";
+        private double _lobbySnapshotNext;
+        private LobbyAccountSample _shownLobbySnapshot;
+
+        private void SyncLobbySnapshot(bool visible)
+        {
+            string endpoint=_onlineUrl.TrimEnd('/');
+            double now=Time.realtimeSinceStartupAsDouble;
+            if(!visible||!DevPhoneEndpointGuard.IsLocalDevelopmentUrl(endpoint)||
+                !_onlineSession.TryRestore(endpoint,out var account,out var bearer,out _)||
+                !Guid.TryParse(account,out var actor)||actor==Guid.Empty)
+            { ClearLobbySnapshot();return; }
+            if(endpoint!=_lobbySnapshotEndpoint||account!=_lobbySnapshotAccount||bearer!=_lobbySnapshotBearer)
+            {
+                ClearLobbySnapshot();_lobbySnapshotEndpoint=endpoint;_lobbySnapshotAccount=account;_lobbySnapshotBearer=bearer;
+            }
+            ShowLobbySnapshot(_lobbySnapshotTracker.Current(now));
+            if(_lobbySnapshotClient!=null||now<_lobbySnapshotNext)return;
+            _lobbySnapshotNext=now+30;
+            int generation=_lobbySnapshotTracker.Begin(actor,now);
+            var reader=new OnlineClient(this,endpoint,_onlineSession);
+            _lobbySnapshotClient=reader;
+            bool Current()=>_lobbySnapshotClient==reader&&LobbyVisible&&_onlineUrl.TrimEnd('/')==endpoint&&
+                _onlineSession.TryRestore(endpoint,out var currentAccount,out var currentBearer,out _)&&
+                currentAccount==account&&currentBearer==bearer;
+            bool started=reader.ReadLobbyAccountSnapshot(sample=>
+            {
+                if(!Current())return;
+                double arrived=Time.realtimeSinceStartupAsDouble;
+                if(!_lobbySnapshotTracker.Accept(generation,sample,arrived))_lobbySnapshotTracker.Reset();
+                ShowLobbySnapshot(_lobbySnapshotTracker.Current(arrived));
+                _lobbySnapshotClient=null;reader.Stop();
+            },Current);
+            if(!started){_lobbySnapshotClient=null;reader.Stop();}
+        }
+
+        private void ShowLobbySnapshot(LobbyAccountSample sample)
+        {
+            if(ReferenceEquals(_shownLobbySnapshot,sample))return;
+            _shownLobbySnapshot=sample;_lobby?.SetAccountSnapshot(sample);
+        }
+
+        private void ClearLobbySnapshot()
+        {
+            if(_lobbySnapshotClient==null&&_lobbySnapshotEndpoint.Length==0&&_shownLobbySnapshot==null)return;
+            var previous=_lobbySnapshotClient;_lobbySnapshotClient=null;previous?.Stop();
+            _lobbySnapshotTracker.Reset();_lobbySnapshotEndpoint=_lobbySnapshotAccount=_lobbySnapshotBearer="";
+            _lobbySnapshotNext=0;ShowLobbySnapshot(null);
+        }
+    }
+}
