@@ -4,11 +4,11 @@ namespace Hokmnameh.Unity
     // Public nonsecret metadata. Only the selected endpoint is bundled; no
     // signing credentials, reviewer receipts, secondary host or environment variables.
 #pragma warning disable CS0649, CS8618, CS8632
-    [Serializable] internal sealed class AndroidCandidateBinding
+    [Serializable] public sealed class AndroidCandidateBinding
     {
         public string schemaVersion, channel, api, candidateCommit;
         internal const string Schema="hokmnameh-android-candidate-v1";
-        internal bool Valid()=>schemaVersion==Schema&&(channel=="staging"||channel=="production")&&
+        public bool Valid()=>schemaVersion==Schema&&(channel=="staging"||channel=="production")&&
             ValidCommit(candidateCommit)&&TryEndpoint(api,out string canonical)&&api==canonical;
         internal static bool ValidCommit(string value)
         {
@@ -35,7 +35,7 @@ namespace Hokmnameh.Unity
             if(value!=canonical&&value!=canonical+"/"){canonical="";return false;}
             return true;
         }
-        internal static bool TryCreate(string channel,string staging,string production,string candidate,string commit,
+        public static bool TryCreate(string channel,string staging,string production,string candidate,string commit,
             out AndroidCandidateBinding? binding)
         {
             binding=null;
@@ -45,7 +45,7 @@ namespace Hokmnameh.Unity
                 selected!=(channel=="staging"?stage:prod))return false;
             binding=new AndroidCandidateBinding{schemaVersion=Schema,channel=channel,api=selected,candidateCommit=commit};return true;
         }
-        internal bool SameAs(AndroidCandidateBinding? other)=>Valid()&&other!=null&&other.Valid()&&
+        public bool SameAs(AndroidCandidateBinding? other)=>Valid()&&other!=null&&other.Valid()&&
             schemaVersion==other.schemaVersion&&channel==other.channel&&api==other.api&&candidateCommit==other.candidateCommit;
         internal bool Allows(string endpoint)=>Valid()&&TryEndpoint(endpoint,out var normalized)&&normalized==api;
     }

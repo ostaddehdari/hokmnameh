@@ -156,7 +156,7 @@ public sealed class HokmnamehAndroidBindingBuildGuard : IPreprocessBuildWithRepo
         bool exact=false;
         if(asset!=null&&asset.text.Length<=2048)
         {
-            try{var actual=JsonUtility.FromJson<AndroidCandidateBinding>(asset.text);exact=actual!=null&&actual.SameAs(expected);}
+            try{var actual=JsonUtility.FromJson<AndroidCandidateBinding>(asset.text);exact=actual!=null&&actual.SameAs(expected)&&asset.text==JsonUtility.ToJson(expected,true);}
             catch(ArgumentException){}
         }
         if(!exact)blockers.Add("candidate-binding-mismatch");
