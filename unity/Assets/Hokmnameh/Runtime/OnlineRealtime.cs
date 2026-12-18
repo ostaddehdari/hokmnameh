@@ -17,6 +17,7 @@ namespace Hokmnameh.Unity
         private readonly object _gate = new object();
         private long _epoch;
         private string? _state;
+        private long _highestPublishedVersion = -1;
         private long _offeredAck = -1;
         private long _takenAck = -1;
         private readonly SemaphoreSlim _wake = new SemaphoreSlim(0, 1);
@@ -28,7 +29,7 @@ namespace Hokmnameh.Unity
             {
                 _epoch = Math.Abs(_epoch) + 1;
                 _state = null;
-                _offeredAck = _takenAck = -1;
+                _highestPublishedVersion = _offeredAck = _takenAck = -1;
                 return _epoch;
             }
         }
@@ -43,11 +44,13 @@ namespace Hokmnameh.Unity
             }
         }
 
-        public void Publish(long epoch, string message)
+        public void Publish(long epoch, string message, long version)
         {
             lock (_gate)
             {
-                if (epoch > 0 && _epoch == epoch) _state = message;
+                if (epoch <= 0 || _epoch != epoch || version < 0 || version < _highestPublishedVersion) return;
+                _highestPublishedVersion = version;
+                _state = message;
             }
         }
 
@@ -126,9 +129,137 @@ namespace Hokmnameh.Unity
             authorityFresh && captured == current;
     }
 
+    // Inspect only the canonical top-level wire envelope, not a nested
+    // payload or a quoted occurrence of "type". Unity's main thread still
+    // decodes and validates the complete room snapshot before ACK/input.
+    internal static class RealtimeEnvelope
+    {
+        internal static bool TryStateVersion(string text, out long version)
+        {
+            version = -1;
+            if (string.IsNullOrEmpty(text) || text.Length > 65536) return false;
+            int i = 0; bool state = false, hasType = false, hasVersion = false;
+            long seenVersion = -1;
+            White(text, ref i);
+            if (i == text.Length || text[i++] != '{') return false;
+            while (true)
+            {
+                White(text, ref i);
+                if (!Quoted(text, ref i, out var key, out var escapedKey) || escapedKey) return false;
+                White(text, ref i);
+                if (i == text.Length || text[i++] != ':') return false;
+                White(text, ref i);
+                if (key == "type")
+                {
+                    if (hasType || !Quoted(text, ref i, out var kind, out var escapedKind) || escapedKind) return false;
+                    hasType = true; state = kind == "state";
+                }
+                else if (key == "stateVersion")
+                {
+                    if (hasVersion || i == text.Length || !Digit(text[i])) return false;
+                    int start = i;
+                    while (i < text.Length && Digit(text[i])) i++;
+                    if ((i - start > 1 && text[start] == '0') ||
+                        !long.TryParse(text.Substring(start, i - start), NumberStyles.None, CultureInfo.InvariantCulture, out seenVersion))
+                        return false;
+                    hasVersion = true;
+                }
+                else if (!SkipValue(text, ref i)) return false;
+                White(text, ref i);
+                if (i == text.Length) return false;
+                char next = text[i++];
+                if (next == '}') break;
+                if (next != ',') return false;
+            }
+            White(text, ref i);
+            if (i != text.Length || !hasType || !state || !hasVersion) return false;
+            version = seenVersion;
+            return true;
+        }
+
+        private static bool Digit(char c) => c >= '0' && c <= '9';
+        private static bool Space(char c) => c == ' ' || c == '\t' || c == '\r' || c == '\n';
+        private static void White(string text, ref int i)
+        {
+            while (i < text.Length && Space(text[i])) i++;
+        }
+
+        private static bool Quoted(string text, ref int i, out string value, out bool escaped)
+        {
+            value = ""; escaped = false;
+            if (i >= text.Length || text[i++] != '"') return false;
+            int start = i;
+            while (i < text.Length)
+            {
+                char c = text[i++];
+                if (c == '"')
+                {
+                    value = text.Substring(start, i - start - 1);
+                    return true;
+                }
+                if (c < 32) return false;
+                if (c != '\\') continue;
+                escaped = true;
+                if (i == text.Length) return false;
+                c = text[i++];
+                if (c == 'u')
+                {
+                    for (int hex = 0; hex < 4; hex++)
+                        if (i == text.Length || !Uri.IsHexDigit(text[i++])) return false;
+                }
+                else if (c != '"' && c != '\\' && c != '/' && c != 'b' && c != 'f' && c != 'n' && c != 'r' && c != 't')
+                    return false;
+            }
+            return false;
+        }
+
+        private static bool SkipValue(string text, ref int i)
+        {
+            if (i == text.Length) return false;
+            if (text[i] == '"') return Quoted(text, ref i, out _, out _);
+            if (text[i] == '{' || text[i] == '[')
+            {
+                var stack = new char[64];
+                int depth = 0;
+                while (i < text.Length)
+                {
+                    char c = text[i];
+                    if (c == '"')
+                    {
+                        if (!Quoted(text, ref i, out _, out _)) return false;
+                        continue;
+                    }
+                    i++;
+                    if (c == '{' || c == '[')
+                    {
+                        if (depth == stack.Length) return false;
+                        stack[depth++] = c == '{' ? '}' : ']';
+                    }
+                    else if (c == '}' || c == ']')
+                    {
+                        if (depth == 0 || c != stack[--depth]) return false;
+                        if (depth == 0) return true;
+                    }
+                    else if (c < 32 && !Space(c)) return false;
+                }
+                return false;
+            }
+            // Unknown primitives are passed to the main snapshot decoder.
+            // Only consume one value, never another top-level property.
+            int start = i;
+            while (i < text.Length && !Space(text[i]) && text[i] != ',' && text[i] != '}')
+            {
+                if (text[i] == '"' || text[i] == '{' || text[i] == '[' || text[i] == ']' || text[i] == ':') return false;
+                i++;
+            }
+            return i > start;
+        }
+    }
+
     // Transport only. The Unity main thread drains snapshots and updates the UI.
     internal sealed class OnlineRealtime : IDisposable
     {
+        private static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, true);
         private readonly Uri _uri;
         private readonly string _token;
         private readonly RealtimeMailbox _mailbox = new RealtimeMailbox();
@@ -205,9 +336,9 @@ namespace Hokmnameh.Unity
                                 message.Write(buffer, 0, result.Count);
                             } while (!result.EndOfMessage);
                             if (result.MessageType == WebSocketMessageType.Close) break;
-                            var text = Encoding.UTF8.GetString(message.ToArray());
-                            if (text.Contains("\"type\":\"state\""))
-                                _mailbox.Publish(epoch, text);
+                            var text = StrictUtf8.GetString(message.ToArray());
+                            if (RealtimeEnvelope.TryStateVersion(text, out var version))
+                                _mailbox.Publish(epoch, text, version);
                         }
                     }
                     finally
