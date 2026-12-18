@@ -53,3 +53,26 @@ no dependencies. The preflight does not create, edit or resolve any lock.
 The report `recordedGraph` is a structural audit of the recorded file, not a
 Unity Package Manager resolver, package content/provenance verification,
 actual registered non-target package list or a renderer/bundle/device PASS.
+
+## Follow-up: candidate resolved local bundle graph policy
+
+`LocalBundleGraphPolicy` checks a detached, bounded snapshot of the exact
+asset location and every reachable bundle dependency against one reviewed
+asset ID and a complete reviewed set of relative bundle paths. It accepts
+canonical local StreamingAssets/aa desktop paths or Android's local APK
+StreamingAssets form; alternate/encoded paths, remote descendants, foreign
+provider identifiers, duplicate bundle identity, extra/orphan nodes or cycles
+fail closed. The lease and graph share the same reviewed local key policy.
+The portable fixture uses only symbolic filenames, provider IDs and cloned
+edge arrays; it does not fetch files, catalog or assets.
+
+The future **real Editor/player adapter must still** independently verify its
+actual provider instances/types, use the trusted Unity StreamingAssets root,
+translate the exact resolved locations (no second resolution), verify that
+bundle bytes match the reviewed local build, disable remote catalog updates
+and any custom internal-ID transforms or web request overrides, and retain
+that guarantee throughout acquisition. It must attach the actual one-shot
+handle to LocalScreenAssetLease before completion and dispose on hide/exit.
+The policy is not installed or wired to an active loader; a fixture string
+cannot attest the actual package/provider, local filesystem/jar bytes,
+catalog, transport, or actual Unity/Android/RTL/device acceptance.
