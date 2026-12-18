@@ -60,7 +60,13 @@ namespace Hokmnameh.Unity
             if (view.tricksWon[0] < 0 || view.tricksWon[0] > 13 ||
                 view.tricksWon[1] < 0 || view.tricksWon[1] > 13 || completed > 13 ||
                 view.matchPoints[0] < 0 || view.matchPoints[1] < 0 ||
-                (choosing && (completed != 0 || view.trick.Length != 0)) ||
+                (choosing && (completed != 0 || view.trick.Length != 0 || view.turn != view.hakem)) ||
+                ((completed == 0) != (view.lastTrick.Length == 0)) ||
+                ((choosing || view.phase == (int)GamePhase.Playing) &&
+                    (view.tricksWon[0] >= ClassicRules.TricksToWinRound || view.tricksWon[1] >= ClassicRules.TricksToWinRound)) ||
+                ((view.phase == (int)GamePhase.Waiting || view.phase == (int)GamePhase.Finished) &&
+                    (Math.Max(view.tricksWon[0],view.tricksWon[1]) != ClassicRules.TricksToWinRound ||
+                        Math.Min(view.tricksWon[0],view.tricksWon[1]) >= ClassicRules.TricksToWinRound)) ||
                 (view.phase != (int)GamePhase.Playing && view.trick.Length != 0) ||
                 (view.lastTrick.Length == 0 ? view.lastTrickWinner != -1 :
                     view.lastTrickWinner < 0 || view.lastTrickWinner > 3) ||
@@ -81,21 +87,33 @@ namespace Hokmnameh.Unity
                     (choosing && count != ClassicRules.PreliminaryCardsPerSeat)) return false;
                 remaining += count;
             }
-            // Current trick cards are public, distinct from the private hand.
-            // The last trick may be included again as presentation history.
-            int seats = 0;
+            foreach (int card in view.hand)
+                if ((view.observedVoidSuits[seat] & (1 << HokmGame.SuitOf(card))) != 0) return false;
+            // Validate public ordered card history and exact seat-level card counts.
+            // A correct total count alone cannot establish which seats have played.
+            int seats = 0, offset = 0;
+            int leadSeat = completed == 0 ? view.hakem : view.lastTrickWinner;
             foreach (var played in view.trick)
             {
                 if (played == null || played.seat < 0 || played.seat > 3 ||
-                    played.card < 0 || played.card > 51 ||
+                    played.card < 0 || played.card > 51 || played.seat != (leadSeat + offset++) % 4 ||
                     (seats & (1 << played.seat)) != 0 || (seen & (1UL << played.card)) != 0)
                     return false;
+                if (view.trick[0] != played && HokmGame.SuitOf(played.card) != HokmGame.SuitOf(view.trick[0].card) &&
+                    (view.observedVoidSuits[played.seat] & (1 << HokmGame.SuitOf(view.trick[0].card))) == 0) return false;
                 seats |= 1 << played.seat;
                 seen |= 1UL << played.card;
             }
             if (view.ledSuit != (view.trick.Length == 0 ? -1 : HokmGame.SuitOf(view.trick[0].card)) ||
                 remaining != view.dealCursor - 4 * completed - view.trick.Length) return false;
-            seats = 0;
+            if (view.phase == (int)GamePhase.Playing && view.turn != (leadSeat + view.trick.Length) % 4) return false;
+            for (int i = 0; i < 4; ++i)
+            {
+                int expected = choosing ? ClassicRules.PreliminaryCardsPerSeat :
+                    ClassicRules.CardsPerSeat - completed - ((seats & (1 << i)) == 0 ? 0 : 1);
+                if (view.handCounts[i] != expected) return false;
+            }
+            seats = 0; offset = 0;
             foreach (var played in view.lastTrick)
             {
                 if (played == null || played.seat < 0 || played.seat > 3 ||
@@ -104,6 +122,8 @@ namespace Hokmnameh.Unity
                 seats |= 1 << played.seat;
                 seen |= 1UL << played.card;
             }
+            if (completed > 0 && (HokmGame.DetermineTrickWinner(view.lastTrick,view.trump) != view.lastTrickWinner ||
+                view.tricksWon[HokmGame.TeamOf(view.lastTrickWinner)] == 0)) return false;
             return true;
         }
 
