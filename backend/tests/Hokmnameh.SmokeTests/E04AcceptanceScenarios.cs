@@ -325,7 +325,22 @@ internal static class E04AcceptanceScenarios
             resumed.RequireFreshBaseline();
             Observe(resumed, final[seat], 5, 1);
             Need(resumed.At(5).Cue == DealMotionCue.None, "Reconnect uses current baseline without replaying deals");
+
+            var resumedCut = new DealAnimationTimeline();
+            resumedCut.RequireFreshBaseline();
+            resumedCut.NotePendingCut();
+            resumedCut.Observe(initial[seat].round,seat,0,0,GamePhase.Waiting,false,false,20,1,2);
+            resumedCut.NotePendingCut();
+            Observe(resumedCut,initial[seat],20.1,2);
+            Need(resumedCut.At(20.1).Cue==DealMotionCue.None,
+                "retained waiting cut cannot cancel resume baseline");
+            resumedCut.NotePendingCut();
+            resumedCut.Observe(initial[seat].round+1,seat,initial[seat].dealCursor,initial[seat].cutIndex,
+                (GamePhase)initial[seat].phase,false,false,21,3,2);
+            Need(resumedCut.At(21).Cue==DealMotionCue.Shuffle,
+                "a later new-round cut after coherent baseline still shows legitimate motion");
         }
+        Console.WriteLine("PASS: S12-W04-T04 retained pending cut cannot override fresh baseline on four synthetic seats");
         Console.WriteLine("E04 presentation timeline checked at synthetic 15/30/60/120 FPS, with and without Skip.");
         Console.WriteLine("PASS: S12-W04-T04 same four seat replay states, all motion speeds, frame gaps, stale frame, backward clock and authority-loss baselines; synthetic");
     }
