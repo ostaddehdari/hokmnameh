@@ -98,6 +98,8 @@ namespace Hokmnameh.Unity
         {
 #if UNITY_EDITOR
             if (AdvanceRankedRehearsal()) return;
+#endif
+#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
             if (_arenaEditor.IsOpen)
             {
                 _arenaEditor.Tick();
@@ -467,7 +469,7 @@ namespace Hokmnameh.Unity
         }
         private void OnDestroy()
         {
-#if UNITY_EDITOR
+#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
             _arenaEditor.Release();
 #endif
             _host?.Dispose(); _client?.Dispose(); _online?.Stop();
@@ -485,6 +487,9 @@ namespace Hokmnameh.Unity
                 _presentationWasPaused = true;
                 _matchTable.SuppressMotion();
                 _online?.ResetDecisionCoach();
+#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
+                _arenaEditor.Suspend();
+#endif
                 return;
             }
             if (!_presentationWasPaused) return;
@@ -541,7 +546,7 @@ namespace Hokmnameh.Unity
             {
                 _cutView.CancelDrag();
                 _toolsScroll = GUILayout.BeginScrollView(_toolsScroll);
-                DrawMenu();
+                DrawMenu(frame);
                 GUILayout.EndScrollView();
             }
             else if (lanEnded || confirmHostClose)
@@ -683,7 +688,7 @@ namespace Hokmnameh.Unity
             catch (GameRuleException e) { _error = e.Message; }
         }
 
-        private void DrawMenu()
+        private void DrawMenu(SafeAreaFrame frame)
         {
 #if UNITY_EDITOR
             if (_rankedRehearsal.IsOpen)
@@ -691,9 +696,11 @@ namespace Hokmnameh.Unity
                 _rankedRehearsal.Draw(_title, _body, _lobby?.UsesPersian == true);
                 return;
             }
+#endif
+#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
             if (_arenaEditor.IsOpen)
             {
-                _arenaEditor.Draw(_title, _body, _lobby?.UsesPersian == true);
+                _arenaEditor.Draw(_title, _body, _lobby?.UsesPersian == true,frame);
                 return;
             }
 #endif
@@ -704,9 +711,9 @@ namespace Hokmnameh.Unity
                 _lanJoinCode = ""; _showLanSeatCode = false; _lanInviteNotice = LanInviteNotice.None;
                 _showLobbyTools = false; SyncLobby(); return;
             }
-#if UNITY_EDITOR
-            if (LanButton("open", "Arena practice · Editor", 50, _arenaEditor.Labels))
-                _arenaEditor.Open();
+#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
+            if (_arenaEditor.CanOpen&&LanButton("title", "Arena practice", 50, _arenaEditor.Labels))
+            { _toolsScroll=Vector2.zero;_arenaEditor.Open(); }
 #endif
             DrawLocalMenu();
             GUILayout.Space(18);

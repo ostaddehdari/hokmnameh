@@ -4,6 +4,10 @@ namespace Hokmnameh.Unity
 {
     internal static class ArenaPresentationPolicy
     {
+        // Local teaching is available in Editor, or in explicitly diagnostic
+        // staging Android candidates only. No public/production Arena route.
+        internal static bool CanOpenLocalLesson(bool editor,bool androidDevelopment,bool diagnostics,bool staging)=>
+            editor||(androidDevelopment&&diagnostics&&staging);
         internal static bool Has(ArenaSeatSnapshot view,ArenaActionKind kind) =>
             view!=null&&view.Phase!=ArenaPhase.Finished&&view.RemainingMs>0&&Array.IndexOf(view.AvailableActions,kind)>=0;
         internal static bool CanConfirm(ArenaSeatSnapshot view,int expectedSeat,int revision,ArenaActionKind kind,int value) =>
