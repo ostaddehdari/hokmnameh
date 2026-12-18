@@ -263,6 +263,15 @@ internal static class RankedStartPostgresSmoke
             await Count("SELECT count(*) FROM royal_piece_awards_v1 WHERE match_id=@m")==winners&&
             (await coordinator.ApplyAsync(settlement)).Status==RankedSettlementStatus.Replay,
             "real ranked adjudication settles exactly one piece per eligible winner, no bot coin, replay no duplicates");
+        foreach(var user in users)
+        {
+            assert(await queue.ReadOwnAsync(user)==null&&await starter.ReadOwnAsync(user)==null,
+                "settled match no longer owns active queue or allocation claim");
+            assert(await starter.ReadOwnAsync(user,started.MatchId)==started,"historical start remains own-account readable");
+        }
+        assert(await Scalar("SELECT count(*) FROM ranked_queue_tickets_v1 WHERE reservation_id=@r AND state='completed'",("r",rId)) is long done&&done==4,
+            "consumed four solo tickets preserved as completed, not cancelled");
+        Console.WriteLine("PASS: completed ranked match retires active claims without deleting history");
         Console.WriteLine("PASS: S08-W05-T01 authoritative terminal E04 replay, explicit approval, exact participation and real Royal settlement");
         clock.Current=now.AddSeconds(31);
         assert(await starter.StartAsync(authority.Actor,cId,rId)==started&&

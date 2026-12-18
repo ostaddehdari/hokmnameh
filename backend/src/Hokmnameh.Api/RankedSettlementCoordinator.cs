@@ -135,6 +135,7 @@ internal sealed class RankedSettlementCoordinator(string connectionString)
                 if(await insert.ExecuteNonQueryAsync(ct)!=1)return new(RankedSettlementStatus.Conflict);
             }
             await PostgresRankedIntegrityStore.RecordSettlementAsync(c,tx,result,input.BotEverControlledSeat==false,ct);
+            if(!await RetireCompletedReservation(c,tx,result.MatchId,ct))return new(RankedSettlementStatus.Conflict);
             await tx.CommitAsync(ct);
             return new(RankedSettlementStatus.Committed,wallet,royal,victories);
         }
@@ -143,6 +144,39 @@ internal sealed class RankedSettlementCoordinator(string connectionString)
         {return new(RankedSettlementStatus.Conflict);}
     }
 
+    // Leave immutable start, Ready and allocation history intact. Only
+    // successful atomic settlement releases the four active claims; no refund
+    // or cancellation path can reuse the completed reservation.
+    private static async Task<bool> RetireCompletedReservation(NpgsqlConnection c,NpgsqlTransaction tx,Guid match,CancellationToken ct)
+    {
+        Guid candidate,reservation;
+        await using(var find=new NpgsqlCommand("SELECT candidate_id,reservation_id FROM ranked_match_starts_v1 WHERE match_id=@m",c,tx))
+        {
+            find.Parameters.AddWithValue("m",match);await using var r=await find.ExecuteReaderAsync(ct);
+            if(!await r.ReadAsync(ct))return true; // historical synthetic receipts only
+            candidate=r.GetGuid(0);reservation=r.GetGuid(1);
+        }
+        await using(var update=new NpgsqlCommand("""
+            UPDATE ranked_queue_tickets_v1 t SET state='completed'
+            WHERE t.state='reserved' AND t.reservation_id=@r
+              AND t.ticket_id IN(SELECT queue_ticket_id FROM ranked_session_allocation_seats_v1 WHERE candidate_id=@c)
+            """,c,tx))
+        {
+            update.Parameters.AddWithValue("r",reservation);update.Parameters.AddWithValue("c",candidate);
+            var n=await update.ExecuteNonQueryAsync(ct);if(n is <2 or >4)return false;
+        }
+        await using(var drop=new NpgsqlCommand("""
+            DELETE FROM ranked_queue_claims_v1 q USING ranked_session_allocation_seats_v1 s
+            WHERE s.candidate_id=@c AND q.account_id=s.account_id AND q.ticket_id=s.queue_ticket_id
+            """,c,tx))
+        {
+            drop.Parameters.AddWithValue("c",candidate);if(await drop.ExecuteNonQueryAsync(ct)!=4)return false;
+        }
+        await using(var release=new NpgsqlCommand("DELETE FROM ranked_active_allocation_claims_v1 WHERE candidate_id=@c",c,tx))
+        {
+            release.Parameters.AddWithValue("c",candidate);return await release.ExecuteNonQueryAsync(ct)==4;
+        }
+    }
     private static bool Valid(string? value)=>!string.IsNullOrWhiteSpace(value)&&value.Length<=128;
     private static async Task<bool> ChildrenAgree(NpgsqlConnection c,NpgsqlTransaction tx,Guid match,Guid result,int wallet,int royal,int victories,string? policy,CancellationToken ct)
     {
