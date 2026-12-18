@@ -85,7 +85,7 @@ namespace Hokmnameh.Unity
         }
         private static bool ArabicWord(string word,out string visual)
         {
-            visual=null;
+            visual=string.Empty;
             var shaped=new List<char>(word.Length);
             for(int i=0;i<word.Length;i++)
             {
@@ -116,7 +116,7 @@ namespace Hokmnameh.Unity
         // or combining marks. Within a direction run preserve LTR word order.
         internal static bool TryShape(string logical,out string visual,int limit=128)
         {
-            visual=null;
+            visual=string.Empty;
             if(!DisplayLabelPolicy.IsSafe(logical,limit)||logical.Trim()!=logical)return false;
             var words=logical.Split(' ');
             var runs=new List<(bool rtl,List<string> words)>();
