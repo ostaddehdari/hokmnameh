@@ -218,6 +218,25 @@ internal static class TableReactionPostgresSmoke
             assert(expired.View?.IsValidFor(0)==true&&expired.View.phase==ResultReactionView.Closed&&
                 !ResultReactionPanelPolicy.Choose(expired.View,"gg")&&!ResultReactionPanelPolicy.Mute(expired.View,1),
                 "expired result view has no mutation buttons");
+            var window=new ReactionWindowFence();
+            var choosingWindow=new ResultReactionView{phase=ResultReactionView.Choosing,remainingMilliseconds=1000};
+            var releasedWindow=new ResultReactionView{phase=ResultReactionView.Released,remainingMilliseconds=5000};
+            var closedWindow=new ResultReactionView{phase=ResultReactionView.Closed,remainingMilliseconds=0};
+            assert(window.Accept(choosingWindow,10,10.2)&&window.Visible(ResultReactionView.Choosing,10.9)&&
+                !window.Visible(ResultReactionView.Choosing,11),"exclusive conservative reaction deadline");
+            assert(window.Accept(choosingWindow,11,11.1)&&window.Deadline==11&&
+                !window.Visible(ResultReactionView.Choosing,11.1),"repeat GET cannot revive same expired phase");
+            assert(window.Accept(releasedWindow,11.2,11.3)&&window.Visible(ResultReactionView.Released,11.3)&&
+                !window.Accept(choosingWindow,11.4,11.5),"forward-only phases");
+            assert(window.Accept(closedWindow,12,12.1)&&window.Visible(ResultReactionView.Closed,12.1)&&
+                !window.Accept(releasedWindow,12.2,12.3),"closed phase cannot reopen");
+            assert(!window.Visible(ResultReactionView.Closed,11)&&!window.Visible(ResultReactionView.Closed,13),
+                "clock rollback latches reaction window closed");
+            window.Reset();
+            assert(!window.Accept(choosingWindow,2,1)&&window.Accept(choosingWindow,2,2)&&
+                !window.Visible(ResultReactionView.Choosing,double.NaN)&&!window.Visible(ResultReactionView.Choosing,2.1),
+                "invalid send times and nonfinite monotonic clock fail closed");
+            Console.WriteLine("PASS: S09-W03-T03 conservative reaction window, phase regression and clock rollback fence");
             Console.WriteLine("PASS: S09-W03-T03 authenticated terminal reaction wire requires complete seat, phase, timer and choice fields");
             Console.WriteLine("PASS: S09-W03-T03 actual authenticated reaction HTTP -> Unity result wire and isolated controls, no active decision overlay");
         }

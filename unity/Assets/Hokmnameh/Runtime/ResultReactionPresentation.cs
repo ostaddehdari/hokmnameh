@@ -77,6 +77,40 @@ namespace Hokmnameh.Unity
         internal bool Accept(long captured, bool authorized) => authorized && captured == generation;
     }
 
+    // Conservative local lease for a single authorized result scope.
+    // The server remains the sole authority for release and writes.
+    internal sealed class ReactionWindowFence
+    {
+        private int phase=-1;
+        private double deadline,clock=-1;
+        private bool clockFault;
+        internal double Deadline=>deadline;
+        internal bool ClockFault=>clockFault;
+        internal void Reset(){phase=-1;deadline=0;clock=-1;clockFault=false;}
+        private static bool Finite(double value)=>!double.IsNaN(value)&&!double.IsInfinity(value);
+        private bool ObserveClock(double now)
+        {
+            if(clockFault||!Finite(now)||now<0||now<clock){clockFault=true;return false;}
+            clock=now;return true;
+        }
+        internal bool Accept(ResultReactionView view,double sent,double now)
+        {
+            if(!ObserveClock(now)||view==null||!Finite(sent)||sent<0||sent>now||
+                view.phase<ResultReactionView.Choosing||view.phase>ResultReactionView.Closed||
+                view.phase<phase||
+                (view.phase==ResultReactionView.Closed?view.remainingMilliseconds!=0:
+                    view.remainingMilliseconds<1||view.remainingMilliseconds>(view.phase==ResultReactionView.Choosing?30000:120000)))
+                return false;
+            double candidate=sent+view.remainingMilliseconds/1000d;
+            if(!Finite(candidate))return false;
+            deadline=view.phase==phase?Math.Min(deadline,candidate):candidate;
+            phase=view.phase;return true;
+        }
+        internal bool Visible(int expectedPhase,double now)=>
+            ObserveClock(now)&&expectedPhase==phase&&phase>=0&&
+            (phase==ResultReactionView.Closed||now<deadline);
+    }
+
     // The panel is deliberately not a tactical/live table feature.
     internal static class ResultReactionPanelPolicy
     {
