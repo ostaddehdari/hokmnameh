@@ -41,6 +41,7 @@ namespace Hokmnameh.Unity
         private bool _coachJobAccepted;
         private double _coachRetryAfter;
         private CoachReport _coachReport;
+        private readonly CoachReportLifetime _coachLifetime=new CoachReportLifetime();
         private DecisionCoachState _coachState;
 
         internal bool CanOpenDecisionCoach => TryCoachScope(out _);
@@ -48,14 +49,25 @@ namespace Hokmnameh.Unity
         {
             get
             {
-                if (!IsCoachScopeCurrent(_coachScope)) return DecisionCoachState.Closed;
-                if (_coachState == DecisionCoachState.Ready &&
-                    (_coachReport == null || _coachReport.Expiry <= DateTimeOffset.UtcNow))
-                    return DecisionCoachState.Unavailable;
+                if (!IsCoachScopeCurrent(_coachScope))
+                {
+                    if(_coachReport!=null)ClearCoachCache();
+                    return DecisionCoachState.Closed;
+                }
+                // Also retire expired payloads while the panel is closed.
+                if(_coachReport!=null)CoachCacheCurrent();
+                if(_coachState==DecisionCoachState.Ready&&_coachReport==null)
+                    _coachState=DecisionCoachState.Unavailable;
                 return _coachState;
             }
         }
         internal CoachReport DecisionCoachReport => CoachState == DecisionCoachState.Ready ? _coachReport : null;
+        private bool CoachCacheCurrent()
+        {
+            if(_coachReport!=null&&_coachLifetime.Current(DateTimeOffset.UtcNow,Time.realtimeSinceStartupAsDouble))return true;
+            ClearCoachCache();return false;
+        }
+        private void ClearCoachCache(){_coachReport=null;_coachLifetime.Reset();}
         internal bool CanRetryDecisionCoach => CoachState == DecisionCoachState.Retry &&
             _coachAttempts < CoachOpenAttempts && Time.realtimeSinceStartupAsDouble >= _coachRetryAfter;
 
@@ -72,7 +84,7 @@ namespace Hokmnameh.Unity
             }
             else if (CoachState is DecisionCoachState.Loading or DecisionCoachState.Pending or DecisionCoachState.Ready)
                 return;
-            if (_coachReport != null && _coachReport.Expiry > DateTimeOffset.UtcNow)
+            if (CoachCacheCurrent())
             {
                 _coachState = DecisionCoachState.Ready;
                 return;
@@ -95,7 +107,7 @@ namespace Hokmnameh.Unity
         {
             CloseDecisionCoach();
             _coachScope = default;
-            _coachReport = null;
+            ClearCoachCache();
             _coachAttempts = 0;
             _coachJobAccepted = false;
             _coachRetryAfter = 0d;
@@ -144,7 +156,7 @@ namespace Hokmnameh.Unity
                 return;
             }
             _coachAttempts++;
-            _coachReport = null;
+            ClearCoachCache();
             _coachState = DecisionCoachState.Loading;
             _runner.StartCoroutine(LoadDecisionCoach(scope, ++_coachTicket));
         }
@@ -194,7 +206,9 @@ namespace Hokmnameh.Unity
                     CoachReport decoded = null;
                     if (request.result == UnityWebRequest.Result.Success && (code == 200 || (code == 202 && method == post)))
                         decoded = download.Decode();
-                    if (decoded == null || !decoded.IsValid(scope.TerminalVersion, DateTimeOffset.UtcNow) ||
+                    var receivedUtc=DateTimeOffset.UtcNow;
+                    var receivedMonotonic=Time.realtimeSinceStartupAsDouble;
+                    if (decoded == null || !decoded.IsValid(scope.TerminalVersion, receivedUtc) ||
                         (method == post && (code == 202) != (decoded.status == "pending")))
                     {
                         _coachState = DecisionCoachState.Unavailable;
@@ -203,7 +217,9 @@ namespace Hokmnameh.Unity
                     _coachJobAccepted = true;
                     if (decoded.status != "pending")
                     {
-                        _coachReport = decoded.status == "ready" ? decoded : null;
+                        ClearCoachCache();
+                        if(decoded.status=="ready"&&_coachLifetime.Start(receivedUtc,receivedMonotonic,decoded.Expiry))
+                            _coachReport=decoded;
                         _coachState = _coachReport != null ? DecisionCoachState.Ready : DecisionCoachState.Unavailable;
                         yield break;
                     }
@@ -227,7 +243,7 @@ namespace Hokmnameh.Unity
         private void MarkCoachRetry(int ticket)
         {
             if (ticket != _coachTicket) return;
-            _coachReport = null;
+            ClearCoachCache();
             _coachRetryAfter = Time.realtimeSinceStartupAsDouble + CoachRetrySeconds;
             _coachState = _coachAttempts < CoachOpenAttempts ? DecisionCoachState.Retry : DecisionCoachState.Unavailable;
         }

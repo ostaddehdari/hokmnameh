@@ -186,6 +186,27 @@ internal static class DecisionReportHostSmoke
             var ui=JsonSerializer.Deserialize<Hokmnameh.Unity.CoachReport>(read.Body,jsonOptions);
             assert(ui is not null&&ui.IsValid(terminalVersion,DateTimeOffset.UtcNow)&&ui.status=="ready"&&ui.summaries.Length>0,
                 "S11-W03-T02 actual hosted coach V3 HTTP maps to exact Unity wire");
+            // Anchor the exact validated hosted report expiry to a monotonic
+            // duration; the wall clock can never revive the same cached payload.
+            var lifetime=new Hokmnameh.Unity.CoachReportLifetime();
+            var received=ui!.Expiry.AddSeconds(-10);
+            assert(lifetime.Start(received,100,ui.Expiry)&&
+                lifetime.Current(received.AddSeconds(1),101)&&
+                lifetime.Current(received.AddDays(-1),109.99)&&
+                !lifetime.Current(received.AddDays(-1),110)&&
+                !lifetime.Current(received,105),
+                "cached coach report expires at exact monotonic boundary despite wall rollback and remains retired");
+            assert(lifetime.Start(received,100,ui.Expiry)&&!lifetime.Current(ui.Expiry,101)&&
+                !lifetime.Current(received,102),"wall expiry independently retires cache and cannot be undone by clock rollback");
+            assert(lifetime.Start(received,100,ui.Expiry)&&lifetime.Current(received,101)&&
+                !lifetime.Current(received,100.5)&&!lifetime.Current(received,102),
+                "backwards monotonic observation permanently retires cache");
+            assert(!lifetime.Start(received,double.NaN,ui.Expiry)&&!lifetime.Start(received,double.MaxValue,ui.Expiry)&&
+                !lifetime.Start(ui.Expiry,100,ui.Expiry)&&!lifetime.Start(received,100,received.AddDays(9)),
+                "invalid, overflowing, already expired and excessive lifetime starts rejected");
+            assert(lifetime.Start(received,100,ui.Expiry),"fresh validated response may establish its own lease");
+            lifetime.Reset();assert(!lifetime.Current(received,100),"authority/cache reset retires the report");
+            Console.WriteLine("PASS: S11-W03-T02 cached coach expiry is monotonic and non-revivable; isolated hosted report fixture");
             foreach(var row in ui!.summaries)
             {
                 assert(Hokmnameh.Unity.CoachPresentation.TryChoice(row,out var selected,out var best,out var tip)&&
