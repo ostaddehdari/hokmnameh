@@ -8,6 +8,43 @@ internal static class UiDesignSystemSmoke
         foreach (uint foreground in new[] { UiDesignSystem.Paper, UiDesignSystem.Brass, UiDesignSystem.Muted })
             assert(UiDesignSystem.Contrast(foreground, background) >= 4.5, $"UI contrast {foreground:X6}/{background:X6}");
 
+        foreach (uint cardBackground in new[] { UiDesignSystem.CardPaper, UiDesignSystem.UnavailableCardPaper })
+        foreach (uint cardInk in new[] { UiDesignSystem.CardDarkInk, UiDesignSystem.CardRedInk })
+            assert(UiDesignSystem.Contrast(cardInk, cardBackground) >= 4.5,
+                $"actual card face contrast {cardInk:X6}/{cardBackground:X6}");
+
+        int gridCases = 0;
+        foreach (var screen in new[] { (W:320,H:568,Dpi:160f), (W:360,H:800,Dpi:160f),
+            (W:720,H:1600,Dpi:320f), (W:1080,H:2400,Dpi:480f), (W:800,H:360,Dpi:160f),
+            (W:540,H:960,Dpi:float.NaN), (W:540,H:960,Dpi:0f) })
+        {
+            assert(SafeAreaLayout.TryCreate(screen.W,screen.H,0,0,screen.W,screen.H,out var frame),
+                "synthetic safe frame");
+            for (int count=1;count<=13;count++)
+            {
+                var grid=HandGridPolicy.Create(frame,count,screen.Dpi);
+                assert(grid.Columns>=1 && grid.Columns<=Math.Min(count,7) &&
+                    grid.CardHeight*frame.Scale+0.01f>=grid.TargetPixels &&
+                    ((frame.Width-28f)/grid.Columns-8f)*frame.Scale+0.01f>=grid.TargetPixels,
+                    "synthetic hand fits reference touch geometry");
+                foreach (bool rtl in new[]{false,true})
+                {
+                    var indexes=new List<int>();
+                    for(int start=0;start<count;start+=grid.Columns)
+                    for(int offset=0;offset<grid.Columns;offset++)
+                    {
+                        int index=HandGridPolicy.HandIndex(start,offset,grid.Columns,count,rtl);
+                        if(index>=0) indexes.Add(index);
+                    }
+                    assert(indexes.OrderBy(x=>x).SequenceEqual(Enumerable.Range(0,count)),
+                        "RTL/LTR grids have exactly one unique hit slot per real card");
+                    gridCases++;
+                }
+            }
+        }
+        assert(gridCases==182,"182 synthetic hand geometry cases");
+        Console.WriteLine("PASS: S06-W01-T02 exact card-face contrast and 182 DPI-aware RTL/LTR hand layout cases");
+
         assert(LobbyPresentationPolicy.MetricLabels().SequenceEqual(new[] { "Cup", "League", "Coins", "Diamonds", "Missions" })
             && LobbyPresentationPolicy.UnknownValue == "—", "independent metric slots never imply fake zero balance");
         assert(LobbyPresentationPolicy.KeepSelection(true, true, true, true), "modal retains own active button");

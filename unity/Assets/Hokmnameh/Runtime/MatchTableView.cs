@@ -70,8 +70,9 @@ namespace Hokmnameh.Unity
         private bool _faRead;
         private static readonly Color32 TableShadow = new Color32(9, 24, 27, 255);
         private static readonly Color32 ActiveSeatBackground = new Color32(31, 51, 48, 255);
-        private static readonly Color32 CardPaper = new Color32(250, 239, 213, 255);
-        private static readonly Color32 UnavailableCardPaper = new Color32(169, 184, 177, 255);
+        private static Color32 Token(uint rgb) => new Color32((byte)((rgb >> 16) & 255), (byte)((rgb >> 8) & 255), (byte)(rgb & 255), 255);
+        private static readonly Color32 CardPaper = Token(UiDesignSystem.CardPaper);
+        private static readonly Color32 UnavailableCardPaper = Token(UiDesignSystem.UnavailableCardPaper);
         private static readonly Color32 WinnerOutline = new Color32(255, 202, 97, 255);
         private static readonly string[] SuitNames = { "Spades", "Hearts", "Diamonds", "Clubs" };
         private static readonly string[] MotionModes = { "Reduced", "Fast", "Normal", "Cinematic" };
@@ -216,8 +217,9 @@ namespace Hokmnameh.Unity
             }
             // Reserve room for the scroll bar and gaps. Prefer fewer columns on narrow
             // safe areas, using the same physical hit area for enabled and disabled cards.
-            int columns = HandColumns(frame, view.hand.Length);
-            float cardHeight = Mathf.Clamp(48f / frame.Scale, 58f, 78f);
+            var handGrid = HandGridPolicy.Create(frame, view.hand.Length, Screen.dpi);
+            int columns = handGrid.Columns;
+            float cardHeight = handGrid.CardHeight;
             for (int start = 0; start < view.hand.Length; start += columns)
             {
                 GUILayout.BeginHorizontal();
@@ -225,8 +227,8 @@ namespace Hokmnameh.Unity
                 {
                     // Unity lays controls out physically left to right. Mirror each
                     // row in Persian, including padding on the incomplete last row.
-                    int handIndex = start + (persian ? columns - 1 - offset : offset);
-                    if (handIndex >= view.hand.Length)
+                    int handIndex = HandGridPolicy.HandIndex(start, offset, columns, view.hand.Length, persian);
+                    if (handIndex < 0)
                     {
                         GUILayout.Label("", _cardButton, GUILayout.Height(cardHeight), GUILayout.ExpandWidth(true));
                         continue;
@@ -338,22 +340,6 @@ namespace Hokmnameh.Unity
             _keyboardConfirmHeld = e.type == EventType.KeyDown;
             e.Use();
             return confirm;
-        }
-
-        private static int HandColumns(SafeAreaFrame frame, int cardCount)
-        {
-            const int maxColumns = 7;
-            const float logicalSpacing = 8f;
-            const float logicalSideAllowance = 28f;
-            const float targetPixels = 48f;
-            float cell = Mathf.Max(56f, targetPixels / frame.Scale) + logicalSpacing;
-            int capacity = Mathf.Clamp(Mathf.FloorToInt((frame.Width - logicalSideAllowance) / cell), 1, maxColumns);
-            if (cardCount <= 0) return 1;
-
-            // Balance the rows so a 13-card hand doesn't end in a single card on its own
-            // when only six columns fit. Keep each card bound to its original hand index.
-            int rows = (cardCount + capacity - 1) / capacity;
-            return (cardCount + rows - 1) / rows;
         }
 
         private void BeginPracticeRound(int round)
@@ -860,9 +846,9 @@ namespace Hokmnameh.Unity
             _turn = new GUIStyle(_plain) { fontStyle = FontStyle.Bold };
             _turn.normal.textColor = new Color32(255, 215, 136, 255);
             _paper = new GUIStyle(_plain) { fontStyle = FontStyle.Bold, fontSize = 22 };
-            _paper.normal.textColor = new Color32(22, 35, 40, 255);
+            _paper.normal.textColor = Token(UiDesignSystem.CardDarkInk);
             _redPaper = new GUIStyle(_paper);
-            _redPaper.normal.textColor = new Color32(139, 33, 54, 255);
+            _redPaper.normal.textColor = Token(UiDesignSystem.CardRedInk);
             _cardButton = new GUIStyle(GUI.skin.button) { fontSize = 22, fontStyle = FontStyle.Bold };
         }
 
