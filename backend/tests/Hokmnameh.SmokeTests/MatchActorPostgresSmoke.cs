@@ -43,7 +43,7 @@ internal static class MatchActorPostgresSmoke
             using var tx=conn.BeginTransaction();
             using(var guard=new NpgsqlCommand("SELECT id FROM recorded_matches WHERE id=@m FOR UPDATE",conn,tx))
             {guard.Parameters.AddWithValue("m",match);guard.ExecuteScalar();}
-            fence.AuthorizeWrite(db,tx,match);
+            fence.AuthorizeWrite(conn,tx,match);
             using(var ins=new NpgsqlCommand("""
                 INSERT INTO match_events_v1(match_id,sequence,action_id,actor_seat,ruleset_version,happened_at,state_version,kind)
                 VALUES(@m,@seq,@id,-1,@rules,clock_timestamp(),@seq,'fixture')
