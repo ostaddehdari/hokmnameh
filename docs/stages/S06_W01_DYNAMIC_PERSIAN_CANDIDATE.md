@@ -39,3 +39,17 @@ remain rejected. Dynamic uGUI labels explicitly restore their intended
 fallback font style when leaving the local shaped font. This does not change
 logical records, identity, accessibility strings or general bidi support.
 Actual Editor import, typography, wrapping and Android acceptance remain.
+
+## Follow-up: keep shaped uGUI runs whole
+
+The bounded shaper assumes a complete visual-order line, not arbitrary line
+wrapping. Dynamic lobby text now uses a Text subclass that checks the actual
+canvas generator's visible character count, line count and local mesh bounds
+on each geometry rebuild for shaped runs. A wrapped or partially displayed
+run becomes a distinct ellipsis in the same local font, or an empty mesh if
+even the marker cannot fit; the original visual text and logical model are
+not replaced. Ordinary fallback text and atlas labels are unchanged. The
+headless test covers the shared decision predicate using synthetic layout
+observations. The component and generator behaviour, geometry under actual
+scaling, screen reader and readable Persian typography remain uncompiled and
+unverified in an actual Unity Editor or phone. No visual acceptance claimed.

@@ -916,7 +916,7 @@ namespace Hokmnameh.Unity
 
         private Text DynamicAccountText(RectTransform node,int size)
         {
-            var text=node.gameObject.AddComponent<Text>();
+            var text=node.gameObject.AddComponent<BoundedPersianText>();
             text.font=_font;text.text=LobbyPresentationPolicy.UnknownValue;text.supportRichText=false;
             text.fontStyle=FontStyle.Bold;text.color=Paper;text.alignment=TextAnchor.MiddleCenter;
             text.resizeTextForBestFit=true;text.resizeTextMinSize=10;text.resizeTextMaxSize=size;
@@ -1064,7 +1064,7 @@ namespace Hokmnameh.Unity
                 fit.aspectRatio = (float)crop.width / crop.height;
                 return;
             }
-            var text = node.gameObject.AddComponent<Text>();
+            var text = node.gameObject.AddComponent<BoundedPersianText>();
             text.fontStyle = style;
             LegacyPersianFont.Assign(text,_font,style,preferredLogical??value,preferredLogical!=null?value:null);
             text.color = tint;

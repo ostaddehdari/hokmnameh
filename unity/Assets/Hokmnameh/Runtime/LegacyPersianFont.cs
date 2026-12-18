@@ -22,8 +22,10 @@ namespace Hokmnameh.Unity
         internal static void Assign(Text text,Font fallback,FontStyle fallbackStyle,string logical,string approvedFallback=null,int limit=128)
         {
             text.supportRichText=false;
-            if(TryVisual(logical,out var visual,out var font,limit))
-            {text.font=font;text.fontStyle=FontStyle.Normal;text.text=visual;return;}
+            var bounded=text as BoundedPersianText;
+            if(TryVisual(logical,out var visual,out var font,limit)&&bounded!=null)
+            {bounded.KeepWholeRun=true;text.font=font;text.fontStyle=FontStyle.Normal;text.text=visual;return;}
+            if(bounded!=null)bounded.KeepWholeRun=false;
             text.font=fallback;text.fontStyle=fallbackStyle;
             text.text=LegacyPersianVisual.NeedsFont(logical)?approvedFallback??LobbyPresentationPolicy.UnknownValue:logical;
         }

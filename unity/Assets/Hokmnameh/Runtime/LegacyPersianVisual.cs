@@ -4,6 +4,15 @@ using System.Text;
 
 namespace Hokmnameh.Unity
 {
+    // A shaped visual run has meaning only as a complete single line.
+    // Unity supplies the observations; this portable predicate never guesses
+    // character widths, wrapping or actual device appearance.
+    internal static class LegacyPersianLinePolicy
+    {
+        internal static bool WholeRun(int expectedCharacters,int visibleCharacters,int lineCount,bool insideRect)
+            =>expectedCharacters>0&&visibleCharacters>=expectedCharacters&&lineCount==1&&insideRect;
+    }
+
     // Deliberately bounded visual-order adapter for single-line legacy Unity
     // Text/IMGUI, not a UAX #9 implementation. Logical records and accessibility
     // strings remain untouched. Reject unhandled marks, controls and scripts.
