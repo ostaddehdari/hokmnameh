@@ -35,6 +35,34 @@ internal static class RankedSkillShadowSmoke
         assert(RankedSkillShadowReplay.Run(policy,seeds,[first,overlap])!.Matches[1].Disposition==RankedSkillShadowDisposition.MissingOrOverlappingSeed&&
             RankedSkillShadowReplay.Run(policy,seeds.Take(3).ToArray(),[first])!.Applied==0,
             "missing or overlapping prior snapshots prevent partial rating changes");
+        assert(RankedSkillShadowReplay.Run(policy,seeds,
+            [first with{IndependentReviewReceipt=first.Receipt.ApprovalEvidenceId}])==null&&
+            RankedSkillShadowReplay.Run(policy,seeds,[first,second with{IndependentReviewReceipt=first.Receipt.ApprovalEvidenceId}])==null,
+            "outcome approval cannot serve as its own or another independent review receipt");
+        foreach(bool botFirst in new[]{false,true})
+        {
+            var unavailable=Match(t.AddMinutes(20),0,approved:botFirst,bot:botFirst);
+            var overlapsUnavailable=Match(t.AddMinutes(21),1);
+            var chain=Match(t.AddMinutes(22),1);
+            var clean=Match(t.AddMinutes(24),0);
+            var sequence=RankedSkillShadowReplay.Run(policy,seeds,[clean,chain,unavailable,overlapsUnavailable])!;
+            assert(sequence.Applied==1&&sequence.Matches[0].Disposition==(botFirst?
+                RankedSkillShadowDisposition.ExcludedParticipation:RankedSkillShadowDisposition.HeldReview)&&
+                sequence.Matches[1].Disposition==RankedSkillShadowDisposition.MissingOrOverlappingSeed&&
+                sequence.Matches[2].Disposition==RankedSkillShadowDisposition.MissingOrOverlappingSeed&&
+                sequence.Matches[3].Disposition==RankedSkillShadowDisposition.Applied&&
+                sequence.BrierScore==.25&&sequence.Matches[3].PredictedTeam0==.5,
+                "held/bot and overlapping terminal intervals fence reviewed results until the exact clear boundary");
+        }
+        var otherIds=Enumerable.Range(0,4).Select(_=>Guid.NewGuid()).ToArray();
+        var otherSeeds=otherIds.Select(id=>new RankedSkillShadowSeed(id,new(0,10),t)).ToArray();
+        var independent=Match(t.AddMinutes(1),1);
+        independent=independent with{Receipt=independent.Receipt with{
+            Result=independent.Receipt.Result with{Seats=otherIds.Select((id,i)=>new RoyalResultSeat(id,i/2,true,true,false)).ToArray()}}};
+        var simultaneous=RankedSkillShadowReplay.Run(policy,seeds.Concat(otherSeeds).ToArray(),[first,independent])!;
+        assert(simultaneous.Applied==2&&simultaneous.Final.Count==8&&simultaneous.BrierScore==.25,
+            "simultaneous completely disjoint original human cohorts do not block each other");
+        Console.WriteLine("PASS: S07-W01-T02 shadow chronology across held/excluded observations and independent review receipt separation");
         var extreme=ids.Select((id,i)=>new RankedSkillShadowSeed(id,new(i<2?-300:300,1),t)).ToArray();
         var surprise=RankedSkillShadowReplay.Run(policy,extreme,[first])!;
         assert(surprise.Matches[0].UnexpectedWinner==true&&surprise.Applied==1,"unlikely outcome is an observation, not automatic sanction");

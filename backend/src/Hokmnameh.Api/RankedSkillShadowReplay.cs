@@ -46,7 +46,14 @@ internal static class RankedSkillShadowReplay
                 (obs.IndependentReviewReceipt is { } review&&(review==Guid.Empty||!reviews.Add(review)))||
                 obs.ReviewCleared&&!obs.IndependentReviewReceipt.HasValue)return null;
         }
+        // A single evidence ID cannot be both an outcome approval and an
+        // independent review in this batch (including across different matches).
+        if(approvals.Overlaps(reviews))return null;
         var model=new RankedSkillQuality(policy.Version,policy.PerformanceScale,policy.UncertaintyMultiplier);
+        // Keep observed authority intervals separately from applied rating
+        // timestamps. Held/excluded terminal receipts must not silently open
+        // an overlapping window to later reviewed observations.
+        var observedUntil=new Dictionary<Guid,DateTimeOffset>();
         var rows=new List<RankedSkillShadowMatch>();int held=0,excluded=0,applied=0;double squared=0;
         foreach(var obs in observations.OrderBy(x=>x.Receipt.Result.StartedAt).ThenBy(x=>x.Receipt.Result.MatchId))
         {
@@ -60,11 +67,18 @@ internal static class RankedSkillShadowReplay
                 r.Seats.Any(s=>s==null||s.AccountId==Guid.Empty||s.Team is not (0 or 1))||
                 r.Seats.Select(s=>s.AccountId).Distinct().Count()!=4||r.Seats.Count(s=>s.Team==0)!=2)
             {rows.Add(No(RankedSkillShadowDisposition.InvalidInput));excluded++;continue;}
+            // The interval is conservatively start -> adjudication (not a
+            // claim of physical match duration). Even a valid terminal receipt
+            // that cannot change skill still occupies this evidence interval.
+            bool overlaps=r.Seats.Any(s=>observedUntil.TryGetValue(s.AccountId,out var end)&&end>r.StartedAt);
+            foreach(var s in r.Seats)
+                if(!observedUntil.TryGetValue(s.AccountId,out var end)||r.AdjudicatedAt>end)
+                    observedUntil[s.AccountId]=r.AdjudicatedAt;
             if(receipt.BotEverControlledSeat||r.Seats.Any(s=>!s.OriginalHuman||!s.ParticipationApproved||s.DeliberateLeave))
             {rows.Add(No(RankedSkillShadowDisposition.ExcludedParticipation));excluded++;continue;}
             if(!obs.ReviewCleared){rows.Add(No(RankedSkillShadowDisposition.HeldReview));held++;continue;}
             var seats=r.Seats.OrderBy(s=>s.Team).ThenBy(s=>s.AccountId).ToArray();
-            if(seats.Any(s=>!current.TryGetValue(s.AccountId,out var before)||before.AsOf>r.StartedAt))
+            if(overlaps||seats.Any(s=>!current.TryGetValue(s.AccountId,out var before)||before.AsOf>r.StartedAt))
             {rows.Add(No(RankedSkillShadowDisposition.MissingOrOverlappingSeed));excluded++;continue;}
             var skills=seats.Select(s=>current[s.AccountId].Skill).ToArray();
             var estimate=model.Estimate(skills[0],skills[1],skills[2],skills[3]);
