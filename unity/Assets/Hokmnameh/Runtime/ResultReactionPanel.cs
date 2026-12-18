@@ -8,6 +8,7 @@ namespace Hokmnameh.Unity
         private readonly MatchStatusFa _resultReactionFa = new MatchStatusFa("ResultReactionFa");
         private static readonly string[] ResultReactionIds = { "gg", "thanks", "congrats", "applause", "handshake" };
         private string _resultReactionRoom;
+        private long _reactionPanelGeneration = -1;
         private int _reactionManageSeat = -1;
         private bool _reactionReportOpen;
 
@@ -15,9 +16,10 @@ namespace Hokmnameh.Unity
         {
             _online.DiscoverResultReactions();
             if (!_online.ReactionDeliveryEnabled) return;
-            if (_resultReactionRoom != roomId)
+            if (_resultReactionRoom != roomId || _reactionPanelGeneration != _online.ReactionPanelGeneration)
             {
                 _resultReactionRoom = roomId;
+                _reactionPanelGeneration = _online.ReactionPanelGeneration;
                 _reactionManageSeat = -1;
                 _reactionReportOpen = false;
             }
@@ -25,6 +27,8 @@ namespace Hokmnameh.Unity
             if (ReactionButton(open ? "close" : "open", open ? "Close reactions" : "Table reactions"))
             {
                 _online.ToggleResultReactions();
+                _reactionPanelGeneration = _online.ReactionPanelGeneration;
+                open = _online.ResultReactionsOpen;
                 _reactionManageSeat = -1;
                 _reactionReportOpen = false;
             }

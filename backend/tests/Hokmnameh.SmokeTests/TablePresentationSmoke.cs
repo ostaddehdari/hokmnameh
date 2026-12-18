@@ -33,6 +33,15 @@ internal static class TablePresentationSmoke
                 Math.Abs(left.X+right.X-width)<.01f&&far.Y>0&&far.Y<center.Y&&near.Y>center.Y&&near.Y<245,
                 "seat-relative geometry stays symmetric and within synthetic table bounds");
         }
+        var reactions=new ReactionAuthorityFence();
+        long old=reactions.Generation;
+        assert(reactions.Accept(old,true)&&!reactions.Accept(old,false),"reaction read requires current room authority");
+        reactions.Invalidate();long current=reactions.Generation;
+        assert(!reactions.Accept(old,true)&&reactions.Accept(current,true),"late result reaction read/write acknowledgement cannot replace recovery generation");
+        reactions.Invalidate();
+        assert(!reactions.Accept(old,true)&&!reactions.Accept(current,true),"reopen and authority loss reject stale tickets without replay");
+        Console.WriteLine("PASS: S09-W03-T03 result reaction authority loss and late response fence");
+
         var timeline=new DealAnimationTimeline();
         timeline.NotePendingCut();timeline.Observe(2,0,E04DealPlan.Cursor(0),26,GamePhase.ChoosingTrump,false,false,100,1,2);
         assert(timeline.At(100.01).Cue==DealMotionCue.Shuffle,"verified cut transition may show decorative shuffle");
