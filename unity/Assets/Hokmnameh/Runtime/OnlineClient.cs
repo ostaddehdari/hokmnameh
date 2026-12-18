@@ -840,7 +840,14 @@ namespace Hokmnameh.Unity
         {
             _waitingForSnapshot = true;
             DealPresentationEpoch++;
+            InvalidateRoomAuxiliaryAuthority();
+        }
+
+        private void InvalidateRoomAuxiliaryAuthority()
+        {
             InvalidateReactionAuthority();
+            InvalidateSponsorAuthority();
+            InvalidateCoachAuthority();
         }
         private void Command(string suffix, string body, bool requireTurn = true)
         {
@@ -972,7 +979,7 @@ namespace Hokmnameh.Unity
                 // The live socket can be open while its authority lease expires.
                 // Clear the terminal-only reaction projection before accepting any
                 // further read or command for that room.
-                if (AwaitingRoomState) InvalidateReactionAuthority();
+                if (AwaitingRoomState) InvalidateRoomAuxiliaryAuthority();
                 double now = Time.realtimeSinceStartupAsDouble;
                 // Healthy pongs or unrelated frames never reset this authority lease.
                 // A quiet table uses a bounded authorized read to renew freshness.

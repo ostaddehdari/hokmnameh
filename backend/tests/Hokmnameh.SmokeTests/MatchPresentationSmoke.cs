@@ -38,6 +38,18 @@ internal static class MatchPresentationSmoke
             "authorized fresh read renews lease without requiring game progression");
         Console.WriteLine("PASS: S04-W02-T03 shared connection authority lease, stale live socket and HTTP fallback fences");
 
+        var sponsorFence=new RoomProjectionFence();
+        long oldSponsor=sponsorFence.Generation;
+        assert(sponsorFence.Accept(oldSponsor,true)&&!sponsorFence.Accept(oldSponsor,false),
+            "sponsor view does not survive absent room authority");
+        sponsorFence.Invalidate();
+        assert(!sponsorFence.Accept(oldSponsor,true)&&sponsorFence.Accept(sponsorFence.Generation,true),
+            "new sponsor read cannot be overwritten by old transport generation");
+        assert(!RoomProjectionFence.Matches(9,10,true)&&!RoomProjectionFence.Matches(10,10,false)&&
+            RoomProjectionFence.Matches(10,10,true),
+            "same terminal room/version and identity do not bypass authority generation");
+        Console.WriteLine("PASS: S10-W02-T02/S11-W03-T02 room projection fence for sponsor and terminal coach recovery");
+
         int checkedCases = 0;
         for (int speed = 0; speed < DealAnimationTimeline.SpeedCount; speed++)
         foreach (int fps in new[] { 15, 30, 60, 120 })
