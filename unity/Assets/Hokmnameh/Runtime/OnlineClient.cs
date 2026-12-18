@@ -1085,7 +1085,7 @@ namespace Hokmnameh.Unity
                 }
                 if (!string.IsNullOrEmpty(_token)) request.SetRequestHeader("Authorization", "Bearer " + _token);
                 bool funnel = path.StartsWith("/api/v1/beta-funnel/", StringComparison.Ordinal);
-                if (funnel || path == "/api/v1/lobby/me" || path.StartsWith("/api/v1/royal/",StringComparison.Ordinal) || path.StartsWith("/api/v1/ranked/pilot/",StringComparison.Ordinal) || (method == "GET" && path.Contains("?afterStateVersion="))) request.redirectLimit = 0;
+                if (funnel || path == "/api/v1/lobby/me" || path.StartsWith("/api/v1/social/",StringComparison.Ordinal) || path.StartsWith("/api/v1/royal/",StringComparison.Ordinal) || path.StartsWith("/api/v1/ranked/pilot/",StringComparison.Ordinal) || (method == "GET" && path.Contains("?afterStateVersion="))) request.redirectLimit = 0;
                 if (!funnel) request.SetRequestHeader("X-Hokm-Device-Id", _deviceId);
                 request.SetRequestHeader(ClientReleaseProtocol.Header, ClientReleaseProtocol.Version);
                 request.SetRequestHeader(ClientReleaseProtocol.RulesHeader, ClientReleaseProtocol.Rules);
@@ -1127,3 +1127,4 @@ namespace Hokmnameh.Unity
         }
     }
 }
+

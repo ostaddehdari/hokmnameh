@@ -50,10 +50,14 @@ internal static class SocialLeaderboardEndpoints
             var rows=SocialLeaderboard.Project(who.AccountId,season,board.Filter,score.Value,board.Candidates);
             if(rows==null)return Results.StatusCode(503);
             // Rank the complete authorized scope before bounding the response.
-            return Results.Ok(new{schemaVersion=1,seasonId=season.Id,scope,metric,total=rows.Count,
-                truncated=rows.Count>100,rows=rows.Take(100).ToArray()});
+            int validForMs=(int)Math.Floor((TimeSpan.FromSeconds(30)-(clock.GetUtcNow()-board.ObservedAt)).TotalMilliseconds);
+            if(validForMs<=0||validForMs>30000)return Results.StatusCode(503);
+            return Results.Ok(new{schemaVersion=1,seasonId=season.Id,scope,metric,total=rows.Count,validForMs,
+                truncated=rows.Count>100,rows=rows.Take(100).Select(row=>new{row.Rank,row.PublicProfileId,row.Nickname,row.AvatarId,
+                    row.Cups,row.Played,row.Wins,hasMetrics=true,hasWinPercent=row.WinPercent.HasValue,displayWinPercent=row.WinPercent??0m,row.WinPercent}).ToArray()});
         }
         catch(NpgsqlException){return Results.StatusCode(503);}
         catch(InvalidOperationException){return Results.StatusCode(503);}
     }
 }
+

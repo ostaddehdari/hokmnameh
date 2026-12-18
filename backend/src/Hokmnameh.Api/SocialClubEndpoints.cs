@@ -22,13 +22,13 @@ internal static class SocialClubEndpoints
         var cs=app.Configuration.GetConnectionString("Postgres")!;
         var store=new SocialClubStore(cs);var profiles=new SocialProfileStore(cs);var group=api.MapGroup("/api/v1/social/clubs");
         group.MapGet("/consent",(HttpContext ctx,AuthService auth,CancellationToken ct)=>WithActor(ctx,auth,ct,async actor=>
-            await store.SetPilotConsentAsync(actor,null,ct) is bool enabled?Results.Ok(new{enabled}):Results.NotFound()))
+            await store.SetPilotConsentAsync(actor,null,ct) is bool enabled?Results.Ok(new{known=true,enabled}):Results.NotFound()))
             .RequireRateLimiting("authenticated-command");
         group.MapPut("/consent",(ConsentInput input,HttpContext ctx,AuthService auth,CancellationToken ct)=>WithActor(ctx,auth,ct,async actor=>
         {
             if(input.Enabled is not bool enable)return Results.BadRequest();
             if(enable&&await profiles.EnsureOwnSettingsAsync(actor,ct) is null)return Results.NotFound();
-            return await store.SetPilotConsentAsync(actor,enable,ct) is bool enabled?Results.Ok(new{enabled}):Results.NotFound();
+            return await store.SetPilotConsentAsync(actor,enable,ct) is bool enabled?Results.Ok(new{known=true,enabled}):Results.NotFound();
         })).RequireRateLimiting("social-write");
         group.MapGet("",(Guid? after,int? limit,HttpContext ctx,AuthService auth,CancellationToken ct)=>WithActor(ctx,auth,ct,async actor=>
         {
@@ -76,3 +76,4 @@ internal static class SocialClubEndpoints
         catch(NpgsqlException){return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);}
     }
 }
+

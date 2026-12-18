@@ -169,7 +169,7 @@ namespace Hokmnameh.Unity
             && !_rankedRehearsal.IsOpen
 #endif
             ;
-        private void SyncLobby() { bool visible=LobbyVisible; _lobby?.SetVisible(visible); SyncLobbySnapshot(visible); }
+        private void SyncLobby() { bool visible=LobbyVisible; _lobby?.SetVisible(visible); SyncLobbySnapshot(visible); SyncSocialPlayer(visible); }
 
         private void StartOfflinePractice(int difficulty)
         {
@@ -1545,4 +1545,5 @@ namespace Hokmnameh.Unity
         }
     }
 }
+
 

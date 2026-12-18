@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using Hokmnameh.Api;
+using Hokmnameh.Unity;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.RateLimiting;
@@ -88,6 +89,12 @@ internal static class SocialClubHttpSmoke
                 preview.Json!.Value.GetProperty("members").GetArrayLength()==0&&
                 (await Send(path,HttpMethod.Get,other.AccessToken)).Code==404&&
                 await Action(other.AccessToken,2,"accept",invite:invitation)==404,"only invited account can preview/accept; no private roster");
+            var clubQuery=SocialPlayerQuery.List(SocialPlayerPage.Clubs);
+            var clubList=SocialPlayerData.Parse(clubQuery,inbox.Json!.Value.GetRawText());
+            var detailQuery=SocialPlayerQuery.Detail(SocialPlayerPage.Club,club.ToString("D"));
+            var previewView=SocialPlayerData.Parse(detailQuery,preview.Json!.Value.GetRawText());
+            assert(clubList?.Clubs.Length==1&&clubList.Clubs[0].role=="invitee"&&previewView?.Club.members.Length==0&&
+                Guid.Parse(previewView.Club.invitationId)==invitation,"S09-W01-T03 actual club list and invited-only roster map to Unity");
             assert(await Consent(b.AccessToken,false)==200&&(await Send("",HttpMethod.Get,b.AccessToken)).Json!.Value.GetArrayLength()==0&&
                 (await Send(path,HttpMethod.Get,b.AccessToken)).Code==404&&await Action(b.AccessToken,2,"accept",invite:invitation)==404,
                 "withdrawal hides invitation and blocks acceptance");
@@ -98,6 +105,9 @@ internal static class SocialClubHttpSmoke
                 roster.Json.Value.GetProperty("members").EnumerateArray().All(m=>!m.TryGetProperty("accountId",out _))&&
                 roster.Json.Value.GetProperty("members").EnumerateArray().Any(m=>m.GetProperty("publicProfileId").GetGuid()==aa),
                 "member sees club aliases, not account IDs");
+            var memberView=SocialPlayerData.Parse(detailQuery,roster.Json!.Value.GetRawText());
+            assert(memberView?.Club.role=="member"&&memberView.Club.members.Any(x=>Guid.Parse(x.publicProfileId)==aa),
+                "S09-W01-T03 actual member roster DTO uses authorized public aliases");
             assert(await Action(b.AccessToken,3,"transfer",aa)==404&&await Action(a.AccessToken,3,"transfer",bb)==200&&
                 await Action(a.AccessToken,4,"remove",bb)==404,"only leader can transfer or remove");
             assert(await Action(b.AccessToken,4,"remove",aa)==200&&(await Send(path,HttpMethod.Get,a.AccessToken)).Code==404&&
@@ -128,3 +138,4 @@ internal static class SocialClubHttpSmoke
         finally{await host.StopAsync(CancellationToken.None);}
     }
 }
+
