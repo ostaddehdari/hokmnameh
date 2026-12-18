@@ -79,6 +79,28 @@ internal static class AdInventoryPostgresSmoke
         var restoredTicket=route.Issue(5.06,true);
         assert(restoredTicket!=Guid.Empty&&!route.TryConsume(unsafeDelivery,5.07,true)&&
             route.TryConsume(restoredTicket,5.07,true),"stale response cannot clear a new genuinely safe ticket");
+        route.Observe(routeSession,true,false,7);
+        var midframeTicket=route.Issue(7.10,true);
+        assert(midframeTicket!=Guid.Empty&&!route.TryConsume(midframeTicket,7.05,true)&&
+            route.Capture(7.11)==Guid.Empty&&route.Issue(7.12,true)==Guid.Empty,
+            "off-frame clock rollback within one fresh navigation frame revokes route and delivery");
+        var freshAfterRollback=route.Observe(routeSession,true,false,7.13);
+        var freshTicket=route.Issue(7.14,true);
+        assert(freshAfterRollback!=Guid.Empty&&freshTicket!=Guid.Empty&&route.TryConsume(freshTicket,7.15,true),
+            "fresh safe navigation after clock loss can capture a new one-shot response");
+        var staleCaptureTicket=route.Issue(7.16,true);
+        assert(staleCaptureTicket!=Guid.Empty&&route.Capture(7.40)==Guid.Empty&&
+            !route.TryConsume(staleCaptureTicket,7.17,true)&&route.Issue(7.18,true)==Guid.Empty,
+            "stale off-frame capture resets all authority even if later timestamp looks fresh");
+        route.Observe(routeSession,true,false,8);
+        var frameRewindTicket=route.Issue(8.10,true);
+        assert(frameRewindTicket!=Guid.Empty&&route.Observe(routeSession,true,false,8.05)==Guid.Empty&&
+            !route.TryConsume(frameRewindTicket,8.11,true),"navigation sample must also follow last off-frame sample");
+        route.Observe(routeSession,true,false,9);
+        var badClockTicket=route.Issue(9.01,true);
+        assert(badClockTicket!=Guid.Empty&&route.Capture(double.NaN)==Guid.Empty&&
+            !route.TryConsume(badClockTicket,9.02,true),"invalid off-frame clock revokes pending route");
+        Console.WriteLine("PASS: S10-W01-T03 off-frame creative route clock and expiry invalidate tickets; synthetic only");
         assert(Hokmnameh.Unity.LobbyInlineAdRoute.FitsViewport(1000,1000,0,0,400,720)&&
             !Hokmnameh.Unity.LobbyInlineAdRoute.FitsViewport(1000,1000,950,0,500,1000)&&
             !Hokmnameh.Unity.LobbyInlineAdRoute.FitsViewport(1000,1000,0,950,1000,500)&&
