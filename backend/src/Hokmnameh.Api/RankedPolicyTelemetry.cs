@@ -43,9 +43,9 @@ internal sealed record RankedQueueKpi(string QueueType,string Region,string Leag
     double? FavoredSideP50,double? FavoredSideP95);
 
 internal sealed record RankedCalibrationReceipt(Guid MatchId,RankedLineupKind Kind,string SkillBand,
-    double PredictedTeam0Win,int WinningTeam);
+    double PredictedTeam0Win,int WinningTeam,string? PolicyVersion=null,string? ModelVersion=null);
 internal sealed record RankedCalibrationKpi(RankedLineupKind Kind,string SkillBand,int ProbabilityBin,int Samples,
-    double MeanPrediction,double ActualTeam0WinRate,double BrierScore);
+    double MeanPrediction,double ActualTeam0WinRate,double BrierScore,string PolicyVersion,string ModelVersion);
 
 // Bounded, trusted offline aggregates. No player IDs or private hand values leave
 // the input collection. Null denotes absent denominator; unmatched waits remain separate.
@@ -78,17 +78,29 @@ internal static class RankedPolicyTelemetry
             }).ToArray();
     }
 
+    private static bool CalibrationVersion(string? value)=>value is {Length:>0 and <=64}&&
+        value.All(c=>c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '-' or '_' or '.');
+    internal static bool HasCalibrationVersions(RankedCalibrationReceipt? row)=>row is not null&&
+        CalibrationVersion(row.PolicyVersion)&&CalibrationVersion(row.ModelVersion);
+
     internal static IReadOnlyList<RankedCalibrationKpi> Calibrate(IReadOnlyList<RankedCalibrationReceipt> rows)
     {
-        if(rows.Count>Limit||rows.Select(x=>x.MatchId).Distinct().Count()!=rows.Count||
-            rows.Any(x=>x.MatchId==Guid.Empty||!Enum.IsDefined(x.Kind)||!RankedNetworkPolicy.ValidRegion(x.SkillBand)||
-                !double.IsFinite(x.PredictedTeam0Win)||x.PredictedTeam0Win<0||x.PredictedTeam0Win>1||x.WinningTeam is not(0 or 1)))
+        if(rows is null||rows.Count>Limit||rows.Any(x=>x is null||x.MatchId==Guid.Empty||!Enum.IsDefined(x.Kind)||
+                !RankedNetworkPolicy.ValidRegion(x.SkillBand)||!double.IsFinite(x.PredictedTeam0Win)||
+                x.PredictedTeam0Win<0||x.PredictedTeam0Win>1||x.WinningTeam is not(0 or 1)||
+                ((x.PolicyVersion is not null||x.ModelVersion is not null)&&!HasCalibrationVersions(x)))||
+            rows.Select(x=>x.MatchId).Distinct().Count()!=rows.Count)
             throw new ArgumentException("Invalid/duplicate calibration receipt.");
-        return rows.GroupBy(x=>(x.Kind,x.SkillBand,Bin:Math.Min(9,(int)(x.PredictedTeam0Win*10))))
-            .OrderBy(g=>g.Key.Kind).ThenBy(g=>g.Key.SkillBand).ThenBy(g=>g.Key.Bin)
+        // Legacy evidence has neither version. Retain its row/count but do not
+        // combine unknown models or silently attribute them to a current policy.
+        return rows.Where(HasCalibrationVersions)
+            .GroupBy(x=>(x.PolicyVersion,x.ModelVersion,x.Kind,x.SkillBand,Bin:Math.Min(9,(int)(x.PredictedTeam0Win*10))))
+            .OrderBy(g=>g.Key.PolicyVersion,StringComparer.Ordinal).ThenBy(g=>g.Key.ModelVersion,StringComparer.Ordinal)
+            .ThenBy(g=>g.Key.Kind).ThenBy(g=>g.Key.SkillBand,StringComparer.Ordinal).ThenBy(g=>g.Key.Bin)
             .Select(g=>new RankedCalibrationKpi(g.Key.Kind,g.Key.SkillBand,g.Key.Bin,g.Count(),
                 g.Average(x=>x.PredictedTeam0Win),g.Average(x=>x.WinningTeam==0?1d:0d),
-                g.Average(x=>Math.Pow(x.PredictedTeam0Win-(x.WinningTeam==0?1d:0d),2)))).ToArray();
+                g.Average(x=>Math.Pow(x.PredictedTeam0Win-(x.WinningTeam==0?1d:0d),2)),
+                g.Key.PolicyVersion!,g.Key.ModelVersion!)).ToArray();
     }
 
     private static double? Percentile(double[] values,double p)
