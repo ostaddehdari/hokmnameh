@@ -58,7 +58,7 @@ internal static class EndToEndQaScenarios
             Check(control.Game.turn == 0, "Hakem leads the first trick");
             var mailbox = new RealtimeMailbox();
             long oldEpoch = mailbox.Begin();
-            mailbox.Publish(oldEpoch, sockets[0].Messages[^1]);
+            mailbox.Publish(oldEpoch, sockets[0].Messages[^1], control.Version);
             mailbox.End(oldEpoch);
             room.RemoveSocket(connections[0]);
             room.Leave(accounts[0], new(control.Epoch, SyntheticId(22)));
@@ -77,8 +77,8 @@ internal static class EndToEndQaScenarios
             await room.BroadcastAsync(ct);
             room.RemoveSocket(SyntheticId(23));
             var newEpoch = mailbox.Begin();
-            mailbox.Publish(newEpoch, reconnected.Messages.Single());
-            mailbox.Publish(oldEpoch, sockets[0].Messages[^1]);
+            mailbox.Publish(newEpoch, reconnected.Messages.Single(), played.Version);
+            mailbox.Publish(oldEpoch, sockets[0].Messages[^1], control.Version);
             Check(mailbox.TryRead(out var recovered, out var epoch) && epoch == newEpoch,
                 "A delayed frame cannot replace the reconnect generation");
             using (var frame = JsonDocument.Parse(recovered))
@@ -103,10 +103,10 @@ internal static class EndToEndQaScenarios
                 for(int seat=0;seat<4;seat++)
                 {
                     var m=new RealtimeMailbox();var previous=m.Begin();
-                    m.Publish(previous,sockets[seat].Messages[0]);m.Acknowledge(previous,control.Version);m.End(previous);
+                    m.Publish(previous,sockets[seat].Messages[0],control.Version);m.Acknowledge(previous,control.Version);m.End(previous);
                     var current=m.Begin();
-                    m.Publish(current,freshSockets[seat].Messages.Single());
-                    m.Publish(previous,sockets[seat].Messages[0]);m.Acknowledge(previous,long.MaxValue);
+                    m.Publish(current,freshSockets[seat].Messages.Single(),reclaimed.Version);
+                    m.Publish(previous,sockets[seat].Messages[0],control.Version);m.Acknowledge(previous,long.MaxValue);
                     Check(m.TryRead(out var body,out var gen)&&gen==current&&m.TakeAck(current)==-1,"old frame and ACK cannot cross reconnect generation");
                     using var data=JsonDocument.Parse(body);
                     var snapshot=data.RootElement.GetProperty("state").Deserialize<GameSnapshot>(Wire)!;

@@ -83,6 +83,7 @@ if (args is ["--s12-rl01"])
 }
 if (args is ["--s13-qa"])
 {
+    await RealtimeTransportSmoke.RunAsync();
     await EndToEndQaScenarios.RunAsync();
     return;
 }
@@ -1800,7 +1801,8 @@ using (var randomSecond = E04Shuffle.CreateRandom(fixtureMatch, 2, ClassicRules.
     Assert(mailbox.Epoch == 0 && !mailbox.TryRead(out _, out _) && mailbox.TakeAck(0) == -1,
         "realtime mailbox starts empty and disconnected");
     long epoch1 = mailbox.Begin();
-    for (var i = 1; i <= 400; ++i) mailbox.Publish(epoch1, "state-" + i);
+    for (var i = 1; i <= 400; ++i) mailbox.Publish(epoch1, "state-" + i, i);
+    mailbox.Publish(epoch1, "out-of-order", 399);
     Assert(mailbox.TryRead(out var latest, out var gotEpoch) && latest == "state-400" &&
         gotEpoch == epoch1 && !mailbox.TryRead(out _, out _),
         "realtime mailbox retains exactly one newest snapshot under burst");
@@ -1815,7 +1817,7 @@ using (var randomSecond = E04Shuffle.CreateRandom(fixtureMatch, 2, ClassicRules.
     mailbox.Acknowledge(epoch1, 400);
     Assert(mailbox.TakeAck(epoch1) == -1,
         "realtime duplicate acknowledgement cannot requeue an already sent version");
-    mailbox.Publish(epoch1, "old-pending");
+    mailbox.Publish(epoch1, "old-pending", 401);
     mailbox.Acknowledge(epoch1, 401);
     mailbox.End(epoch1);
     Assert(mailbox.Epoch == -epoch1 && !mailbox.TryRead(out _, out _) && mailbox.TakeAck(epoch1) == -1,
@@ -1823,8 +1825,8 @@ using (var randomSecond = E04Shuffle.CreateRandom(fixtureMatch, 2, ClassicRules.
     long epoch2 = mailbox.Begin();
     Assert(epoch2 > epoch1 && !mailbox.TryRead(out _, out _) && mailbox.TakeAck(epoch2) == -1,
         "realtime reconnect exposes a distinct empty transport epoch");
-    mailbox.Publish(epoch2, "fresh");
-    mailbox.Publish(epoch1, "stale-after-reconnect");
+    mailbox.Publish(epoch2, "fresh", 5);
+    mailbox.Publish(epoch1, "stale-after-reconnect", 1000);
     mailbox.Acknowledge(epoch1, 1000);
     mailbox.End(epoch1);
     Assert(mailbox.TryRead(out var fresh, out var freshEpoch) && fresh == "fresh" &&
