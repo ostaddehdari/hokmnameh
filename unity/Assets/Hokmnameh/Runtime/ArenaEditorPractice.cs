@@ -1,4 +1,4 @@
-#if UNITY_EDITOR
+#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
 using System;
 using Hokmnameh.Core;
 using Hokmnameh.Core.Arena;
@@ -11,7 +11,7 @@ namespace Hokmnameh.Unity
         private readonly ArenaEditorPractice _arenaEditor = new ArenaEditorPractice();
     }
 
-    // Explicit Editor-only, offline training. Unity draws only seat zero's
+    // Explicit Editor or diagnostic-staging-Android offline training. Unity draws only seat zero's
     // projection; the local bots each receive their own scoped projection.
     internal sealed class ArenaEditorPractice
     {
@@ -27,10 +27,27 @@ namespace Hokmnameh.Unity
         private long _botAfter;
         private readonly ArenaPowerCue _powerCue=new ArenaPowerCue();
         private ArenaActionKind? _pending;
-        private bool _usingBreak, _showTutorial = true, _denied;
+        private bool _usingBreak, _showTutorial = true, _denied, _suspendedNotice;
+        private float _controlHeight=58f;
+#if !UNITY_EDITOR
+        private bool? _localEligible;
+#endif
         private GUIStyle _copy, _cardDark, _cardRed;
 
         internal bool IsOpen { get; private set; }
+        internal bool CanOpen
+        {
+            get
+            {
+#if UNITY_EDITOR
+                return ArenaPresentationPolicy.CanOpenLocalLesson(true,false,false,false);
+#else
+                if(!_localEligible.HasValue)_localEligible=ArenaPresentationPolicy.CanOpenLocalLesson(false,true,
+                    Debug.isDebugBuild,AndroidCandidateResource.Read()?.channel=="staging");
+                return _localEligible.Value;
+#endif
+            }
+        }
 
         private static long NowMs => (long)(Time.realtimeSinceStartupAsDouble * 1000);
         private static bool EffectsEnabled => PlayerPrefs.GetInt(EffectsPreference, 1) == 1;
@@ -38,12 +55,20 @@ namespace Hokmnameh.Unity
 
         internal void Open()
         {
+            if(!CanOpen)return;
             IsOpen = true;
-            _showTutorial = true;
+            _showTutorial = true;_suspendedNotice=false;
             ReturnToSelection();
         }
 
         internal void Release() => _faces.Release();
+        internal void Suspend()
+        {
+            if(!IsOpen)return;
+            // Offline deterministic lesson only: no pending decision survives
+            // an Android pause. Never advance a retained lesson on resume.
+            ReturnToSelection();_suspendedNotice=true;
+        }
 
         private void ReturnToSelection()
         {
@@ -74,7 +99,7 @@ namespace Hokmnameh.Unity
                 (deck[i], deck[target]) = (deck[target], deck[i]);
             }
 
-            ReturnToSelection();
+            ReturnToSelection();_suspendedNotice=false;
             _denied = !ArenaRound.TryCreatePractice(ArenaRound.RulesetId, true, Guid.NewGuid(),
                 opponentHakem ? 1 : PlayerSeat, deck, NowMs, out _round);
         }
@@ -161,8 +186,11 @@ namespace Hokmnameh.Unity
             ClearPending();
         }
 
-        internal void Draw(GUIStyle heading, GUIStyle body, bool persian)
+        internal void Draw(GUIStyle heading, GUIStyle body, bool persian,SafeAreaFrame frame)
         {
+            if(!CanOpen){IsOpen=false;ReturnToSelection();return;}
+            var touch=HandGridPolicy.Create(frame,13,Screen.dpi);_controlHeight=touch.CardHeight;
+            int columns=Math.Min(4,touch.Columns);
             if (_copy == null)
             {
                 _copy = new GUIStyle(body) { wordWrap = true, padding = new RectOffset(5, 5, 0, 0) };
@@ -173,7 +201,11 @@ namespace Hokmnameh.Unity
             }
 
             Line("title", "Arena practice", heading, persian, 52);
+#if UNITY_EDITOR
             Line("sandbox", "Experimental · Editor only · no online rewards", _copy, persian);
+#else
+            Line("qa-sandbox", "OFFLINE QA · no online rewards", _copy, persian);
+#endif
             if (Button("exit", "Back to local options", persian))
             {
                 IsOpen = false;
@@ -186,6 +218,7 @@ namespace Hokmnameh.Unity
                 if (Button(_showTutorial ? "hide-guide" : "show-guide", _showTutorial ? "Hide guide" : "Show guide", persian))
                     _showTutorial = !_showTutorial;
                 if (_showTutorial) DrawTutorial(persian);
+                if(_suspendedNotice)Line("qa-resume","Lesson cleared after suspension. Select a lesson again.",_copy,persian,48);
                 DrawEffectsToggle(persian);
                 if (Button("start-hakem", "Train as Hakem", persian)) Start(false);
                 if (Button("start-veto", "Train against the Hakem", persian)) Start(true);
@@ -204,7 +237,7 @@ namespace Hokmnameh.Unity
                 return;
             }
 
-            DrawHand(view, persian);
+            DrawHand(view, persian,columns);
             DrawActions(view, persian);
             if (_denied) Line("rejected", "Action unavailable. Select again on the current turn.", _copy, persian);
             DrawEffectsToggle(persian);
@@ -290,7 +323,7 @@ namespace Hokmnameh.Unity
             GUILayout.EndHorizontal();
         }
 
-        private void DrawHand(ArenaSeatSnapshot view, bool persian)
+        private void DrawHand(ArenaSeatSnapshot view, bool persian,int columns)
         {
             if (view.Hand.Length == 0) return;
             Line("your-hand", "Your hand", _copy, persian, 32);
@@ -303,9 +336,9 @@ namespace Hokmnameh.Unity
                 ClearPending();
                 _usingBreak = next;
             }
-            for (int first = 0; first < view.Hand.Length; first += 4)
+            for (int first = 0; first < view.Hand.Length; first += columns)
             {
-                int count = Math.Min(4, view.Hand.Length - first);
+                int count = Math.Min(columns, view.Hand.Length - first);
                 GUILayout.BeginHorizontal();
                 for (int i = 0; i < count; i++)
                 {
@@ -314,7 +347,7 @@ namespace Hokmnameh.Unity
                         _usingBreak?ArenaActionKind.BreakSuit:ArenaActionKind.PlayCard,card);
                     bool selected = _pendingRevision == view.Revision && _pendingValue == card &&
                         (_pending == ArenaActionKind.PlayCard || _pending == ArenaActionKind.BreakSuit);
-                    Rect area = GUILayoutUtility.GetRect(0, 48, GUILayout.ExpandWidth(true));
+                    Rect area = GUILayoutUtility.GetRect(0, _controlHeight, GUILayout.ExpandWidth(true));
                     bool original = GUI.enabled;
                     GUI.enabled = original && legal;
                     if (GUI.Button(area, GUIContent.none))
@@ -354,7 +387,7 @@ namespace Hokmnameh.Unity
             {
                 // Selection is not communicated solely by a color change in
                 // the possibly scrolled hand; retain the exact card here.
-                Rect preview=GUILayoutUtility.GetRect(0,56,GUILayout.ExpandWidth(true));
+                Rect preview=GUILayoutUtility.GetRect(0,_controlHeight,GUILayout.ExpandWidth(true));
                 DrawFace(preview,card,true,true);
                 string suit=SuitKeys[HokmGame.SuitOf(card)];
                 Line(suit,suit,_copy,persian,27);
@@ -392,7 +425,7 @@ namespace Hokmnameh.Unity
         private bool Button(string key, string english, bool persian)
         {
             bool translated = persian && Labels.HasLabel(key);
-            bool pressed = GUILayout.Button(translated ? "" : english, GUILayout.Height(46));
+            bool pressed = GUILayout.Button(translated ? "" : english, GUILayout.Height(_controlHeight));
             if (translated && Event.current.type == EventType.Repaint)
                 Labels.TryDraw(GUILayoutUtility.GetLastRect(), _copy.normal.textColor, key);
             return pressed;

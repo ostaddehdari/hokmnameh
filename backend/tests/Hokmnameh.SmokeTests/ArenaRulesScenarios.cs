@@ -234,6 +234,18 @@ internal static class ArenaRulesScenarios
         var transferred=round.Snapshot(0,Start);
         lateCue.Observe(transferred.Revision,transferred.LastAction,Start);
         Need(lateCue.Highlight(transferred.Revision,transferred.LastAction,Start,true,false),"new contiguous public power appears");
+        int sandboxCases=0;
+        foreach(bool editor in new[]{false,true})
+        foreach(bool androidDevelopment in new[]{false,true})
+        foreach(bool diagnostics in new[]{false,true})
+        foreach(bool staging in new[]{false,true})
+        {
+            Need(ArenaPresentationPolicy.CanOpenLocalLesson(editor,androidDevelopment,diagnostics,staging)==
+                (editor||(androidDevelopment&&diagnostics&&staging)),"offline tutorial restricted to editor or diagnostic staging Android");
+            sandboxCases++;
+        }
+        Need(sandboxCases==16,"all local tutorial profile combinations");
+        Console.WriteLine("PASS: S14-W02-T01 offline lesson gated to editor or diagnostic staging Android, never production");
         Console.WriteLine("PASS: S14-W02-T01/T02/T03 exact private card confirmation and no replay of retained or skipped public power cues");
         Console.WriteLine("PASS: S14-W02-T01/T02/T03 tactical selection exact revision/seat/deadline, public-only optional cue and reduced motion; synthetic");
     }
