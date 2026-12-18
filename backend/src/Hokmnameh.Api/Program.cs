@@ -205,6 +205,7 @@ api.MapDevelopmentSocialClubs(app);
 api.MapDevelopmentArena(app);
 api.MapDevelopmentRoyalFocus(app);
 api.MapDevelopmentRoyalPlayer(app);
+api.MapDevelopmentRoyalHallPlayer(app);
 api.MapDevelopmentRoyalVictory(app);
 api.MapDevelopmentRoyalEquipment(app);
 api.MapDevelopmentRoyalOperations(app);

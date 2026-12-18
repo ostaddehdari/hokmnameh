@@ -367,6 +367,10 @@ internal static class RoyalRegistryPostgresSmoke
         var puzzleApproval=Approval(puzzle);
         assert(hall.PublishPolicy(policy,hallGift,puzzleApproval)==RoyalPublicationDecision.InsertRevision&&
             hall.PublishPolicy(policy,hallGift,puzzleApproval)==RoyalPublicationDecision.ExactReplay,"unique approved puzzle");
+        var playerAuthority=new RoyalHallPlayerHttpSmoke.Authority(new(puzzle,puzzleApproval.DecisionId,
+            "هر سه نماد را یک بار انتخاب کنید.", "Use each recovered symbol once."));
+        var lockedHall=hall.ReadPlayer(player,playerAuthority);
+        assert(lockedHall is {Status:"Locked",Completed:4,Clues:0,HintEn:null,Symbols.Length:0},"own Hall locked until trusted clues committed");
         assert(hall.Submit(player,puzzle,syntheticAnswer).Status==RoyalHallPuzzleStatus.Locked&&
             hall.Submit(players[2],puzzle,syntheticAnswer).Status==RoyalHallPuzzleStatus.Locked,"Hall requires own completions AND clues");
         assert(hall.RecordClue(player,puzzle,RoyalHallSymbol.Root,Guid.NewGuid())==RoyalHallClueWrite.Unavailable,"untrusted clue evidence refused");
@@ -377,9 +381,9 @@ internal static class RoyalRegistryPostgresSmoke
             "one evidence cannot masquerade as another clue");
         assert(hall.Submit(player,puzzle,syntheticAnswer.Reverse().ToArray()).Status==RoyalHallPuzzleStatus.Incorrect&&
             hall.ReadPending(200).All(x=>x.AccountId!=player),"wrong answer does not create reward");
+        await RoyalHallPlayerHttpSmoke.RunAsync(cs,hall,playerAuthority,identities[0].AccessToken,identities[2].AccessToken,player,puzzle,syntheticAnswer,assert);
         var unlocks=await Task.WhenAll(Enumerable.Range(0,4).Select(_=>Task.Run(()=>hall.Submit(player,puzzle,syntheticAnswer))));
-        assert(unlocks.Count(x=>x.Status==RoyalHallPuzzleStatus.Proposed)==1&&unlocks.Count(x=>x.Status==RoyalHallPuzzleStatus.Replay)==3,
-            "simultaneous correct submissions create one achievement and gate");
+        assert(unlocks.All(x=>x.Status==RoyalHallPuzzleStatus.Replay),"HTTP simultaneous correct submissions already created one achievement and gate");
         var pendingHall=hall.ReadPending(200).Single(x=>x.AccountId==player);
         reviewHeld=true;assert(hall.Settle(pendingHall)==RoyalHallSettlement.Held,"review hold preserves pending Hall grant");
         reviewHeld=false;released=false;assert(hall.Settle(pendingHall)==RoyalHallSettlement.Held,"paused release preserves pending Hall grant");
@@ -387,6 +391,8 @@ internal static class RoyalRegistryPostgresSmoke
         var settlements=await Task.WhenAll(Task.Run(()=>hall.Settle(pendingHall)),Task.Run(()=>hall.Settle(pendingHall)));
         assert(settlements.Count(x=>x==RoyalHallSettlement.Settled)==1&&settlements.Count(x=>x==RoyalHallSettlement.AlreadySettled)==1,
             "Hall inventory and settlement exactly once");
+        assert(hall.ReadPlayer(player,playerAuthority) is {Status:"Solved",RewardStatus:"Claimed",HintEn:null},
+            "Hall player claimed state only after durable settlement");
         var revision2=puzzle with {Revision="2"};
         var secondPolicy=new RoyalHallPuzzlePolicy(revision2,true,policy.Requirements,hallGift.Reference,policy.MemoryGate,syntheticAnswer);
         assert(hall.PublishPolicy(secondPolicy,hallGift,Approval(revision2))==RoyalPublicationDecision.InsertRevision&&
