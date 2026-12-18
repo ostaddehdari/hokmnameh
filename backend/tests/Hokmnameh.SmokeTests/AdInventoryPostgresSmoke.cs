@@ -10,6 +10,27 @@ internal static class AdInventoryPostgresSmoke
     {
         var cfg=new NpgsqlConnectionStringBuilder(cs);
         if(cfg.Database!="hokmnameh_ci"||cfg.Host is not("localhost" or "127.0.0.1"))return;
+        // Exact local Unity guard, with no advertiser/creative/receipt or physical-device claim.
+        var lease=new Hokmnameh.Unity.InlineAdVisualLease();
+        var home=Hokmnameh.Unity.InlineAdVisualLease.Surface.Lobby;
+        var results=Hokmnameh.Unity.InlineAdVisualLease.Surface.CompletedResults;
+        assert(!lease.Present(home,null,10,0),"S10-W01-T03 local banner defaults off without navigation");
+        lease.Observe(home,null,true,false,1);
+        assert(lease.Present(home,null,10,1)&&lease.Visible(1.1),"S10-W01-T03 local approved surface fresh display");
+        lease.Observe(home,null,true,false,1.2);
+        assert(lease.Visible(1.3)&&!lease.Visible(1.5),"S10-W01-T03 stale frame clears local banner");
+        lease.Observe(home,null,true,false,1.6);
+        assert(!lease.Visible(1.6),"S10-W01-T03 missed observation cannot resume banner");
+        assert(lease.Present(home,null,1,1.6),"S10-W01-T03 explicit fresh presentation");
+        lease.Observe(home,null,true,true,1.7);
+        assert(!lease.Visible(1.7)&&!lease.Present(home,null,1,1.7),"S10-W01-T03 blocking overlay denies banner");
+        var fixtureMatch=Guid.NewGuid();
+        lease.Observe(results,fixtureMatch,true,false,2);
+        assert(!lease.Present(results,Guid.NewGuid(),1,2)&&lease.Present(results,fixtureMatch,1,2),"S10-W01-T03 exact completed result identity");
+        lease.Observe(results,fixtureMatch,false,false,2.1);
+        assert(!lease.Visible(2.1),"S10-W01-T03 loss of focus clears banner");
+        lease.Observe(results,fixtureMatch,true,false,3);
+        assert(!lease.Present(results,fixtureMatch,double.NaN,3)&&lease.Present(results,fixtureMatch,.1,3)&&!lease.Visible(3.11),"S10-W01-T03 finite monotonic expiry");
         var now=DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         var clock=new Clock(now);var store=new AdInventoryStore(cs,clock);
         using var db=new NpgsqlConnection(cs);db.Open();
