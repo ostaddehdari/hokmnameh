@@ -12,6 +12,9 @@ using Npgsql;
 
 internal static class LobbyAccountHttpSmoke
 {
+    // Fixed, otherwise unused quarter isolates the global season registry from other CI scenarios.
+    private sealed class FixtureClock(DateTimeOffset now):TimeProvider { public override DateTimeOffset GetUtcNow()=>now; }
+    private static readonly DateTimeOffset SnapshotNow=new(2084,6,12,1,2,3,TimeSpan.Zero);
     internal static async Task RunAsync(string cs,Action<bool,string> assert)
     {
         var cfg=new NpgsqlConnectionStringBuilder(cs);
@@ -24,7 +27,7 @@ internal static class LobbyAccountHttpSmoke
             b.Logging.ClearProviders();b.WebHost.UseUrls("http://127.0.0.1:0");
             b.Configuration.AddInMemoryCollection(new Dictionary<string,string?>{
                 ["ConnectionStrings:Postgres"]=cs,["Hokm:LobbySnapshot:Enabled"]=enabled.ToString()});
-            b.Services.AddSingleton<AuthService>();
+            b.Services.AddSingleton<AuthService>();b.Services.AddSingleton<TimeProvider>(new FixtureClock(SnapshotNow));
             b.Services.AddRateLimiter(o=>o.AddFixedWindowLimiter("authenticated-command",l=>
             {l.PermitLimit=40;l.Window=TimeSpan.FromMinutes(1);l.QueueLimit=0;}));
             var app=b.Build();app.UseRouting();app.UseRateLimiter();
@@ -63,7 +66,7 @@ internal static class LobbyAccountHttpSmoke
                 (await ledger.ApplyAsync(WalletLedgerReceipt.FromAuthorizedDebit(Guid.NewGuid(),a.AccountId,WalletCurrency.Soft,10,"lobby-fixture"),ct)).Decision==WalletLedgerWriteDecision.Append&&
                 (await ledger.ApplyAsync(WalletLedgerReceipt.FromAuthorizedGrant(Guid.NewGuid(),a.AccountId,WalletCurrency.Hard,7,"lobby-fixture"),ct)).Decision==WalletLedgerWriteDecision.Append,
                 "fixture game ledger genuine zero soft and independent hard");
-            var season=RankedSeasonPolicy.WindowContaining(DateTimeOffset.UtcNow);
+            var season=RankedSeasonPolicy.WindowContaining(SnapshotNow);
             var prior=RankedSeasonPolicy.WindowContaining(season.StartsAt.AddSeconds(-1));
             await using var db=new NpgsqlConnection(cs);await db.OpenAsync(ct);
             foreach(var window in new[]{season,prior})

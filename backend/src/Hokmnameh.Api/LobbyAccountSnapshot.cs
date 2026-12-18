@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 namespace Hokmnameh.Api;
@@ -55,6 +56,7 @@ internal static class LobbyAccountSnapshotEndpoints
         var connection=new NpgsqlConnectionStringBuilder(db){Timeout=4,CommandTimeout=5,MaxPoolSize=8,
             ApplicationName="hokm-lobby-snapshot-development"}.ConnectionString;
         var store=new LobbyAccountSnapshotStore(connection);
+        var clock=app.Services.GetService<TimeProvider>()??TimeProvider.System;
         api.MapGet("/api/v1/lobby/me",async (HttpContext http,AuthService auth,CancellationToken ct)=>
         {
             http.Response.Headers.CacheControl="private, no-store";
@@ -62,7 +64,7 @@ internal static class LobbyAccountSnapshotEndpoints
             {
                 var who=await auth.ValidateAsync(http.Request,ct);
                 if(who==null)return (IResult)Results.Unauthorized();
-                var snapshot=await store.ReadAsync(who.AccountId,DateTimeOffset.UtcNow,ct);
+                var snapshot=await store.ReadAsync(who.AccountId,clock.GetUtcNow().ToUniversalTime(),ct);
                 return snapshot==null?(IResult)Results.NotFound():Results.Ok(snapshot);
             }
             catch(NpgsqlException){return Results.StatusCode(503);}
