@@ -18,3 +18,10 @@ The batch also rejects any evidence ID reused as both outcome approval and
 independent review, even across different matches. Synthetic cases validate
 held/bot/overlap, exact boundary, disjoint cohorts and collision rejection;
 actual independently cleared seeds/outcomes and calibration remain open.
+
+Equal-start receipts sharing an account now exclude every affected reviewed
+observation, independently of GUID or input ordering. Such a tie has no
+trusted chronological winner; held or participation-excluded receipts still
+retain their own explicit disposition and fence the contradictory observation.
+Disjoint cohorts may proceed. This is a conservative input-quality guard in
+shadow replay only; no rating writer or policy activation is introduced.

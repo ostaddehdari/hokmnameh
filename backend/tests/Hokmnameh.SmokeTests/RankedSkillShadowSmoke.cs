@@ -54,6 +54,21 @@ internal static class RankedSkillShadowSmoke
                 sequence.BrierScore==.25&&sequence.Matches[3].PredictedTeam0==.5,
                 "held/bot and overlapping terminal intervals fence reviewed results until the exact clear boundary");
         }
+        // A GUID is only a deterministic output sort key, not evidence that
+        // one of two same-start, shared-account terminal receipts is earlier.
+        var tied=Match(first.Receipt.Result.StartedAt,1);
+        foreach(var input in new[]{new[]{first,tied},new[]{tied,first}})
+        {
+            var tie=RankedSkillShadowReplay.Run(policy,seeds,input)!;
+            assert(tie.Applied==0&&tie.Excluded==2&&tie.BrierScore==null&&
+                tie.Matches.All(row=>row.Disposition==RankedSkillShadowDisposition.MissingOrOverlappingSeed)&&
+                tie.Final.Values.All(skill=>skill.Mean==0&&skill.Uncertainty==10),
+                "equal-start shared account excludes both matches regardless of match-ID or input order");
+        }
+        var tiedHeld=tied with{IndependentReviewReceipt=null,ReviewCleared=false};
+        var heldTie=RankedSkillShadowReplay.Run(policy,seeds,[first,tiedHeld])!;
+        assert(heldTie.Applied==0&&heldTie.Held==1&&heldTie.Excluded==1&&heldTie.BrierScore==null,
+            "held same-start receipt cannot arbitrarily permit cleared conflicting sample");
         var otherIds=Enumerable.Range(0,4).Select(_=>Guid.NewGuid()).ToArray();
         var otherSeeds=otherIds.Select(id=>new RankedSkillShadowSeed(id,new(0,10),t)).ToArray();
         var independent=Match(t.AddMinutes(1),1);
@@ -62,6 +77,20 @@ internal static class RankedSkillShadowSmoke
         var simultaneous=RankedSkillShadowReplay.Run(policy,seeds.Concat(otherSeeds).ToArray(),[first,independent])!;
         assert(simultaneous.Applied==2&&simultaneous.Final.Count==8&&simultaneous.BrierScore==.25,
             "simultaneous completely disjoint original human cohorts do not block each other");
+        var partial=tied with{Receipt=tied.Receipt with{Result=tied.Receipt.Result with{
+            Seats=new[]{seats[0],new RoyalResultSeat(otherIds[0],0,true,true,false),
+                new RoyalResultSeat(otherIds[1],1,true,true,false),new RoyalResultSeat(otherIds[2],1,true,true,false)}}}};
+        var partialTie=RankedSkillShadowReplay.Run(policy,seeds.Concat(otherSeeds).ToArray(),[first,partial])!;
+        assert(partialTie.Applied==0&&partialTie.Excluded==2,"even one shared account is enough to exclude both equal-start receipts");
+        var malformed=tied with{Receipt=tied.Receipt with{Result=tied.Receipt.Result with{WinningTeam=99}}};
+        var invalidTie=RankedSkillShadowReplay.Run(policy,seeds,[malformed,first])!;
+        assert(invalidTie.Applied==1&&invalidTie.Excluded==1,
+            "structurally invalid receipt does not create an authoritative interval");
+        var mixedTie=RankedSkillShadowReplay.Run(policy,seeds.Concat(otherSeeds).ToArray(),[first,tied,independent])!;
+        assert(mixedTie.Applied==1&&mixedTie.Excluded==2&&mixedTie.BrierScore==.25&&
+            mixedTie.Matches.Single(row=>row.Match==independent.Receipt.Result.MatchId).Disposition==RankedSkillShadowDisposition.Applied,
+            "disjoint same-start cohort retains its calibration observation");
+        Console.WriteLine("PASS: S07-W01-T02 same-start shared-account ambiguity cannot select calibration by GUID");
         Console.WriteLine("PASS: S07-W01-T02 shadow chronology across held/excluded observations and independent review receipt separation");
         var extreme=ids.Select((id,i)=>new RankedSkillShadowSeed(id,new(i<2?-300:300,1),t)).ToArray();
         var surprise=RankedSkillShadowReplay.Run(policy,extreme,[first])!;
