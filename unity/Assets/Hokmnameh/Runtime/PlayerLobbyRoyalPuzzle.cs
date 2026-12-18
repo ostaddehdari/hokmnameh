@@ -83,9 +83,10 @@ namespace Hokmnameh.Unity
                         _overlay==LobbyOverlay.RoyalAccount&&_royalAccountPuzzle,CurrentPanel(),
                         b!=null&&b.IsInteractable()&&b.gameObject.activeInHierarchy))action();
                 };
-                b=Card(pane,title,null,x0,y0,x1,y1,guarded);buttons.Add(b);
+                string spoken=_persian?RoyalUiWords.Persian(title)??title:title;
+                b=Card(pane,title,null,x0,y0,x1,y1,guarded,preferredLogical:spoken==title?null:spoken);buttons.Add(b);
                 b.interactable=enabled;
-                RoyalAccountAccessible((RectTransform)b.transform,title,
+                RoyalAccountAccessible((RectTransform)b.transform,spoken,
                     enabled?AccessibilityRole.Button:AccessibilityRole.StaticText,enabled?guarded:null);return b;
             }
             Line("Secret room",.90f,.98f,36);
@@ -125,7 +126,7 @@ namespace Hokmnameh.Unity
                     var slot=Place(drop,"Sequence slot",left+.015f,.09f,left+1f/3f-.015f,.91f);
                     bool occupied=i<chosen.Length;
                     Paint(slot,occupied?Brass:Muted);string symbol=occupied?chosen[i]:"Empty";
-                    Label(slot,symbol,Ink,25,FontStyle.Bold);
+                    Label(slot,symbol,Ink,25,FontStyle.Bold,_persian?RoyalUiWords.Persian(symbol):null);
                     RoyalAccountAccessible(slot,RoyalPanelInputPolicy.SlotLabel(i,symbol,_persian),AccessibilityRole.StaticText);
                 }
                 if(CanEdit())
@@ -161,7 +162,8 @@ namespace Hokmnameh.Unity
                         });
                 }
             }
-            Act("Return to Hall",.12f,.02f,.88f,.105f,BackFromRoyalAccount);
+            // This action returns to the story preview, not the live Hall.
+            Act("Back to story preview",.12f,.02f,.88f,.105f,BackFromRoyalAccount);
             buttons.RemoveAll(b=>!b.interactable);LinkVertical(buttons.ToArray());_royalAccountFirst=buttons[0];
             _royalAccountRoot.gameObject.SetActive(true);Focus(_royalAccountFirst);UpdateRoyalAccountAccessibility();
         }

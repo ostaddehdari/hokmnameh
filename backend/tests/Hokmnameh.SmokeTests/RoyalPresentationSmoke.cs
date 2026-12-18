@@ -50,6 +50,22 @@ internal static class RoyalPresentationSmoke
             "ExistingProgressMayContinue","Open","Permanent","Seasonal","Active","Paused","Archived","Avatar","CardBack","Table",
             "Frame","Emote","Title","Badge"})
             assert(LegacyPersianVisual.TryShape(RoyalUiWords.Persian(value),out _),"known Royal logical status fits bounded shaping grammar");
+        foreach(string value in new[]{"Royal Legacy","The Broken Crown","Hall of Forgotten Kings","Showcase","Season archive","Secret room",
+            "Fiction","Back","Back to story preview","Restore the Crown and all three portraits","View puzzle result",
+            "Choose symbols in order, or drag to the sequence","Root","Wave","Wind","Empty","Clear sequence","Hide clue",
+            "Free clue","Check sequence","Sequence did not match","Try again without spending pieces or coins","Return to Hall"})
+            assert(LegacyPersianVisual.TryShape(RoyalUiWords.Persian(value),out _),"atlas-independent logical puzzle and gallery labels shape");
+        foreach(bool pieces in new[]{true,false})
+        for(int total=1;total<=64;total++)
+            assert(LegacyPersianVisual.TryShape(RoyalUiWords.Pager(total,total,pieces,true),out _)&&
+                RoyalUiWords.Pager(total,total,pieces,false).EndsWith(total+" / "+total),"localized exact bounded pager");
+        assert(RoyalUiWords.Pager(0,1,true,true)==LobbyPresentationPolicy.UnknownValue&&
+            RoyalUiWords.Pager(65,65,false,true)==LobbyPresentationPolicy.UnknownValue&&
+            RoyalUiWords.Pager(2,1,false,true)==LobbyPresentationPolicy.UnknownValue&&
+            RoyalUiWords.SlotOwnership(65,true,true)==LobbyPresentationPolicy.UnknownValue&&
+            RoyalUiWords.SlotOwnership(2,true,true)=="قطعه ۲ موجود"&&
+            LegacyPersianVisual.TryShape(RoyalUiWords.SlotOwnership(64,false,true),out _),
+            "invalid pager/slot cannot fabricate position; Persian spoken ownership retains exact index");
         var claimLabels=new[]{"Unavailable","Entitled","Pending","Claimed"}.Select(RoyalUiWords.ClaimPersian).ToArray();
         assert(claimLabels.Distinct().Count()==4&&claimLabels.All(x=>LegacyPersianVisual.TryShape(x,out _))&&
             RoyalUiWords.ClaimPersian("Pending")!="جایزه ظاهری دریافت شده"&&RoyalUiWords.ClaimPersian("Spoof")==null&&
@@ -67,8 +83,17 @@ internal static class RoyalPresentationSmoke
             rewardAsset="avatar-01",lifecycle="Active",period="Permanent",access="Open",pieces=new[]{"p1","p2"},ownedPieces=new[]{"p1"},
             claimStatus="Unavailable",canSelect=true};
         assert(collection.Valid()&&collection.Progress(true)=="۱ / ۲","canonical own partial collection");
+        assert(RoyalUiWords.Availability(collection,true)=="همیشگی · فعال · باز"&&
+            LegacyPersianVisual.TryShape(RoyalUiWords.Availability(collection,true),out _)&&
+            RoyalUiWords.Availability(collection,false)=="Permanent · Active · Open",
+            "canonical collection availability uses Persian status without guessing season");
+        collection.seasonId="";assert(RoyalUiWords.Availability(collection,true)=="همیشگی · فعال · باز","empty optional permanent season uses lifecycle");
         collection.seasonId="season-x";assert(!collection.Valid(),"Permanent cannot wear Seasonal schedule");
         collection.period="Seasonal";assert(collection.Valid(),"canonical seasonal identity");
+        assert(RoyalUiWords.Availability(collection,true)=="فصلی · season-x · باز"&&
+            LegacyPersianVisual.TryShape(RoyalUiWords.Availability(collection,true),out _),
+            "season ID remains exact and surrounding access labels localized");
+        Console.WriteLine("PASS: S06-W06-T01/T02/T04/T05 Royal logical Persian fallback labels, bounded pager, state and spoken ownership; synthetic");
         collection.ownedPieces=new[]{"p2","p1"};assert(!collection.Valid(),"own piece list must follow published canonical slot order");
         collection.ownedPieces=new[]{"p1","p2"};collection.completed=collection.entitled=true;collection.claimStatus="Entitled";
         assert(collection.Valid()&&collection.CanClaim,"exact complete collection may request existing entitlement");

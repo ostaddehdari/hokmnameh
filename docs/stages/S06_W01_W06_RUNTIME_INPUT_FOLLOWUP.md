@@ -17,3 +17,6 @@ No new answer, distribution, reward rule, or authorization is introduced.
 
 Actual editor, Android font size, touch/drag, talkback and approved puzzle
 release tests are still required; no physical acceptance is claimed.
+
+## Follow-up: atlas-independent Royal labels and return navigation
+The candidate Royal own-account and Hall puzzle panels now supply logical Persian labels when the static atlas is unavailable, including the existing fixed puzzle/gallery commands, the exact page position, collection period/lifecycle/access, and spoken ownership positions with Persian digits. The static reviewed atlas still takes precedence; English remains the bounded renderer's safe fallback if an entire logical run cannot shape or glyph coverage is unavailable. No puzzle answer, hint, artwork, entitlement or state is invented. The puzzle's back action explicitly returns to story preview and restores the corresponding Secret room entry rather than the separate Hall entry. Synthetic presentation tests check shape and bounded exact counts; actual Unity layout, focus, TalkBack and low-end display remain pending.
