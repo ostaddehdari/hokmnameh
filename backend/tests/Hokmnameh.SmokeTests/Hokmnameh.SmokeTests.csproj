@@ -173,6 +173,8 @@
     <Compile Include="../../src/Hokmnameh.Api/LobbyAccountSnapshot.cs" Link="Api/LobbyAccountSnapshot.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LobbyAccountPresentation.cs" Link="Ui/LobbyAccountPresentation.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/OnlineLobbyAccountSnapshot.cs" Link="Ui/OnlineLobbyAccountSnapshot.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/CutDraftPolicy.cs" Link="Ui/CutDraftPolicy.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/TableProjectionPolicy.cs" Link="Ui/TableProjectionPolicy.cs" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Npgsql" Version="10.0.3" />
   </ItemGroup>

@@ -78,9 +78,7 @@ namespace Hokmnameh.Unity
         private static readonly string[] SuitMarks = { "♠", "♥", "♦", "♣" };
         // Camera elevation above the table plane. Use a shallow, bounded perspective
         // for the horizontal pinhole scale; keep the labels and cards readable in 2D.
-        private const float TableElevationDegrees = 75f;
-        private static readonly float TableDepth = .65f * Mathf.Cos(TableElevationDegrees * Mathf.Deg2Rad);
-        private static readonly float TableForeshortening = Mathf.Sin(TableElevationDegrees * Mathf.Deg2Rad);
+        private static readonly float TableForeshortening = TableProjectionPolicy.Foreshortening;
 
         public void ClearSelection()
         {
@@ -868,14 +866,15 @@ namespace Hokmnameh.Unity
             _cardButton = new GUIStyle(GUI.skin.button) { fontSize = 22, fontStyle = FontStyle.Bold };
         }
 
-        private static float TableWidthAt(float depth) =>
-            (1f - TableDepth) / (1f - TableDepth * (2f * depth - 1f));
+        private static float TableWidthAt(float depth) => TableProjectionPolicy.WidthAt(depth);
 
         // Coordinates are normalized and seat-relative: the local player stays on the
         // near edge regardless of actual seat/RTL. Never use projected positions as input.
-        internal static Vector2 ProjectTablePoint(Rect table, Vector2 anchor) => new Vector2(
-            table.center.x + (anchor.x - .5f) * table.width * TableWidthAt(anchor.y),
-            table.center.y + (anchor.y - .5f) * table.height * TableForeshortening);
+        internal static Vector2 ProjectTablePoint(Rect table, Vector2 anchor)
+        {
+            var (x,y)=TableProjectionPolicy.Project(table.center.x,table.center.y,table.width,table.height,anchor.x,anchor.y);
+            return new Vector2(x,y);
+        }
 
         private static Rect At(Rect table, Vector2 anchor, float width, float height) =>
             Centered(new Vector2(table.x + table.width * anchor.x, table.y + table.height * anchor.y), width, height);

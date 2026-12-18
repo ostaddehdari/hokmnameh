@@ -8,13 +8,13 @@ namespace Hokmnameh.Unity
     {
         private readonly MatchStatusFa _cutFa = new MatchStatusFa("CutFa", 3f);
         private string _scope;
-        private int _draft = 26, _dragControl;
+        private int _draft = CutDraftPolicy.Initial, _dragControl;
 
         public void Reset()
         {
             CancelDrag();
             _scope = null;
-            _draft = 26;
+            _draft = CutDraftPolicy.Initial;
         }
 
         // Call from OnGUI whenever the cut screen disappears or loses its authority.
@@ -32,17 +32,17 @@ namespace Hokmnameh.Unity
             {
                 CancelDrag();
                 _scope = scope;
-                _draft = 26;
+                _draft = CutDraftPolicy.Initial;
             }
 
             var deck = GUILayoutUtility.GetRect(0f, 104f, GUILayout.ExpandWidth(true));
-            bool canDrag = canEdit && localCutter && GUI.enabled;
+            bool canDrag = CutDraftPolicy.CanEdit(scope,canEdit,localCutter,GUI.enabled);
             var stack = CardDeckView.GetStack(deck);
             var grip = GUIUtility.GetControlID(FocusType.Passive, deck);
             if (canDrag) HandleDrag(grip, stack);
             else CancelDrag();
-            CardDeckView.Draw(stack, canEdit && localCutter ? _draft : (int?)null, back);
-            if (!canEdit || !localCutter)
+            CardDeckView.Draw(stack, canDrag ? _draft : (int?)null, back);
+            if (!canDrag)
             {
                 Line(persian, localCutter ? "wait-state" : "wait-cutter",
                     localCutter ? "Waiting for an updated table state." : "Waiting for the authorized seat to cut.", text, 32);
@@ -56,7 +56,7 @@ namespace Hokmnameh.Unity
                 GUILayout.Height(44), GUILayout.ExpandWidth(true))), 1, 51);
             if (GUILayout.Button("+", GUILayout.Width(54), GUILayout.Height(44))) _draft = Mathf.Min(51, _draft + 1);
             GUILayout.EndHorizontal();
-            if (ConfirmCut(persian, text))
+            if (ConfirmCut(persian, text) && CutDraftPolicy.MaySend(scope,canEdit,localCutter,GUI.enabled,_draft))
             {
                 CancelDrag();
                 send(_draft);
@@ -128,8 +128,7 @@ namespace Hokmnameh.Unity
         private void SetDraft(Rect stack, float x)
         {
             if (stack.width < 40f) return;
-            float fraction = Mathf.InverseLerp(stack.x + 11f, stack.xMax - 11f, x);
-            _draft = Mathf.Clamp(Mathf.RoundToInt(Mathf.Lerp(1f, 51f, fraction)), 1, 51);
+            _draft = CutDraftPolicy.FromGrip(stack.x+11f,stack.xMax-11f,x,_draft);
         }
     }
 

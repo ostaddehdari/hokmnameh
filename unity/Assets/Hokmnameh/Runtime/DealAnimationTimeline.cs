@@ -82,6 +82,8 @@ namespace Hokmnameh.Unity
         internal void Observe(int round, int seat, int cursor, int cutIndex, GamePhase phase,
             bool publicPlayStarted, bool offlinePractice, double now, int frame, int speed)
         {
+            if(double.IsNaN(now)||double.IsInfinity(now)||now<0)
+            {RequireFreshBaseline();return;}
             // A pending marker can survive a waiting projection. It is consumed
             // only by a usable public deal snapshot.
             if (phase == GamePhase.Waiting)
@@ -105,6 +107,11 @@ namespace Hokmnameh.Unity
                 RequireFreshBaseline();
                 return;
             }
+
+            // Delayed same-seat projections never rewind a live renderer.
+            // Room/session transitions call Reset before a new stream.
+            if (seat==_seat&&_round>0&&(round<_round||round==_round&&stage<_lastStage))
+            {SuppressMotion();return;}
 
             if (_awaitingBaseline)
             {
