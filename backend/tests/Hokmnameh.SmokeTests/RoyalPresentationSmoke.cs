@@ -24,6 +24,25 @@ internal static class RoyalPresentationSmoke
             assert(!DisplayLabelPolicy.IsSafe(invalidLabel,64)&&!SocialPlayerData.SafeLabel(invalidLabel,64)&&
                 !RoyalShowcasePresentation.TryPresent(true,invalidLabel,"asset",Kind.Fiction,true,out _),"ambiguous native/peer/royal label rejected");
         Console.WriteLine("PASS: S06-W01-T02 shared visual and accessible labels require visible content and contextual joiners");
+        foreach(var pair in new[]{(Decomposed:"\u0627\u0653",Composed:"\u0622"),
+            (Decomposed:"\u0627\u0654",Composed:"\u0623"),(Decomposed:"\u0627\u0655",Composed:"\u0625"),
+            (Decomposed:"\u0648\u0654",Composed:"\u0624"),(Decomposed:"\u064a\u0654",Composed:"\u0626")})
+        {
+            foreach(string prefix in new[]{"","ب","نام "})
+                assert(LegacyPersianVisual.NeedsFont(prefix+pair.Decomposed)&&
+                    LegacyPersianVisual.TryShape(prefix+pair.Decomposed,out var decomp)&&
+                    LegacyPersianVisual.TryShape(prefix+pair.Composed,out var comp)&&decomp==comp,
+                    "canonical equivalent Arabic forms use identical bounded glyphs");
+        }
+        foreach(string input in new[]{"\u0870","\u089f","\U00010ec2","\U0001ee00","نام \U0001ee01","ب\u064e","\ud800","\udc00"})
+            assert(LegacyPersianVisual.NeedsFont(input)&&!LegacyPersianVisual.TryShape(input,out _),
+                "unsupported Arabic blocks, unhandled marks and malformed UTF-16 require unknown/approved fallback");
+        assert(LegacyPersianVisual.TryShape("رئیس مسئول",out var hamzaWords)&&hamzaWords.Length=="رئیس مسئول".Length,
+            "common Persian title and responsibility words with HAMZA ON YEH are supported");
+        assert(!LegacyPersianVisual.NeedsFont("Player 123")&&!LegacyPersianVisual.NeedsFont("Player 🃏")&&
+            !LegacyPersianVisual.TryShape("\u0627\u0654",out _,1),
+            "supplementary non-Arabic text preserved and original logical length enforced");
+        Console.WriteLine("PASS: S06-W01-T01 canonical Arabic composition and unsupported-script fallback routing");
         foreach(string value in new[]{"Archive unavailable","Read-only archive","Cached archive · read-only","No past season progress",
             "Showcase consent active","Showcase hidden","Selected","Not selected","No published collection","Progress and rewards are not live",
             "Current focus","Set as focus","Claim cosmetic","Remove artwork","Select and authorize artwork","Hide showcase",

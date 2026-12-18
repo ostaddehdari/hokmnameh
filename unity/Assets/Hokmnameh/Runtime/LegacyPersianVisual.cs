@@ -27,6 +27,7 @@ namespace Hokmnameh.Unity
                 case '\u0623': return new Forms('\ufe83','\ufe84','\u0000','\u0000');
                 case '\u0624': return new Forms('\ufe85','\ufe86','\u0000','\u0000');
                 case '\u0625': return new Forms('\ufe87','\ufe88','\u0000','\u0000');
+                case '\u0626': return new Forms('\ufe89','\ufe8a','\ufe8b','\ufe8c');
                 case '\u0627': return new Forms('\ufe8d','\ufe8e','\u0000','\u0000');
                 case '\u0628': return new Forms('\ufe8f','\ufe90','\ufe91','\ufe92');
                 case '\u062a': return new Forms('\ufe95','\ufe96','\ufe97','\ufe98');
@@ -70,9 +71,22 @@ namespace Hokmnameh.Unity
         internal static bool NeedsFont(string value)
         {
             if(value==null)return false;
-            foreach(char c in value)if(c>='\u0600'&&c<='\u06ff'||c>='\u0750'&&c<='\u077f'||
-                c>='\u08a0'&&c<='\u08ff'||c>='\ufb50'&&c<='\ufdff'||c>='\ufe70'&&c<='\ufeff'||
-                c=='\u200c'||c=='\u200d')return true;
+            for(int i=0;i<value.Length;i++)
+            {
+                char c=value[i];
+                if(c>='\u0600'&&c<='\u06ff'||c>='\u0750'&&c<='\u077f'||
+                    c>='\u0870'&&c<='\u08ff'||c>='\ufb50'&&c<='\ufdff'||c>='\ufe70'&&c<='\ufeff'||
+                    c=='\u200c'||c=='\u200d')return true;
+                // Unsupported Arabic supplementary blocks must not bypass
+                // the bounded renderer into the arbitrary legacy fallback.
+                if(char.IsHighSurrogate(c))
+                {
+                    if(i+1>=value.Length||!char.IsLowSurrogate(value[i+1]))return true;
+                    int scalar=char.ConvertToUtf32(c,value[++i]);
+                    if(scalar>=0x10ec0&&scalar<=0x10eff||scalar>=0x1ee00&&scalar<=0x1eeff)return true;
+                }
+                else if(char.IsLowSurrogate(c))return true;
+            }
             return false;
         }
         private static bool Digit(char c)=>c>='0'&&c<='9'||c>='\u0660'&&c<='\u0669'||c>='\u06f0'&&c<='\u06f9';
@@ -113,12 +127,15 @@ namespace Hokmnameh.Unity
         // Supported grammar: space-separated Arabic/Persian words (including
         // internal ZWNJ), or left-to-right ASCII/decimal words. No ambiguous
         // punctuation adjoining RTL words, explicit directional controls, emoji
-        // or combining marks. Within a direction run preserve LTR word order.
+        // or unhandled combining marks. Within a direction run preserve LTR word order.
         internal static bool TryShape(string logical,out string visual,int limit=128)
         {
             visual=string.Empty;
             if(!DisplayLabelPolicy.IsSafe(logical,limit)||logical.Trim()!=logical)return false;
-            var words=logical.Split(' ');
+            // Canonical composition only: e.g. ALEF + HAMZA becomes the
+            // same reviewed glyph as precomposed ALEF WITH HAMZA. Logical
+            // identity/accessibility and the original length check stay intact.
+            var words=logical.Normalize(NormalizationForm.FormC).Split(' ');
             var runs=new List<(bool rtl,List<string> words)>();
             bool? baseRtl=null;
             foreach(string word in words)

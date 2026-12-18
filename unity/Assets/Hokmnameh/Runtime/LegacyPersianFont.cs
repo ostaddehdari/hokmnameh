@@ -19,12 +19,12 @@ namespace Hokmnameh.Unity
 
         // No rich text, no mutation of the model, no OS-font dependency for
         // supported Persian labels. Unknown remains distinct from a real value.
-        internal static void Assign(Text text,Font fallback,string logical,string approvedFallback=null,int limit=128)
+        internal static void Assign(Text text,Font fallback,FontStyle fallbackStyle,string logical,string approvedFallback=null,int limit=128)
         {
             text.supportRichText=false;
             if(TryVisual(logical,out var visual,out var font,limit))
             {text.font=font;text.fontStyle=FontStyle.Normal;text.text=visual;return;}
-            text.font=fallback;
+            text.font=fallback;text.fontStyle=fallbackStyle;
             text.text=LegacyPersianVisual.NeedsFont(logical)?approvedFallback??LobbyPresentationPolicy.UnknownValue:logical;
         }
     }

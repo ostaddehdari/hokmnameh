@@ -18,7 +18,7 @@ public static class HokmnamehLocalFontImportCheck
         bool valid=font!=null&&resource==font&&font.dynamic;
         if(valid)
         {
-            foreach(char c in " ABC۱۲۳۴۵۶۷۸۹۰٫٪—✓\ufbfd\ufee0\ufecb\ufee1\ufefc\ufeb3\ufb56\ufb7a")
+            foreach(char c in " ABC۱۲۳۴۵۶۷۸۹۰٫٪—✓\ufbfd\ufee0\ufecb\ufee1\ufefc\ufeb3\ufb56\ufb7a\ufe89\ufe8a\ufe8b\ufe8c")
                 if(!font.HasCharacter(c)){valid=false;break;}
         }
         try
