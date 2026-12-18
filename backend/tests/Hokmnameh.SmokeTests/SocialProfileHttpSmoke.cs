@@ -1,0 +1,127 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using Hokmnameh.Api;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+
+internal static class SocialProfileHttpSmoke
+{
+    internal static async Task RunAsync(string cs,Action<bool,string> assert)
+    {
+        var config=new NpgsqlConnectionStringBuilder(cs);
+        if(config.Database!="hokmnameh_ci"||config.Host is not("localhost" or "127.0.0.1"))return;
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));var ct=timeout.Token;
+        WebApplication Builder(string env,bool enable)
+        {
+            var builder=WebApplication.CreateBuilder(new WebApplicationOptions{EnvironmentName=env});
+            builder.Logging.ClearProviders();builder.WebHost.UseUrls("http://127.0.0.1:0");
+            builder.Configuration.AddInMemoryCollection(new Dictionary<string,string?>{
+                ["ConnectionStrings:Postgres"]=cs,["Hokm:SocialProfiles:Enabled"]=enable.ToString()});
+            builder.Services.AddSingleton<AuthService>();
+            builder.Services.AddRateLimiter(options=>
+            {
+                options.RejectionStatusCode=429;
+                options.AddFixedWindowLimiter("authenticated-command",o=>{o.PermitLimit=100;o.Window=TimeSpan.FromMinutes(1);o.QueueLimit=0;});
+                options.AddFixedWindowLimiter("social-write",o=>{o.PermitLimit=20;o.Window=TimeSpan.FromMinutes(1);o.QueueLimit=0;});
+            });
+            var app=builder.Build();app.UseRouting();app.UseRateLimiter();app.MapGroup("/hokmnameh").MapDevelopmentSocialProfiles(app);return app;
+        }
+        const string root="/hokmnameh/api/v1/social";
+        await using(var disabled=Builder("Development",false))
+        {
+            await disabled.StartAsync(ct);
+            try{using var client=new HttpClient{BaseAddress=new Uri(disabled.Urls.Single())};
+                using var read=await client.GetAsync(root+"/me",ct);assert((int)read.StatusCode==404,"disabled social pilot is absent");}
+            finally{await disabled.StopAsync(CancellationToken.None);}
+        }
+        await using(var production=Builder("Production",true))
+        {
+            await production.StartAsync(ct);
+            try{using var client=new HttpClient{BaseAddress=new Uri(production.Urls.Single())};
+                using var read=await client.GetAsync(root+"/me",ct);assert((int)read.StatusCode==404,"social pilot absent outside Development even with flag");}
+            finally{await production.StopAsync(CancellationToken.None);}
+        }
+        await using var host=Builder("Development",true);
+        await host.StartAsync(ct);
+        try
+        {
+            using var client=new HttpClient{BaseAddress=new Uri(host.Urls.Single())};
+            var auth=host.Services.GetRequiredService<AuthService>();
+            var a=await auth.CreateGuestAsync(ct);var b=await auth.CreateGuestAsync(ct);var outsider=await auth.CreateGuestAsync(ct);
+            async Task<(int Code,JsonElement? Json,bool NoStore)> Send(string path,HttpMethod method,string? bearer,object? data=null)
+            {
+                using var req=new HttpRequestMessage(method,root+path);
+                if(bearer!=null)req.Headers.Authorization=new("Bearer",bearer);
+                if(data!=null)req.Content=JsonContent.Create(data);
+                using var res=await client.SendAsync(req,ct);
+                var body=await res.Content.ReadAsStringAsync(ct);JsonElement? element=null;
+                if(res.IsSuccessStatusCode&&body.Length>0)
+                {using var json=JsonDocument.Parse(body);element=json.RootElement.Clone();}
+                return ((int)res.StatusCode,element,res.Headers.CacheControl?.NoStore==true);
+            }
+            assert((await Send("/me",HttpMethod.Get,null)).Code==401,"pilot requires bearer");
+            var aSettings=await Send("/me",HttpMethod.Get,a.AccessToken);var bSettings=await Send("/me",HttpMethod.Get,b.AccessToken);
+            var aJson=aSettings.Json!.Value;var bJson=bSettings.Json!.Value;
+            Guid aa=aJson.GetProperty("publicProfileId").GetGuid(),bb=bJson.GetProperty("publicProfileId").GetGuid();
+            assert(aSettings.NoStore&&bSettings.NoStore&&aa!=a.AccountId&&bb!=b.AccountId&&aa!=bb&&
+                aJson.GetProperty("visibility").GetString()=="private"&&!aJson.GetProperty("allowFriendRequests").GetBoolean()&&
+                !aJson.TryGetProperty("accountId",out _),"own settings default private; genuine independent social alias; no private account ID");
+            string Profile(Guid alias)=>"/profiles/"+alias.ToString("D");
+            string Relation(Guid alias)=>"/relationships/"+alias.ToString("D");
+            async Task<int> Action(string bearer,Guid alias,long version,string action)=>
+                (await Send(Relation(alias)+"/action",HttpMethod.Post,bearer,new{expectedVersion=version,action,accountId=outsider.AccountId})).Code;
+            assert((await Send(Profile(bb),HttpMethod.Get,a.AccessToken)).Code==404&&
+                (await Send(Relation(bb),HttpMethod.Get,a.AccessToken)).Code==404&&
+                await Action(a.AccessToken,bb,0,"request")==404&&
+                await Action(a.AccessToken,b.AccountId,0,"request")==404,
+                "private, unknown and private-account-ID lookups denied uniformly");
+            var privacy=await Send("/me/privacy",HttpMethod.Put,b.AccessToken,new{expectedVersion=1,visibility="public",allowFriendRequests=true,allowLeaderboard=false});
+            assert(privacy.Code==200&&privacy.Json!.Value.GetProperty("version").GetInt64()==2&&
+                (await Send("/me/privacy",HttpMethod.Put,b.AccessToken,new{expectedVersion=1,visibility="private",allowFriendRequests=false,allowLeaderboard=false})).Code==409,
+                "explicit opt-in and stale privacy mutation rejected");
+            var publicView=await Send(Profile(bb),HttpMethod.Get,a.AccessToken);
+            assert(publicView.Code==200&&publicView.NoStore&&publicView.Json!.Value.GetProperty("publicProfileId").GetGuid()==bb&&
+                !publicView.Json.Value.TryGetProperty("accountId",out _)&&publicView.Json.Value.GetProperty("region").ValueKind==JsonValueKind.Null,
+                "public projection has no private ID or inferred region");
+            var pair=await Task.WhenAll(Action(a.AccessToken,bb,0,"request"),Action(a.AccessToken,bb,0,"request"));
+            assert(pair.Count(x=>x==204)==1&&pair.Count(x=>x==409)==1,"one durable request under concurrent CAS");
+            var inbox=await Send("/relationships",HttpMethod.Get,b.AccessToken);
+            var invitation=inbox.Json!.Value.EnumerateArray().Single();
+            assert(inbox.NoStore&&invitation.GetProperty("publicProfileId").GetGuid()==aa&&invitation.GetProperty("connection").GetString()=="incoming"&&
+                invitation.GetProperty("version").GetInt64()==1&&!invitation.TryGetProperty("accountId",out _),
+                "recipient sees incoming alias only, even when requester profile is private");
+            assert(await Action(a.AccessToken,bb,1,"accept")==404&&await Action(outsider.AccessToken,aa,1,"accept")==404&&
+                await Action(b.AccessToken,aa,1,"accept")==204,"only requested recipient can accept");
+            var friends=await Send(Relation(bb),HttpMethod.Get,a.AccessToken);
+            assert(friends.Json!.Value.GetProperty("connection").GetString()=="friends"&&
+                (await Send("/me/privacy",HttpMethod.Put,b.AccessToken,new{expectedVersion=2,visibility="friends",allowFriendRequests=true,allowLeaderboard=false})).Code==200&&
+                (await Send(Profile(bb),HttpMethod.Get,a.AccessToken)).Code==200&&(await Send(Profile(bb),HttpMethod.Get,outsider.AccessToken)).Code==404,
+                "friends-only visibility permits only accepted friend");
+            assert(await Action(b.AccessToken,aa,2,"block")==204&&
+                (await Send(Profile(bb),HttpMethod.Get,a.AccessToken)).Code==404&&
+                (await Send(Relation(bb),HttpMethod.Get,a.AccessToken)).Code==404&&
+                (await Send("/relationships",HttpMethod.Get,a.AccessToken)).Json!.Value.GetArrayLength()==0,
+                "block clears connection, hides peer block and removes relationship from other inbox");
+            var ownBlock=await Send(Relation(aa),HttpMethod.Get,b.AccessToken);
+            assert(ownBlock.Json!.Value.GetProperty("blockedByMe").GetBoolean()&&await Action(b.AccessToken,aa,3,"unblock")==204&&
+                (await Send(Profile(bb),HttpMethod.Get,a.AccessToken)).Code==404,"unblock never restores friendship or prior consent");
+            assert((await Send("/me/privacy",HttpMethod.Put,b.AccessToken,new{expectedVersion=3,visibility="public",allowFriendRequests=true,allowLeaderboard=false})).Code==200&&
+                await Action(a.AccessToken,bb,4,"request")==204&&await Action(b.AccessToken,aa,5,"accept")==204&&
+                await Action(a.AccessToken,bb,6,"remove")==204,"new consent and removal through actual alias API");
+            assert((await Send("/relationships",HttpMethod.Get,a.AccessToken)).Json!.Value.GetArrayLength()==0,
+                "removed relation is no longer in inbox");
+            // The named mutation limiter is exercised without writing data.
+            bool limited=false;
+            for(int i=0;i<20;i++)
+            {if(await Action(a.AccessToken,Guid.Empty,0,"invalid")==429){limited=true;break;}}
+            assert(limited,"social mutation limiter rejects excessive requests");
+            Console.WriteLine("PASS: S09-W01-T01 actual loopback social alias API, privacy CAS, receiver consent, friend-only projection, block/unblock, remove, no-store and rate-limit; Development-only");
+        }
+        finally{await host.StopAsync(CancellationToken.None);}
+    }
+}
