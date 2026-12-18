@@ -24,3 +24,17 @@ implemented. Local lease tests do not establish Addressables or device PASS.
 ## Follow-up ownership and glyph fence
 
 A provider acquisition must transfer a distinct one-shot handle object, never reuse the same `IDisposable` instance. Repeated delivery (including rejected second/foreign tickets or across screens) is ignored rather than disposing the same object twice. A weak-key transfer fence does not retain abandoned assets. Navigation triggered synchronously during old-handle disposal wins over the outer request; that outer `Begin` returns no current ticket. The portable fixtures cover these cases, every supported contextual letter and lam-alef form, and the complete bounded LTR glyph vocabulary. Actual Unity import and Addressables adapter acceptance remain open.
+
+Provider release failures detach the handle reference before invoking Dispose, reject further attachments on retired tickets, and invalidate an undisclosed outer navigation ticket without discarding a newer reentrant navigation. Publication and cleanup failures are both preserved. Portable tests exercise throwing release, retry/duplicate transfer, dual failure and reentrant navigation; still no live Addressables provider tested.
+
+## Read-only resolved package inventory
+
+With Unity **6000.3.0f1** in settled Edit Mode, after an operator has intentionally resolved the candidate package versions in a separate clean checkout, choose **Hokmnameh → QA → Capture S06 Package Inventory**. The menu records the actually registered relevant package names/version/source and whether the uGUI, TMP and Addressables type names can resolve, with SHA-256 digests of the exact on-disk manifest and lock. It writes only `unity/Library/HokmnamehQA/s06-package-inventory.json`. It does not import, install or generate a package lock, modify the active project, create bundle groups or load art. The Unity [registered packages API](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/PackageManager.PackageInfo.GetAllRegisteredPackages.html) and [6000.3 manifest documentation](https://docs.unity.com/en-us/engine/6000.3/manual/packages-list/managing-packages-manifest/upm-manifest-prj) describe the source data. Addressables 2.10.3 is documented as released for 6000.3; no version is activated here.
+
+From the repository root, against that same resolved checkout:
+
+```bash
+node tools/verify-s06-package-inventory.mjs unity unity/Library/HokmnamehQA/s06-package-inventory.json
+```
+
+The structural verifier checks target package versions, lock depth/source, official registry, actual Editor version, exact manifest/lock byte hashes and type availability observations. A separate TMP package is optional when the observed TMP type is provided by uGUI. It blocks missing lock, unpinned versions, alternate source and mismatched inventory. `PACKAGE_INVENTORY_SHAPE_VALID` is package inventory shape only, not a signed reviewer attestation, package integrity check, complete dependency graph verification, actual local bundle lifecycle, font/RTL visual inspection, physical device or final acceptance. The menu itself is uncompiled/unrun in the available headless environment; fixtures use disposable synthetic files and never change the active manifest.

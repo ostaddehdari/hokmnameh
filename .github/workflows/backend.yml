@@ -421,6 +421,8 @@ jobs:
         run: node tools/test-s13-device-cohort.mjs
       - name: Synthetic S06 UI profile sidecar binding and rejection
         run: node tools/test-s06-ui-profile.mjs
+      - name: Synthetic S06 package inventory binding and rejection
+        run: node tools/test-s06-package-inventory.mjs
 
   arena-synthetic-acceptance:
     name: S14 Arena rules and isolated pilot

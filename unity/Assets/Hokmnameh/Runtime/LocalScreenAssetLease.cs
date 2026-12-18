@@ -62,7 +62,14 @@ namespace Hokmnameh.Unity
             var old=_current;
             var next=key!=null&&_allowed.Contains(key)?new Ticket(this,key):null;
             _current=next;
-            Retire(old);
+            try{Retire(old);}
+            catch
+            {
+                // A failed Dispose must not leave the caller with an
+                // undisclosed current ticket. A nested navigation still wins.
+                if(Current(next)){_current=null;next.Cancelled=true;}
+                throw;
+            }
             return Current(next)?next:null;
         }
         private bool Current(Ticket ticket)=>ticket!=null&&ReferenceEquals(ticket,_current)&&!ticket.Cancelled;
@@ -76,7 +83,7 @@ namespace Hokmnameh.Unity
             // ticket or through another lease instance. A handle object is
             // never a reusable acquisition, including after failed disposal.
             if(!LocalScreenAssetHandleOwnership.TryTransfer(handle))return false;
-            if(ticket==null||!ReferenceEquals(ticket.Owner,this)||ticket.Handle!=null)
+            if(ticket==null||!ReferenceEquals(ticket.Owner,this)||ticket.Handle!=null||ticket.Released||ticket.Cancelled)
             {handle.Dispose();return false;}
             ticket.Handle=handle;
             if(Current(ticket))return true;
@@ -88,16 +95,23 @@ namespace Hokmnameh.Unity
             ticket.Completed=true;
             if(asset==null||publish==null){Close();return false;}
             try{publish(asset);return true;}
-            catch
+            catch(Exception publicationError)
             {
-                if(Current(ticket))Close();
+                if(Current(ticket))
+                {
+                    try{Close();}
+                    catch(Exception releaseError){throw new AggregateException(publicationError,releaseError);}
+                }
                 throw;
             }
         }
         private static void Release(Ticket ticket)
         {
             if(ticket.Handle==null||ticket.Released)return;
-            ticket.Released=true;ticket.Handle.Dispose();
+            // Drop the strong handle reference even when Dispose throws.
+            // Retired tickets surviving in provider callbacks cannot retain it.
+            var handle=ticket.Handle;ticket.Handle=null;ticket.Released=true;
+            handle.Dispose();
         }
         private static void Retire(Ticket old)
         {

@@ -58,6 +58,30 @@ internal static class PresentationAssetSmoke
         bool threw=false;
         try{lease.Complete(error,"asset",_=>throw new InvalidOperationException());}catch(InvalidOperationException){threw=true;}
         assert(threw&&errorHandle.Releases==1,"failed publication relinquishes handle");
+        var failedRetire=lease.Begin(key);
+        var throwing=new Handle{OnRelease=()=>throw new InvalidOperationException("provider release failure")};
+        lease.Attach(failedRetire,throwing);
+        bool releaseThrew=false;
+        try{lease.Begin(key);}catch(InvalidOperationException){releaseThrew=true;}
+        var afterFailure=new Handle();
+        assert(releaseThrew&&failedRetire.Handle==null&&failedRetire.Released&&throwing.Releases==1&&
+            !lease.Attach(failedRetire,afterFailure)&&afterFailure.Releases==1,"failed release is final, stale ticket cannot retain another handle");
+        lease.Close();assert(throwing.Releases==1,"failed release never retried");
+        var dual=lease.Begin(key);var dualHandle=new Handle{OnRelease=()=>throw new InvalidOperationException("cleanup")};
+        lease.Attach(dual,dualHandle);bool both=false;
+        try{lease.Complete(dual,"asset",_=>throw new ArgumentException("publication"));}
+        catch(AggregateException ex){both=ex.InnerExceptions.Count==2&&ex.InnerExceptions[0] is ArgumentException&&ex.InnerExceptions[1] is InvalidOperationException;}
+        assert(both&&dualHandle.Releases==1&&dual.Handle==null,"publication and cleanup errors preserved; handle detached");
+        var nestedFailure=lease.Begin(key);
+        LocalScreenAssetLease<string>.Ticket? nestedWinner=null;
+        var winningHandle=new Handle();
+        var nestedThrow=new Handle{OnRelease=()=>{nestedWinner=lease.Begin(key);lease.Attach(nestedWinner,winningHandle);throw new InvalidOperationException("nested release");}};
+        lease.Attach(nestedFailure,nestedThrow);
+        bool nestedError=false;try{lease.Begin(key);}catch(InvalidOperationException){nestedError=true;}
+        assert(nestedError&&nestedWinner!=null&&nestedThrow.Releases==1&&lease.Complete(nestedWinner,"winner",_=>publishes++),
+            "nested navigation remains current even when outer release throws");
+        lease.Close();assert(winningHandle.Releases==1,"nested winner released once");
+        Console.WriteLine("PASS: S06-W01-T01 local lease release exception, detached handle and nested navigation fences");
         var forbidden=lease.Begin(key);var forbiddenHandle=new Handle();lease.Attach(forbidden,forbiddenHandle);
         assert(lease.Begin("https://example.invalid/art")==null&&forbiddenHandle.Releases==1&&
             lease.Begin("hokm.local.unreviewed")==null,"unknown and remote keys cannot retain or acquire local resources");
