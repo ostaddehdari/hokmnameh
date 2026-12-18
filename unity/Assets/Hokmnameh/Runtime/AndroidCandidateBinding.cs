@@ -25,7 +25,7 @@ namespace Hokmnameh.Unity
         {
             canonical="";
             if(string.IsNullOrEmpty(value)||value.Length>256||value!=value.Trim()||value.Contains("\\")||
-                !Uri.TryCreate(value,UriKind.Absolute,out Uri parsed)||parsed.Scheme!=Uri.UriSchemeHttps||
+                !Uri.TryCreate(value,UriKind.Absolute,out var parsed)||parsed.Scheme!=Uri.UriSchemeHttps||
                 parsed.IsLoopback||parsed.HostNameType!=UriHostNameType.Dns||parsed.IdnHost.EndsWith(".",StringComparison.Ordinal)||
                 parsed.IdnHost.IndexOf('.')<0||parsed.IdnHost.EndsWith(".localhost",StringComparison.OrdinalIgnoreCase)||
                 parsed.UserInfo.Length!=0||parsed.Query.Length!=0||parsed.Fragment.Length!=0||
