@@ -10,7 +10,7 @@ internal enum E04IndependentAuditWrite { Appended,Replay,Conflict }
 
 // The operator supplies independently maintained public keys (exact P-256 SPKI).
 // No key generation, secrets, HTTP command, or default authority in production.
-internal sealed class E04IndependentAuditStore
+internal sealed partial class E04IndependentAuditStore
 {
     private readonly string _cs;private readonly byte[] _intakeKey,_anchorKey;
     internal E04IndependentAuditStore(string cs,byte[] intakePublic,byte[] anchorPublic)
@@ -71,8 +71,14 @@ internal sealed class E04IndependentAuditStore
 
     // Both independent windows are mandatory, even for zero rows. Recheck
     // signatures/hash/scope on every read. Return aggregate only.
-    internal async Task<E04AttemptAuditReport?> ReconcileAsync(DateTimeOffset from,DateTimeOffset until,
-        IReadOnlyList<E04AttemptObservation> observations,CancellationToken ct=default)
+    internal Task<E04AttemptAuditReport?> ReconcileAsync(DateTimeOffset from,DateTimeOffset until,
+        IReadOnlyList<E04AttemptObservation> observations,CancellationToken ct=default)=>
+        ReconcileCoreAsync(from,until,observations,false,ct);
+    internal Task<E04AttemptAuditReport?> ReconcilePreallocatedAsync(DateTimeOffset from,DateTimeOffset until,
+        IReadOnlyList<E04AttemptObservation> observations,CancellationToken ct=default)=>
+        ReconcileCoreAsync(from,until,observations,true,ct);
+    private async Task<E04AttemptAuditReport?> ReconcileCoreAsync(DateTimeOffset from,DateTimeOffset until,
+        IReadOnlyList<E04AttemptObservation> observations,bool requirePreallocated,CancellationToken ct)
     {
         if(E04AttemptAudit.Reconcile(from,until,[],[],[],false)==null)return null;
         await using var c=new NpgsqlConnection(_cs);await c.OpenAsync(ct);
@@ -107,6 +113,10 @@ internal sealed class E04IndependentAuditStore
             }
             catch(JsonException){return null;}
         }
-        return intake==null||anchors==null?null:E04AttemptAudit.Reconcile(from,until,intake.Rows,observations,anchors.Rows,intake.Complete);
+        await r.DisposeAsync();
+        if(intake==null||anchors==null)return null;
+        bool complete=intake.Complete;
+        if(requirePreallocated&&complete) complete=await HasExactPreallocationCoverage(c,tx,intake,ct);
+        return E04AttemptAudit.Reconcile(from,until,intake.Rows,observations,anchors.Rows,complete);
     }
 }

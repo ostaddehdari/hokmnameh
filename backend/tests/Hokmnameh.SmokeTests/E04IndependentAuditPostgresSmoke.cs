@@ -29,6 +29,62 @@ internal static class E04IndependentAuditPostgresSmoke
         assert(await fresh.ReconcileAsync(from,until,[new(id,E04AttemptObservationKind.Closed,2,digest,true)]) is {ContradictoryAnchor:1,VerifiedClosed:0},"wrong anchored version remains contradiction");
         using var other=ECDsa.Create(ECCurve.NamedCurves.nistP256);
         assert(await new E04IndependentAuditStore(cs,other.ExportSubjectPublicKeyInfo(),b.ExportSubjectPublicKeyInfo()).ReconcileAsync(from,until,obs)==null,"wrong pinned key cannot read coverage");
+        await using var c=new NpgsqlConnection(cs);await c.OpenAsync();
+        DateTimeOffset live;
+        using(var q=new NpgsqlCommand("SELECT date_trunc('second',clock_timestamp())",c))
+            live=(DateTimeOffset)(await q.ExecuteScalarAsync() is DateTime dt?new DateTimeOffset(dt):throw new InvalidOperationException("database clock"));
+        var hour=new DateTimeOffset(live.Year,live.Month,live.Day,live.Hour,0,0,TimeSpan.Zero);
+        var ticket=new E04PreallocationTicket(Guid.NewGuid(),Guid.NewGuid(),"r","s",hour,live);
+        var sig=Sign(a,E04IndependentAuditStore.Canonical(ticket));
+        var concurrent=await Task.WhenAll(Enumerable.Range(0,4).Select(_=>store.RecordPreallocationAsync(ticket,sig)));
+        assert(concurrent.Count(x=>x==E04IndependentAuditWrite.Appended)==1&&concurrent.Count(x=>x==E04IndependentAuditWrite.Replay)==3,
+            "S12-W04-T03 durable fresh preallocation one append and three exact retries");
+        assert(await fresh.RecordPreallocationAsync(ticket,sig)==E04IndependentAuditWrite.Replay&&
+            await fresh.RecordPreallocationAsync(ticket with{Attempt=Guid.NewGuid()},sig)==E04IndependentAuditWrite.Conflict&&
+            await fresh.RecordPreallocationAsync(ticket,Sign(b,E04IndependentAuditStore.Canonical(ticket)))==E04IndependentAuditWrite.Conflict,
+            "S12-W04-T03 preallocation restart replay, wrong scope and wrong pinned key");
+        var conflict=ticket with{Attempt=Guid.NewGuid()};
+        assert(await store.RecordPreallocationAsync(conflict,Sign(a,E04IndependentAuditStore.Canonical(conflict)))==E04IndependentAuditWrite.Conflict,
+            "S12-W04-T03 receipt cannot authorize a second allocation identity");
+        var currentIntake=new E04IntakeWindow(Guid.NewGuid(),hour,hour.AddHours(1),true,[new(ticket.Attempt,"r","s",hour)]);
+        var currentAnchors=new E04AnchorWindow(Guid.NewGuid(),hour,hour.AddHours(1),[new(ticket.Attempt,1,digest)]);
+        assert(await store.RecordAsync(currentIntake,Sign(a,E04IndependentAuditStore.Canonical(currentIntake)))==E04IndependentAuditWrite.Appended&&
+            await store.RecordAsync(currentAnchors,Sign(b,E04IndependentAuditStore.Canonical(currentAnchors)))==E04IndependentAuditWrite.Appended&&
+            await store.ReconcilePreallocatedAsync(hour,hour.AddHours(1),[new(ticket.Attempt,E04AttemptObservationKind.Closed,1,digest,true)])
+                is {DenominatorComplete:false,VerifiedClosureRate:null},
+            "S12-W04-T03 open scope cannot certify preallocation denominator");
+        // Historical closed-window receipt is a deliberately synthetic DB fixture:
+        // a live RecordPreallocationAsync call must refuse this stale issuance.
+        var oldHour=hour.AddHours(-2);
+        var old=new E04PreallocationTicket(Guid.NewGuid(),Guid.NewGuid(),"r","s",oldHour,oldHour.AddMinutes(1));
+        var oldBody=E04IndependentAuditStore.Canonical(old);var oldSig=Sign(a,oldBody);
+        assert(await store.RecordPreallocationAsync(old,oldSig)==E04IndependentAuditWrite.Conflict,"S12-W04-T03 expired preallocation not accepted");
+        async Task SeedTicket(E04PreallocationTicket t)
+        {
+            var body=E04IndependentAuditStore.Canonical(t);
+            await using var q=new NpgsqlCommand("""
+                INSERT INTO e04_preallocation_receipts_v1(attempt_id,receipt_id,utc_hour,issued_at,received_at,key_fingerprint,body,signature,body_hash)
+                VALUES(@attempt,@receipt,@hour,@issued,@received,@key,@body,@sig,@hash)
+                """,c);
+            q.Parameters.AddWithValue("attempt",t.Attempt);q.Parameters.AddWithValue("receipt",t.Receipt);
+            q.Parameters.AddWithValue("hour",t.UtcHour);q.Parameters.AddWithValue("issued",t.IssuedAt);
+            q.Parameters.AddWithValue("received",t.IssuedAt.AddSeconds(1));q.Parameters.AddWithValue("key",SHA256.HashData(a.ExportSubjectPublicKeyInfo()));
+            q.Parameters.AddWithValue("body",body);q.Parameters.AddWithValue("sig",Sign(a,body));q.Parameters.AddWithValue("hash",SHA256.HashData(body));
+            await q.ExecuteNonQueryAsync();
+        }
+        await SeedTicket(old);
+        var oldIntake=new E04IntakeWindow(Guid.NewGuid(),oldHour,oldHour.AddHours(1),true,[new(old.Attempt,"r","s",oldHour)]);
+        var oldAnchors=new E04AnchorWindow(Guid.NewGuid(),oldHour,oldHour.AddHours(1),[new(old.Attempt,1,digest)]);
+        assert(await store.RecordAsync(oldIntake,Sign(a,E04IndependentAuditStore.Canonical(oldIntake)))==E04IndependentAuditWrite.Appended&&
+            await store.RecordAsync(oldAnchors,Sign(b,E04IndependentAuditStore.Canonical(oldAnchors)))==E04IndependentAuditWrite.Appended,
+            "historical synthetic closed signed windows");
+        E04AttemptObservation[] completed=[new(old.Attempt,E04AttemptObservationKind.Closed,1,digest,true)];
+        assert(await fresh.ReconcilePreallocatedAsync(oldHour,oldHour.AddHours(1),completed) is {DenominatorComplete:true,VerifiedClosureRate:1},
+            "S12-W04-T03 closed synthetic exact durable preallocation set verifies");
+        await SeedTicket(old with{Attempt=Guid.NewGuid(),Receipt=Guid.NewGuid()});
+        assert(await fresh.ReconcilePreallocatedAsync(oldHour,oldHour.AddHours(1),completed) is {DenominatorComplete:false,VerifiedClosureRate:null,OperatorReviewRequired:true},
+            "S12-W04-T03 even independently signed completeness fails with omitted preallocation receipt");
+        Console.WriteLine("PASS: S12-W04-T03 isolated preallocation journal and strict closed-scope coverage; no live allocation custody");
         Console.WriteLine("PASS: S12-W04-T03 isolated PostgreSQL independent signed intake and anchor windows; replay, restart, missing coverage and key custody boundary");
     }
 }
