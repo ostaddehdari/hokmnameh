@@ -22,6 +22,7 @@ internal static class EndToEndQaScenarios
         EconomyAndSeason(accounts);
         Console.WriteLine("S13-W01 practice control, economy, season and reactions");
         LocalizedLayout();
+        DeviceCapturePolicy();
         Console.WriteLine("S13-W01 Persian/English HUD layout contract");
     }
 
@@ -89,6 +90,41 @@ internal static class EndToEndQaScenarios
             Check(reclaimed.Control == "human" && reclaimed.Epoch == played.Epoch + 1,
                 "Current control epoch returns the original seat to its member");
             for (var seat = 1; seat < 4; seat++) room.RemoveSocket(connections[seat]);
+            // Replace all four sockets and mailboxes after a real authority
+            // handover/reclaim. A delayed prior connection frame/ACK must not
+            // alter the recovered private seat, cursor or cumulative ACK.
+            var freshSockets=accounts.Select(_=>new CapturingSocket()).ToArray();
+            try
+            {
+                for(int seat=0;seat<4;seat++) room.RegisterSocket(SyntheticId(100+seat),freshSockets[seat],accounts[seat]);
+                await room.BroadcastAsync(ct);
+                var cards=new HashSet<int>();
+                for(int seat=0;seat<4;seat++)
+                {
+                    var m=new RealtimeMailbox();var previous=m.Begin();
+                    m.Publish(previous,sockets[seat].Messages[0]);m.Acknowledge(previous,control.Version);m.End(previous);
+                    var current=m.Begin();
+                    m.Publish(current,freshSockets[seat].Messages.Single());
+                    m.Publish(previous,sockets[seat].Messages[0]);m.Acknowledge(previous,long.MaxValue);
+                    Check(m.TryRead(out var body,out var gen)&&gen==current&&m.TakeAck(current)==-1,"old frame and ACK cannot cross reconnect generation");
+                    using var data=JsonDocument.Parse(body);
+                    var snapshot=data.RootElement.GetProperty("state").Deserialize<GameSnapshot>(Wire)!;
+                    var authority=Read(room,accounts[seat]);
+                    Check(data.RootElement.GetProperty("stateVersion").GetInt64()==authority.Version&&
+                        snapshot.yourSeat==seat&&LanWire.IsPrivateRoundView(snapshot,seat)&&
+                        snapshot.hand.SequenceEqual(authority.Game.hand)&&snapshot.hand.All(cards.Add)&&
+                        snapshot.turn==authority.Game.turn&&snapshot.shuffleCommitment==authority.Game.shuffleCommitment,
+                        "four reconnect generations agree on exact current authority with distinct private hands");
+                    m.Acknowledge(current,authority.Version);m.Acknowledge(current,authority.Version-1);
+                    Check(m.TakeAck(current)==authority.Version&&m.TakeAck(current)==-1,"current epoch cumulative ACK monotone");
+                }
+                Check(cards.Count==51,"bot consumed one card, no overlapping or leaked hand");
+            }
+            finally
+            {
+                for(int seat=0;seat<4;seat++){room.RemoveSocket(SyntheticId(100+seat));freshSockets[seat].Dispose();}
+            }
+            Console.WriteLine("PASS: S13-W01-T01 four actual authority socket reconnect generations preserve own hands, cursor and ACK isolation");
             var terminal = Finish(room, accounts, ct);
             Check(terminal.winnerTeam is 0 or 1 && terminal.matchPoints[terminal.winnerTeam] >= ClassicRules.MatchTargetPoints,
                 "A reclaimed four-seat match reaches a terminal winner");
@@ -277,6 +313,27 @@ internal static class EndToEndQaScenarios
         Check(ProfileHudText.Level(12, true) == "سطح ۱۲" && ProfileHudText.Level(12, false) == "Lv 12" &&
             SafeAreaLayout.TryCreate(1080, 1920, 50, 90, 980, 1750, out var safe) && safe.Scale > 0,
             "Localized stat values and constrained viewport projection remain available");
+    }
+
+    private static void DeviceCapturePolicy()
+    {
+        foreach(int target in new[]{30,60})
+        {
+            var sample=new QaFrameSampler();Check(sample.Begin(target,10),"QA frame sampler starts target");
+            QaFrameSampleStatus state=QaFrameSampleStatus.Pending;
+            QaFrameMeasurement? window=null;
+            for(int i=1;i<=target*32&&state==QaFrameSampleStatus.Pending;i++)
+                state=sample.Tick(10+(double)i/target,true,out window);
+            Check(state==QaFrameSampleStatus.Complete&&window!=null&&window.targetFps==target&&
+                window.measuredSeconds>=30&&window.measuredFrames>=target*29&&
+                Math.Abs(window.p95FrameMs-1000d/target)<.001,"pure frame sampler uses monotonic foreground intervals and excludes warmup");
+            Check(sample.Begin(target,100)&&sample.Tick(100.1,false,out _)==QaFrameSampleStatus.Invalid&&
+                sample.Tick(130,true,out _)==QaFrameSampleStatus.Invalid,"focus loss aborts capture and cannot resume");
+            Check(sample.Begin(target,200)&&sample.Tick(200.1,true,out _)==QaFrameSampleStatus.Pending&&
+                sample.Tick(199,true,out _)==QaFrameSampleStatus.Invalid,"backward clock aborts capture");
+            Check(sample.Begin(target,300)&&sample.Tick(450,true,out _)==QaFrameSampleStatus.Invalid,"oversized gap fails capture shape");
+        }
+        Console.WriteLine("PASS: S13-W01-T03 shared QA frame sampler 30/60 targets, bounded warmup, focus and clock interruption; synthetic");
     }
 
     private static Guid SyntheticId(int value) => new(value, 0, 0, new byte[8]);
