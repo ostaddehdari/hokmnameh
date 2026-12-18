@@ -8,7 +8,7 @@ import { open, stat } from 'node:fs/promises';
 const aliases = new Set(['device-a', 'device-b', 'device-c', 'device-d']);
 const captureKeys = [
   'schemaVersion', 'alias', 'candidateCommit', 'apkSha256', 'measuredAtUtc', 'unityVersion',
-  'platform', 'physicalConfirmedByReviewer', 'windows', 'batteryStartPercent', 'batteryEndPercent',
+  'platform', 'physicalConfirmedByReviewer', 'installedApkHashMatched', 'windows', 'batteryStartPercent', 'batteryEndPercent',
   'batteryStartStatus', 'batteryEndStatus', 'captureSeconds', 'pauseResumeCycles',
   'reachabilityChanges', 'reviewerChecks'
 ];
@@ -83,13 +83,14 @@ async function hashArtifact(path) {
 
 function verifiedCapture({ json, sha256 }, expectedCommit, artifactSha256) {
   requireCondition(exactShape(json, captureKeys) &&
-    json.schemaVersion === 'hokmnameh-s13-device-capture-v1' &&
+    json.schemaVersion === 'hokmnameh-s13-device-capture-v2' &&
     aliases.has(json.alias), 'capture-shape');
   requireCondition(json.candidateCommit === expectedCommit && hex64.test(json.apkSha256) &&
-    json.apkSha256 === artifactSha256 && validStamp(json.measuredAtUtc) &&
+    json.apkSha256 === artifactSha256 && validStamp(json.measuredAtUtc) && Date.parse(json.measuredAtUtc) <= Date.now() &&
     typeof json.unityVersion === 'string' && /^[0-9]{4}\.[0-9]+\.[0-9]+[abfp][0-9]+$/.test(json.unityVersion),
   'capture-identity');
   requireCondition(json.platform === 'android' && json.physicalConfirmedByReviewer === true, 'physical-review');
+  requireCondition(json.installedApkHashMatched === true, 'installed-artifact-review');
   requireCondition(Array.isArray(json.windows) && json.windows.length === 2, 'frame-windows');
   for (const [index, item] of json.windows.entries()) {
     requireCondition(exactShape(item, windowKeys) && item.targetFps === (index === 0 ? 30 : 60) &&
@@ -126,7 +127,7 @@ function verifiedCapture({ json, sha256 }, expectedCommit, artifactSha256) {
 
 const fixedReasons = new Set([
   'usage', 'capture-file', 'artifact-file', 'capture-shape', 'capture-identity', 'physical-review',
-  'frame-windows', 'frame-window', 'capture-duration', 'capture-json', 'scenario-review', 'battery-observation', 'cohort-distinct'
+  'installed-artifact-review', 'frame-windows', 'frame-window', 'capture-duration', 'capture-json', 'scenario-review', 'battery-observation', 'cohort-distinct'
 ]);
 
 try {
@@ -140,7 +141,7 @@ try {
     new Set(cohort.map(item => item.unityVersion)).size === 1, 'cohort-distinct');
   cohort.sort((a, b) => a.alias.localeCompare(b.alias));
   process.stdout.write(JSON.stringify({
-    result: 'CAPTURE_SHAPE_VALID', schemaVersion: 'hokmnameh-s13-cohort-v1',
+    result: 'CAPTURE_SHAPE_VALID', schemaVersion: 'hokmnameh-s13-cohort-v2',
     candidateCommit: commit, apkSha256, devices: cohort
   }) + '\n');
 } catch (error) {

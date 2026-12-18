@@ -2,6 +2,7 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace Hokmnameh.Unity
@@ -10,7 +11,7 @@ namespace Hokmnameh.Unity
     // overlay. It has no access to credentials, cards, traffic or device IDs.
     public sealed class DeviceQaCapture : MonoBehaviour
     {
-        private const string Schema = "hokmnameh-s13-device-capture-v1";
+        private const string Schema = "hokmnameh-s13-device-capture-v2";
         private static readonly string[] Aliases = { "device-a", "device-b", "device-c", "device-d" };
         private static readonly string[] Checks =
         {
@@ -29,6 +30,7 @@ namespace Hokmnameh.Unity
             public string unityVersion;
             public string platform;
             public bool physicalConfirmedByReviewer;
+            public bool installedApkHashMatched;
             public QaFrameMeasurement[] windows;
             public float batteryStartPercent;
             public float batteryEndPercent;
@@ -45,6 +47,8 @@ namespace Hokmnameh.Unity
         private readonly QaFrameMeasurement[] windows = new QaFrameMeasurement[2];
         private string candidateCommit = "";
         private string apkSha256 = "";
+        private string verifyingHash = "", verifiedHash = "";
+        private Task<bool> artifactCheck;
         private string status = "Enter the evidence identifiers, then start a cohort sample.";
         private int aliasIndex, originalTarget, activeTarget, pauseCycles, reachabilityChanges;
         private bool physical, paused, seenPause, started, show = true, restoreFrameRate;
@@ -56,11 +60,31 @@ namespace Hokmnameh.Unity
 
         private void Awake() => originalTarget = Application.targetFrameRate;
 
+        private bool ArtifactReady => Application.platform != RuntimePlatform.Android ||
+            (verifiedHash.Length == 64 && verifiedHash == apkSha256);
+
+        private void VerifyArtifact()
+        {
+            if (Application.platform != RuntimePlatform.Android || artifactCheck != null || activeTarget != 0 ||
+                !Application.isFocused || !IsHex(apkSha256,64)) return;
+            verifiedHash="";
+            verifyingHash=apkSha256;
+            var expected=verifyingHash;
+            var path=Application.dataPath; // Main-thread platform value; no user-supplied path.
+            status="Checking the installed standalone APK; this is not signature verification.";
+            artifactCheck=Task.Run(()=>QaInstalledArtifact.Matches(path,expected));
+        }
+
         private void StartWindow(int target)
         {
             if (paused || !Application.isFocused || !IsHex(candidateCommit, 40) || !IsHex(apkSha256, 64))
             {
                 status = "The foreground capture requires the 40-character commit and 64-character artifact hashes.";
+                return;
+            }
+            if (artifactCheck != null || !ArtifactReady)
+            {
+                status="Verify the installed standalone APK hash before capturing Android measurements.";
                 return;
             }
             if (!started)
@@ -86,6 +110,14 @@ namespace Hokmnameh.Unity
 
         private void Update()
         {
+            if (artifactCheck != null && artifactCheck.IsCompleted)
+            {
+                bool matched=artifactCheck.Status==TaskStatus.RanToCompletion && artifactCheck.Result && verifyingHash==apkSha256;
+                verifiedHash=matched?verifyingHash:"";
+                artifactCheck=null;
+                status=matched?"Installed APK hash matches. Independent review is still required.":
+                    "Installed artifact could not be matched. Use an independently verified standalone QA APK.";
+            }
             if (!started) return;
             var reachability = Application.internetReachability;
             if (reachability != lastReachability)
@@ -142,6 +174,7 @@ namespace Hokmnameh.Unity
         {
             if(activeTarget!=0)AbortWindow("Capture disabled; start the window again.");
             else RestoreFrameRate();
+            verifiedHash="";artifactCheck=null;verifyingHash="";
         }
 
         private void RestoreFrameRate()
@@ -173,17 +206,24 @@ namespace Hokmnameh.Unity
             GUILayout.Label("Installed artifact SHA-256");
             apkSha256 = GUILayout.TextField(apkSha256, 64);
             GUI.enabled = true;
+            if (Application.platform == RuntimePlatform.Android)
+            {
+                GUI.enabled=artifactCheck==null && activeTarget==0 && IsHex(apkSha256,64);
+                if(GUILayout.Button(ArtifactReady?"Recheck installed APK":"Verify installed APK")) VerifyArtifact();
+            }
+            GUI.enabled=artifactCheck==null && ArtifactReady;
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Capture 30 FPS")) StartWindow(30);
             if (GUILayout.Button("Capture 60 FPS")) StartWindow(60);
             GUILayout.EndHorizontal();
+            GUI.enabled=true;
             GUILayout.Label("30 FPS: " + Describe(windows[0]) + "   60 FPS: " + Describe(windows[1]));
             GUILayout.Label("Pause/resume: " + pauseCycles + "   Reachability changes: " + reachabilityChanges);
             physical = GUILayout.Toggle(physical, "Reviewed on a physical Android device");
             for (int i = 0; i < reviewed.Length; i++) reviewed[i] = GUILayout.Toggle(reviewed[i], Checks[i]);
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Hide to perform the drill")) show = false;
-            GUI.enabled = windows[0] != null && windows[1] != null && activeTarget == 0;
+            GUI.enabled = windows[0] != null && windows[1] != null && activeTarget == 0 && artifactCheck==null && ArtifactReady;
             if (GUILayout.Button("Export local evidence")) Export();
             GUI.enabled = true;
             GUILayout.EndHorizontal();
@@ -194,7 +234,7 @@ namespace Hokmnameh.Unity
 
         private void Export()
         {
-            if(paused||!Application.isFocused||activeTarget!=0||windows[0]==null||windows[1]==null)return;
+            if(paused||!Application.isFocused||activeTarget!=0||windows[0]==null||windows[1]==null||artifactCheck!=null||!ArtifactReady)return;
             var evidence = new Capture
             {
                 alias = Aliases[aliasIndex],
@@ -204,6 +244,7 @@ namespace Hokmnameh.Unity
                 unityVersion = Application.unityVersion,
                 platform = Application.platform == RuntimePlatform.Android ? "android" : "editor-or-other",
                 physicalConfirmedByReviewer = physical,
+                installedApkHashMatched = Application.platform == RuntimePlatform.Android && ArtifactReady,
                 windows = windows,
                 batteryStartPercent = batteryStart,
                 batteryEndPercent = ReadBattery(),

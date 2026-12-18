@@ -7,11 +7,14 @@ const work=await mkdtemp(join(tmpdir(),'hokm-s13-shape-fixture-'));
 try {
  const commit='a'.repeat(40),artifact=join(work,'opaque-synthetic-fixture.bin'),data=Buffer.from('SYNTHETIC SHAPE TEST NOT APK');
  await writeFile(artifact,data);const hash=createHash('sha256').update(data).digest('hex');
- const devices=['a','b','c','d'].map(alias=>({schemaVersion:'hokmnameh-s13-device-capture-v1',alias:'device-'+alias,candidateCommit:commit,apkSha256:hash,measuredAtUtc:'2026-01-01T00:00:00Z',unityVersion:'6000.0.1f1',platform:'android',physicalConfirmedByReviewer:true,windows:[{targetFps:30,measuredFrames:900,measuredSeconds:30,p95FrameMs:33},{targetFps:60,measuredFrames:1800,measuredSeconds:30,p95FrameMs:17}],batteryStartPercent:80,batteryEndPercent:79,batteryStartStatus:'Discharging',batteryEndStatus:'Discharging',captureSeconds:70,pauseResumeCycles:1,reachabilityChanges:1,reviewerChecks:[true,true,true,true]}));
+ const devices=['a','b','c','d'].map(alias=>({schemaVersion:'hokmnameh-s13-device-capture-v2',alias:'device-'+alias,candidateCommit:commit,apkSha256:hash,measuredAtUtc:'2026-01-01T00:00:00Z',unityVersion:'6000.0.1f1',platform:'android',physicalConfirmedByReviewer:true,installedApkHashMatched:true,windows:[{targetFps:30,measuredFrames:900,measuredSeconds:30,p95FrameMs:33},{targetFps:60,measuredFrames:1800,measuredSeconds:30,p95FrameMs:17}],batteryStartPercent:80,batteryEndPercent:79,batteryStartStatus:'Discharging',batteryEndStatus:'Discharging',captureSeconds:70,pauseResumeCycles:1,reachabilityChanges:1,reviewerChecks:[true,true,true,true]}));
  const files=devices.map((_,i)=>join(work,'capture-'+i+'.json'));
  const cases=[
  ['CAPTURE_SHAPE_VALID',null],
  ['physical-review',d=>d[0].physicalConfirmedByReviewer=false],
+ ['installed-artifact-review',d=>d[0].installedApkHashMatched=false],
+ ['capture-shape',d=>delete d[0].installedApkHashMatched],
+ ['capture-identity',d=>d[0].measuredAtUtc='2099-01-01T00:00:00Z'],
  ['capture-identity',d=>d[0].apkSha256='0'.repeat(64)],
  ['cohort-distinct',d=>d[1].alias=d[0].alias],
  ['battery-observation',d=>d[0].batteryEndStatus='Charging'],
@@ -31,5 +34,6 @@ try {
   console.log('PASS: synthetic device capture shape '+reason);
  }
  console.log('PASS: S13-W01-T03 synthetic device verifier duration, unique JSON keys and file bounds; no APK, physical device or independent attestation');
+ console.log('PASS: S13-W01-T03 installed artifact match assertion and future capture fence; synthetic only');
  console.log('PASS: S13-W01-T03 mathematically impossible frame percentile-duration receipts rejected; synthetic only');
 }finally {await rm(work,{recursive:true,force:true});}

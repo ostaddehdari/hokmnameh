@@ -14,7 +14,7 @@ pending evidence. The existing Editor workflow remains available separately.
 | Signing and recovery | Independently confirmed signing certificate, secure backup and successful isolated recovery | Open |
 | Privacy | Approved consent copy and revision, optional collection disabled by default, withdrawal verified on the candidate | Open |
 | Device and gameplay | Four distinct physical devices on the same signed candidate, installation, pairing, online match, reconnect and background resume | Open |
-| Stability, security and operations | Signed stability and security evidence with approved thresholds, backup/restore and rollback readiness | Open |
+| Stability, security and operations | Signed stability and security evidence with approved thresholds, backup/restore and rollback readiness; independent E-04 preallocation and anchor custody, actual incident review and proof-retention acceptance | Open |
 
 The repository's synthetic fixtures can support review. Actual device results,
 network performance, battery behavior and production capacity require measured
