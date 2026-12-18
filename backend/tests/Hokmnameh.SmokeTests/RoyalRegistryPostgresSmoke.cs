@@ -366,5 +366,6 @@ internal static class RoyalRegistryPostgresSmoke
                 "permanent revision survives quarter rollover");
             tx.Commit();
         }
+        await RankedSettlementPostgresSmoke.RunAsync(cs,members[0],assert);
     }
 }
