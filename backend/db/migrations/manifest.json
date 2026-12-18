@@ -276,6 +276,11 @@
       "version": "055_royal_cosmetic_equipment",
       "file": "055_royal_cosmetic_equipment.sql",
       "sha256": "eb0341e308b88b115f1670b5075b237844b3b2d255cb47fd83ee50783ca5a86e"
+    },
+    {
+      "version": "056_royal_health_evidence",
+      "file": "056_royal_health_evidence.sql",
+      "sha256": "f629a457c571328ab5a578c7f71ebfb7c3f8b09687e325e9d07657eca701c8b6"
     }
   ]
 }

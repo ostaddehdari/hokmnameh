@@ -144,6 +144,8 @@
     <Compile Include="../../src/Hokmnameh.Api/RoyalHallPuzzle.cs" Link="Api/RoyalHallPuzzle.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalHallPuzzleStore.cs" Link="Api/RoyalHallPuzzleStore.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalOperationalHealth.cs" Link="Api/RoyalOperationalHealth.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalHealthReadStore.cs" Link="Api/RoyalHealthReadStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalHealthEvidenceStore.cs" Link="Api/RoyalHealthEvidenceStore.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalAwardReviewGate.cs" Link="Api/RoyalAwardReviewGate.cs" />
     <Compile Include="../../src/Hokmnameh.Api/MatchSoftCoinBudget.cs" Link="Api/MatchSoftCoinBudget.cs" />
     <Compile Include="../../src/Hokmnameh.Api/PostgresMatchSoftCoinBudget.cs" Link="Api/PostgresMatchSoftCoinBudget.cs" />
