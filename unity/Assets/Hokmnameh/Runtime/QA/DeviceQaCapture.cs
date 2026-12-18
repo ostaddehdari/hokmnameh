@@ -141,7 +141,8 @@ namespace Hokmnameh.Unity
             activeTarget = target;
             int index=target == 30 ? 0 : 1;
             windows[index] = null;
-            uiWindows[index]=new UiWindow{targetFps=target,geometryStable=true,start=ReadUiObservation()};
+            var observation=ReadUiObservation();
+            uiWindows[index]=new UiWindow{targetFps=target,geometryStable=Geometry(observation).Valid,start=observation};
             if (!sampler.Begin(target,Time.realtimeSinceStartupAsDouble))
             { AbortWindow("The frame clock was unavailable."); return; }
             show = false; // Do not render the overlay during a frame sample.
@@ -226,6 +227,20 @@ namespace Hokmnameh.Unity
             verifiedHash="";artifactCheck=null;verifyingHash="";
         }
 
+        // Explicit new sample: clear in-memory evidence and review ticks
+        // only, never delete an exported receipt. Reverify APK for new sample.
+        private void ResetCapture()
+        {
+            if(activeTarget!=0||artifactCheck!=null)return;
+            sampler.Cancel();RestoreFrameRate();
+            Array.Clear(windows,0,windows.Length);Array.Clear(uiWindows,0,uiWindows.Length);
+            Array.Clear(reviewed,0,reviewed.Length);Array.Clear(uiReviewed,0,uiReviewed.Length);
+            started=physical=seenPause=false;uiTier=pauseCycles=reachabilityChanges=0;
+            captureStarted=0;batteryStart=-1;batteryStatusStart="";
+            verifiedHash=verifyingHash="";
+            status="New capture ready. Existing exported files have not been deleted.";
+        }
+
         private void RestoreFrameRate()
         {
             if (!restoreFrameRate) return;
@@ -268,6 +283,9 @@ namespace Hokmnameh.Unity
             GUI.enabled=true;
             GUILayout.Label("30 FPS: " + Describe(windows[0]) + "   60 FPS: " + Describe(windows[1]));
             GUILayout.Label("Pause/resume: " + pauseCycles + "   Reachability changes: " + reachabilityChanges);
+            GUI.enabled=started&&activeTarget==0&&artifactCheck==null;
+            if(GUILayout.Button("Clear current sample (keep exported files)"))ResetCapture();
+            GUI.enabled=true;
             physical = GUILayout.Toggle(physical, "Reviewed on a physical Android device");
             for (int i = 0; i < reviewed.Length; i++) reviewed[i] = GUILayout.Toggle(reviewed[i], Checks[i]);
             GUILayout.Label("S06 UI cohort tier (reviewer classification, not automatic)");
@@ -343,18 +361,21 @@ namespace Hokmnameh.Unity
             var dpi=Screen.dpi;
             var result=new UiObservation{width=Screen.width,height=Screen.height,
                 safeLeft=r.xMin,safeBottom=r.yMin,safeRight=r.xMax,safeTop=r.yMax,
-                dpi=float.IsNaN(dpi)||float.IsInfinity(dpi)||dpi<0?0:dpi};
+                dpi=QaGeometrySnapshot.NormalizeDpi(dpi)};
             result.allocatedBytes=Profiler.GetTotalAllocatedMemoryLong();
             result.reservedBytes=Profiler.GetTotalReservedMemoryLong();
             return result;
         }
 
+        private static QaGeometrySnapshot Geometry(UiObservation initial)=>new QaGeometrySnapshot(
+            initial.width,initial.height,initial.safeLeft,initial.safeBottom,initial.safeRight,initial.safeTop,initial.dpi);
+
         private static bool SameUiGeometry(UiObservation initial)
         {
             if(initial==null)return false;
             var r=Screen.safeArea;
-            return Screen.width==initial.width&&Screen.height==initial.height&&
-                r.xMin==initial.safeLeft&&r.yMin==initial.safeBottom&&r.xMax==initial.safeRight&&r.yMax==initial.safeTop;
+            return Geometry(initial).Matches(new QaGeometrySnapshot(Screen.width,Screen.height,
+                r.xMin,r.yMin,r.xMax,r.yMax,Screen.dpi));
         }
 
         private static bool IsHex(string value, int count)

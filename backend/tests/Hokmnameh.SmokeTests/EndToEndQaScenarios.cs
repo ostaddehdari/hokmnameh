@@ -482,6 +482,17 @@ internal static class EndToEndQaScenarios
         Check(stalled.Begin(60,0)&&stalled.Tick(100,true,out _)==QaFrameSampleStatus.Pending&&
             stalled.Tick(121,true,out _)==QaFrameSampleStatus.Pending&&
             stalled.Tick(130,true,out _)==QaFrameSampleStatus.Invalid,"late warmup is not a reason to bypass maximum capture duration");
+        var geometry=new QaGeometrySnapshot(1080,2400,0,32,1080,2350,420);
+        Check(geometry.Valid&&geometry.Matches(new QaGeometrySnapshot(1080,2400,0,32,1080,2350,420))&&
+            !geometry.Matches(new QaGeometrySnapshot(1080,2400,0,32,1080,2350,421))&&
+            !geometry.Matches(new QaGeometrySnapshot(1080,2400,0,32,1080,2349,420)),
+            "QA exact mid-window DPI and safe area drift must invalidate profile");
+        var unknown=new QaGeometrySnapshot(1080,2400,0,32,1080,2350,0);
+        Check(unknown.Matches(new QaGeometrySnapshot(1080,2400,0,32,1080,2350,float.NaN))&&
+            !unknown.Matches(geometry)&&!new QaGeometrySnapshot(1080,2400,0,32,1081,2350,420).Valid&&
+            !new QaGeometrySnapshot(1080,2400,0,32,1080,2350,5001).Valid,
+            "QA unknown DPI remains zero and invalid screen bounds are not evidence");
+        Console.WriteLine("PASS: S13-W01-T03 exact mid-window DPI and safe area drift fence; synthetic");
         Console.WriteLine("PASS: S13-W01-T03 measured-duration fence excludes stalled warmup from 30-second foreground evidence");
         Console.WriteLine("PASS: S13-W01-T03 shared QA frame sampler 30/60 targets, bounded warmup, focus and clock interruption; synthetic");
     }
