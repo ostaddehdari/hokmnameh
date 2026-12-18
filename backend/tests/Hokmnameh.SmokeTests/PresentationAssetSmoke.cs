@@ -86,6 +86,12 @@ internal static class PresentationAssetSmoke
     internal static void Run(Action<bool,string> assert)
     {
         BundleGraph(assert);
+        assert(LegacyPersianLinePolicy.WholeRun(8,8,1,true)&&
+            LegacyPersianLinePolicy.WholeRun(8,9,1,true),"complete one-line visual run is eligible");
+        foreach(var sample in new[]{(8,8,2,true),(8,7,1,true),(8,8,0,true),(8,8,1,false),(0,0,1,true)})
+            assert(!LegacyPersianLinePolicy.WholeRun(sample.Item1,sample.Item2,sample.Item3,sample.Item4),
+                "wrapped, truncated, absent or out-of-rect visual run is ineligible");
+        Console.WriteLine("PASS: S06-W01-T01/S06-W01-T02 shaped whole-line visibility policy; synthetic only");
         const string key="hokm.local.royal.preview";
         var lease=new LocalScreenAssetLease<string>(new[]{key});
         var old=lease.Begin(key);var oldHandle=new Handle();
