@@ -72,6 +72,69 @@ internal static class PhaseRecoveryPostgresSmoke
                     using var bundle=loaded.Bundle;using var pending=loaded.Pending??throw new InvalidOperationException("pending proof absent");
                     return (loaded.Checkpoint.StateVersion,pending.CommitmentHex,pending.CutIndex,loaded.Checkpoint.TurnDeadline);
                 }
+                // S02-W08-T01: test the real persisted envelopes, not only AES
+                // against a standalone buffer. Every write below is scoped to
+                // the disposable fixture's newly created match.
+                void RefusesRecovery(PostgresMatchStore candidate,string label)
+                {
+                    bool refused=false;
+                    try
+                    {
+                        var found=candidate.LoadRecovery(id);
+                        if(found is {} value){value.Pending?.Dispose();value.Bundle.Dispose();}
+                    }
+                    catch(CryptographicException){refused=true;}
+                    assert(refused,label);
+                }
+                void CheckSealedEnvelope(bool isPending)
+                {
+                    var loaded=Store().LoadRecovery(id)??throw new InvalidOperationException("missing sealed fixture");
+                    using var bundle=loaded.Bundle;
+                    using var pending=loaded.Pending;
+                    var seed=isPending?pending!.Seed:bundle.Rounds.Single().Seed;
+                    var rawNonce=isPending?pending!.Nonce:bundle.Rounds.Single().Nonce;
+                    var sql=isPending
+                        ?"SELECT pending_nonce,pending_ciphertext,pending_tag FROM match_room_checkpoints_v1 WHERE match_id=@m"
+                        :"SELECT encryption_nonce,ciphertext,auth_tag FROM round_proofs_v1 WHERE match_id=@m AND round_number=1";
+                    using(var q=new NpgsqlCommand(sql,db))
+                    {
+                        q.Parameters.AddWithValue("m",id);
+                        using var row=q.ExecuteReader();
+                        assert(row.Read(),"sealed fixture row exists");
+                        var nonce=row.GetFieldValue<byte[]>(0);var cipher=row.GetFieldValue<byte[]>(1);var tag=row.GetFieldValue<byte[]>(2);
+                        assert(nonce.Length==12&&cipher.Length==48&&tag.Length==16&&
+                            cipher.AsSpan().IndexOf(seed)<0&&cipher.AsSpan().IndexOf(rawNonce)<0,
+                            "persisted envelope is bounded and contains no raw seed or shuffle nonce");
+                    }
+                    var wrongKey=(byte[])key.Clone();wrongKey[0]^=1;
+                    try{RefusesRecovery(new PostgresMatchStore(database,Convert.ToBase64String(wrongKey),"free"),
+                        "actual sealed recovery rejects a different audit key");}
+                    finally{CryptographicOperations.ZeroMemory(wrongKey);}
+                    // Flip one authentication-tag bit twice; restore even on assertion failure.
+                    var flip=isPending
+                        ?"UPDATE match_room_checkpoints_v1 SET pending_tag=set_byte(pending_tag,0,get_byte(pending_tag,0) # 1) WHERE match_id=@m"
+                        :"UPDATE round_proofs_v1 SET auth_tag=set_byte(auth_tag,0,get_byte(auth_tag,0) # 1) WHERE match_id=@m AND round_number=1";
+                    void Flip()
+                    {
+                        using var q=new NpgsqlCommand(flip,db);q.Parameters.AddWithValue("m",id);
+                        assert(q.ExecuteNonQuery()==1,"tamper confined to one synthetic row");
+                    }
+                    Flip();
+                    try{RefusesRecovery(Store(),"actual sealed recovery rejects modified authentication tag");}
+                    finally{Flip();}
+                    var restored=Store().LoadRecovery(id)??throw new InvalidOperationException("restored fixture missing");
+                    using var restoredBundle=restored.Bundle;using var restoredPending=restored.Pending;
+                    assert(isPending?restoredPending!=null:restoredBundle.Rounds.Count==1,
+                        "original encrypted row remains recoverable after negative test");
+                }
+                using(var schema=new NpgsqlCommand("""
+                    SELECT NOT EXISTS(SELECT 1 FROM information_schema.columns
+                     WHERE table_schema='public' AND table_name IN
+                       ('round_proofs_v1','match_room_checkpoints_v1','match_events_v1')
+                       AND lower(column_name) ~ '(^|_)(seed|deck|hand)(_|$)')
+                    """,db))
+                    assert(schema.ExecuteScalar() is true,"round store and event schema contain no plaintext seed, deck or hand columns");
+                CheckSealedEnvelope(true);
                 var initial=ReadPending();
                 var chosen=fallback?initial.cut:17;
                 var cutAction=new CutCardRequest(chosen,Guid.NewGuid(),0);
@@ -135,6 +198,7 @@ internal static class PhaseRecoveryPostgresSmoke
                 Loss(Interrupt.After,Cut);
                 string[] cutKinds=[fallback?"cut-fallback":"cut-selected","round-started","deal-initial"];
                 Check(3,cutKinds);
+                CheckSealedEnvelope(false);
                 using(var actual=Store().LoadReplay(id))
                 {
                     var proof=actual.Rounds.Single();
@@ -188,6 +252,7 @@ internal static class PhaseRecoveryPostgresSmoke
                 room.DisconnectActorSockets();
             }
             Test(false);Test(true);
+            Console.WriteLine("PASS: S02-W08-T01 real pending and durable AES-GCM envelopes, wrong-key and tag-tamper rejection; no raw seed/deck/hand columns");
             Console.WriteLine("PASS: S04-W04-T04 durable CUT HOKM DEAL Timeout precommit/partial SQL/postcommit interruption; fixed deck, exact hands and ordered events");
         }
         finally{CryptographicOperations.ZeroMemory(key);}
