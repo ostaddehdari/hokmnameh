@@ -172,7 +172,7 @@ internal static class PresentationAssetSmoke
         }
         // Exercise every supported letter in isolated and connected positions,
         // including both contextual lam-alef forms and the complete LTR alphabet.
-        const string letters="ءآأؤإابتثجحخدذرزژسشصضطظعغفقكلمنهويىةپچگکیە";
+        const string letters="ءآأؤإئابتثجحخدذرزژسشصضطظعغفقكلمنهويىةپچگکیە";
         foreach(char letter in letters)
         foreach(string value in new[]{letter.ToString(),"ب"+letter,letter+"ب","ب"+letter+"ب"})
             assert(LegacyPersianVisual.TryShape(value,out var shaped)&&shaped.All(Has),

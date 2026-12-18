@@ -10,7 +10,7 @@ existing art/atlas typography.
 
 LegacyPersianVisual supports a conservative space-delimited grammar and preserves
 digit/Latin run order, common joining forms, lam-alef, and internal ZWNJ. It is
-not general Unicode bidi or a text-input engine; complex marks, emoji mixed
+not general Unicode bidi or a text-input engine; unhandled complex marks, emoji mixed
 with Persian, punctuation adjacent to Persian, ZWJ and unsupported script
 combinations fail closed. For approved Royal translations, retain the approved
 English fallback; for dynamic identity labels, show unknown instead of a
@@ -23,3 +23,19 @@ network. Import, glyph appearance, clipping, editor/native accessibility and
 mixed-direction rendering acceptance remain Unity/device gates. An Editor
 must verify the font import and inspect real text at all target resolutions.
 No claim of full Persian support or S06-W01-T01 completion.
+
+
+## Follow-up canonical composition and fallback routing
+
+The bounded shaper composes canonical Unicode equivalents (NFC) only after
+validating the original logical text and its length. It supports the four
+contextual forms of hamza on yeh (ئ), including canonically decomposed yeh
+plus hamza and common Persian words such as رئیس and مسئول. The exact
+bundled font cmap includes all four glyphs; the Editor font menu also checks
+them. Unsupported Arabic Extended-B/C and mathematical Arabic supplementary
+characters and malformed UTF-16 route to the existing unknown/approved
+fallback, not straight through the legacy font. Unhandled combining marks
+remain rejected. Dynamic uGUI labels explicitly restore their intended
+fallback font style when leaving the local shaped font. This does not change
+logical records, identity, accessibility strings or general bidi support.
+Actual Editor import, typography, wrapping and Android acceptance remain.
