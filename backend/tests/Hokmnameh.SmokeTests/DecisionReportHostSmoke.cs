@@ -56,7 +56,7 @@ internal static class DecisionReportHostSmoke
         var authority=new PostgresMatchStore(cs,auditKey,"free");
         var room=new GameRoom(id,id.ToString("N")[..8].ToUpperInvariant(),"free",accounts[0],120,ClassicRules.ImmutableId,eventStore:authority);
         for(int seat=1;seat<4;seat++)room.Join(accounts[seat]);
-        var jsonOptions=new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var jsonOptions=new JsonSerializerOptions(JsonSerializerDefaults.Web){IncludeFields=true};
         JsonElement State(int seat)=>JsonSerializer.SerializeToElement(room.State(accounts[seat]),jsonOptions);
         long Act()
         {
