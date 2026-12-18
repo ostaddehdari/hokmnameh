@@ -43,6 +43,7 @@ internal static class SocialLeaderboardEndpoints
             var now=clock.GetUtcNow();var season=RankedSeasonPolicy.WindowContaining(now);
             var board=await authority.ReadAsync(who.AccountId,season,level.Value,ct);
             if(board==null)return Results.NotFound();
+            now=clock.GetUtcNow();if(RankedSeasonPolicy.WindowContaining(now)!=season)return Results.StatusCode(503);
             if(board.Viewer!=who.AccountId||!board.Complete||board.Season!=season||board.Filter?.Scope!=level||
                 board.ObservedAt.Offset!=TimeSpan.Zero||board.ObservedAt>now||now-board.ObservedAt>TimeSpan.FromSeconds(30)||
                 board.Candidates==null||board.Candidates.Count>10000)return Results.StatusCode(503);

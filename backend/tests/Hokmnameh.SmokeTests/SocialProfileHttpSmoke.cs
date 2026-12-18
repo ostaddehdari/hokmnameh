@@ -49,14 +49,16 @@ internal static class SocialProfileHttpSmoke
         {
             await disabled.StartAsync(ct);
             try{using var client=new HttpClient{BaseAddress=new Uri(disabled.Urls.Single())};
-                using var read=await client.GetAsync(root+"/me",ct);assert((int)read.StatusCode==404,"disabled social pilot is absent");}
+                using var read=await client.GetAsync(root+"/me",ct);assert((int)read.StatusCode==404,"disabled social pilot is absent");
+                using var board=await client.GetAsync(root+"/leaderboard?scope=country&metric=cups",ct);assert((int)board.StatusCode==404,"disabled social leaderboard absent");}
             finally{await disabled.StopAsync(CancellationToken.None);}
         }
         await using(var production=Builder("Production",true))
         {
             await production.StartAsync(ct);
             try{using var client=new HttpClient{BaseAddress=new Uri(production.Urls.Single())};
-                using var read=await client.GetAsync(root+"/me",ct);assert((int)read.StatusCode==404,"social pilot absent outside Development even with flag");}
+                using var read=await client.GetAsync(root+"/me",ct);assert((int)read.StatusCode==404,"social pilot absent outside Development even with flag");
+                using var board=await client.GetAsync(root+"/leaderboard?scope=country&metric=cups",ct);assert((int)board.StatusCode==404,"production social leaderboard absent");}
             finally{await production.StopAsync(CancellationToken.None);}
         }
         await using var host=Builder("Development",true);
