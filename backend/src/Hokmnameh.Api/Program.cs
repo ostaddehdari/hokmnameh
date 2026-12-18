@@ -202,6 +202,7 @@ api.MapDevelopmentBetaFunnel(app);
 api.MapDevelopmentSocialProfiles(app);
 api.MapDevelopmentLobbySnapshot(app);
 api.MapDevelopmentSocialClubs(app);
+api.MapDevelopmentSocialLeaderboard(app);
 api.MapDevelopmentArena(app);
 api.MapDevelopmentRoyalFocus(app);
 api.MapDevelopmentRoyalPlayer(app);

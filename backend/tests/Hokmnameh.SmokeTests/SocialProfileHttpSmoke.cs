@@ -11,25 +11,38 @@ using Npgsql;
 
 internal static class SocialProfileHttpSmoke
 {
+    private sealed class BoardAuthority:ISocialBoardAuthority
+    {
+        internal Guid Viewer;internal bool Complete=true;
+        public Task<SocialBoardSnapshot?> ReadAsync(Guid viewer,RankedSeasonWindow season,SocialLeaderboardScope scope,CancellationToken ct)
+        {
+            if(viewer!=Viewer||scope!=SocialLeaderboardScope.Country)return Task.FromResult<SocialBoardSnapshot?>(null);
+            var account=Guid.NewGuid();var region=new SocialRegionPath("fixture-country",null,null);
+            var candidate=new SocialLeaderboardCandidate(new(new(account,SocialVisibility.Public,false,true,SocialRegionDisclosure.Country,1),
+                Guid.NewGuid(),"Fixture","avatar-01",region),SocialFriendPair.Empty(viewer,account),new(account,season.Id,123,4,3));
+            return Task.FromResult<SocialBoardSnapshot?>(new(viewer,season,new(scope,region),Complete,DateTimeOffset.UtcNow.AddSeconds(-1),[candidate]));
+        }
+    }
     internal static async Task RunAsync(string cs,Action<bool,string> assert)
     {
         var config=new NpgsqlConnectionStringBuilder(cs);
         if(config.Database!="hokmnameh_ci"||config.Host is not("localhost" or "127.0.0.1"))return;
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));var ct=timeout.Token;
+        var boardAuthority=new BoardAuthority();
         WebApplication Builder(string env,bool enable)
         {
             var builder=WebApplication.CreateBuilder(new WebApplicationOptions{EnvironmentName=env});
             builder.Logging.ClearProviders();builder.WebHost.UseUrls("http://127.0.0.1:0");
             builder.Configuration.AddInMemoryCollection(new Dictionary<string,string?>{
-                ["ConnectionStrings:Postgres"]=cs,["Hokm:SocialProfiles:Enabled"]=enable.ToString()});
-            builder.Services.AddSingleton<AuthService>();
+                ["ConnectionStrings:Postgres"]=cs,["Hokm:SocialProfiles:Enabled"]=enable.ToString(),["Hokm:SocialLeaderboard:Enabled"]="true"});
+            builder.Services.AddSingleton<AuthService>();builder.Services.AddSingleton<ISocialBoardAuthority>(boardAuthority);
             builder.Services.AddRateLimiter(options=>
             {
                 options.RejectionStatusCode=429;
                 options.AddFixedWindowLimiter("authenticated-command",o=>{o.PermitLimit=100;o.Window=TimeSpan.FromMinutes(1);o.QueueLimit=0;});
                 options.AddFixedWindowLimiter("social-write",o=>{o.PermitLimit=20;o.Window=TimeSpan.FromMinutes(1);o.QueueLimit=0;});
             });
-            var app=builder.Build();app.UseRouting();app.UseRateLimiter();app.MapGroup("/hokmnameh").MapDevelopmentSocialProfiles(app);return app;
+            var app=builder.Build();app.UseRouting();app.UseRateLimiter();var api=app.MapGroup("/hokmnameh");api.MapDevelopmentSocialProfiles(app);api.MapDevelopmentSocialLeaderboard(app);return app;
         }
         const string root="/hokmnameh/api/v1/social";
         await using(var disabled=Builder("Development",false))
@@ -65,6 +78,20 @@ internal static class SocialProfileHttpSmoke
                 return ((int)res.StatusCode,element,res.Headers.CacheControl?.NoStore==true);
             }
             assert((await Send("/me",HttpMethod.Get,null)).Code==401,"pilot requires bearer");
+            boardAuthority.Viewer=a.AccountId;
+            const string boardPath="/leaderboard?scope=country&metric=cups";
+            var board=await Send(boardPath,HttpMethod.Get,a.AccessToken);
+            assert(board.Code==200&&board.NoStore&&board.Json!.Value.GetProperty("total").GetInt32()==1&&
+                board.Json.Value.GetProperty("rows")[0].GetProperty("cups").GetInt32()==123&&
+                !board.Json.Value.GetProperty("rows")[0].TryGetProperty("accountId",out _)&&
+                !board.Json.Value.GetProperty("rows")[0].TryGetProperty("region",out _),"S09-W01-T03 authorized consent-scoped leaderboard exposes aliases only");
+            assert((await Send(boardPath,HttpMethod.Get,null)).Code==401&&
+                (await Send(boardPath,HttpMethod.Get,b.AccessToken)).Code==404&&
+                (await Send("/leaderboard?scope=wrong&metric=cups",HttpMethod.Get,a.AccessToken)).Code==400,
+                "leaderboard authorization, consent and canonical scope");
+            boardAuthority.Complete=false;
+            assert((await Send(boardPath,HttpMethod.Get,a.AccessToken)).Code==503,"partial board cannot masquerade as complete");
+            boardAuthority.Complete=true;
             var aSettings=await Send("/me",HttpMethod.Get,a.AccessToken);var bSettings=await Send("/me",HttpMethod.Get,b.AccessToken);
             var aJson=aSettings.Json!.Value;var bJson=bSettings.Json!.Value;
             Guid aa=aJson.GetProperty("publicProfileId").GetGuid(),bb=bJson.GetProperty("publicProfileId").GetGuid();
