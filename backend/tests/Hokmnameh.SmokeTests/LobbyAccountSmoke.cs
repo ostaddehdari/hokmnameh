@@ -21,6 +21,12 @@ internal static class LobbyAccountSmoke
         assert(LobbyAccountPresentation.Avatar(sample)==0&&LobbyAccountPresentation.Metrics(sample,false)[1]==unknown,
             "invalid avatar or badge cannot become another profile's default or markup");
         sample.avatarId="avatar-03";sample.leagueId="bronze";
+        sample.nickname="بازیکن\u200cایرانی";
+        assert(LobbyAccountPresentation.Nickname(sample)==sample.nickname,"Persian joiner stays intact");
+        sample.nickname="نام\u202eوارونه";
+        assert(LobbyAccountPresentation.Nickname(sample)==unknown&&LobbyAccountPresentation.Metrics(sample,false)[0]=="42"&&sample.ValidFor(actor),
+            "unsafe nickname is masked without withholding unrelated verified metrics");
+        sample.nickname="Fixture";
         sample.lucky=new(){hasCycle=true,charged=2,required=3,hasPool=true,capacity=10,remaining=0,
             kind="card-back",cosmeticId="fixture-back",closesAt=DateTimeOffset.UtcNow.AddHours(4).ToString("O"),
             rule="eligible-capacity-no-draw",rewardHours=24};

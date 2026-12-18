@@ -101,6 +101,9 @@ namespace Hokmnameh.Unity
             Number(sample?.hasDiamonds==true,sample?.diamonds??0,persian),
             Number(sample?.hasMissions==true,sample?.missions??0,persian)};
 
+        internal static string Nickname(LobbyAccountSample sample)=>
+            sample!=null&&DisplayLabelPolicy.IsSafe(sample.nickname,64)?sample.nickname:LobbyPresentationPolicy.UnknownValue;
+
         internal static string Level(LobbyAccountSample sample,bool persian)=>
             Number(sample!=null&&sample.level>=1,sample?.level??0,persian);
         internal static string Trust(LobbyAccountSample sample,bool persian)=>

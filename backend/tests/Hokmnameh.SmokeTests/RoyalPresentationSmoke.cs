@@ -16,6 +16,30 @@ internal static class RoyalPresentationSmoke
         assert(!RoyalShowcasePresentation.TryPresent(true, "Title", "../private", Kind.Fiction, true, out _)
             && !RoyalShowcasePresentation.TryPresent(true, "Title", "https://host/image", Kind.Fiction, true, out _)
             && !RoyalShowcasePresentation.TryPresent(true, "Title", "asset", (Kind)99, true, out _), "unsafe asset keys and unreviewed classifications fail closed");
+        foreach(string good in new[]{"تاج‌شکسته","نام\u200dبازیکن","Player 🃏","نام ۱۲"})
+            assert(DisplayLabelPolicy.IsSafe(good,64)&&SocialPlayerData.SafeLabel(good,64),"safe Unicode preserved across presentation layers");
+        foreach(string invalidLabel in new[]{"<title>","Hidden\u202e","Hidden\u2067","Hidden\u200f","Hidden\u061c","Hidden\u2028",
+            "Hidden\u200b","Broken\ud800","Broken\udc00","Line\nBreak"," "})
+            assert(!DisplayLabelPolicy.IsSafe(invalidLabel,64)&&!SocialPlayerData.SafeLabel(invalidLabel,64)&&
+                !RoyalShowcasePresentation.TryPresent(true,invalidLabel,"asset",Kind.Fiction,true,out _),"ambiguous native/peer/royal label rejected");
+        var collection=new RoyalPlayerCollectionSample{collectionId="CROWN_GOLD_01",revision="r1",titleFa="تاج‌شکسته",
+            titleEn="Broken Crown",classificationFa="افسانه‌ای",classificationEn="Fiction",artworkKey="crown",rewardKind="Avatar",
+            rewardAsset="avatar-01",lifecycle="Active",period="Permanent",access="Open",pieces=new[]{"p1","p2"},ownedPieces=new[]{"p1"},
+            claimStatus="Unavailable",canSelect=true};
+        assert(collection.Valid()&&collection.Progress(true)=="۱ / ۲","canonical own partial collection");
+        collection.seasonId="season-x";assert(!collection.Valid(),"Permanent cannot wear Seasonal schedule");
+        collection.period="Seasonal";assert(collection.Valid(),"canonical seasonal identity");
+        collection.ownedPieces=new[]{"p2","p1"};assert(!collection.Valid(),"own piece list must follow published canonical slot order");
+        collection.ownedPieces=new[]{"p1","p2"};collection.completed=collection.entitled=true;collection.claimStatus="Entitled";
+        assert(collection.Valid()&&collection.CanClaim,"exact complete collection may request existing entitlement");
+        collection.ownedPieces=new[]{"p1"};assert(collection.Valid()&&!collection.CanClaim,"historical entitlement after compensation cannot unlock claim");
+        collection.titleEn="Spoof\u200f";assert(!collection.Valid(),"malformed approved metadata not rendered");
+        var hall=new RoyalHallSample{puzzleId="puzzle",revision="r1",status="Available",hintFa="راهنمای رایگان",
+            hintEn="Free clue",rewardStatus="Unavailable",completed=4,clues=3,symbols=new[]{"Root","Wave","Wind"}};
+        assert(hall.Valid(),"exact valid Hall clue preserved");
+        hall.hintFa="راهنما\u2066";assert(!hall.Valid(),"spoofing clue fails display validation");
+        Console.WriteLine("PASS: S06-W06-T01/T02/T04/T05 and S09-W01-T03 canonical Royal slot/schedule and shared Persian/social display-label fences");
+
         int accessCases=0;
         foreach(bool scope in new[]{false,true})
         foreach(bool modal in new[]{false,true})

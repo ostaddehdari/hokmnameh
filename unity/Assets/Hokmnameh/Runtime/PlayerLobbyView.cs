@@ -938,7 +938,7 @@ namespace Hokmnameh.Unity
         {
             if(parts==null)return;
             var sample=_accountSnapshot;
-            parts.Name.text=sample==null?LobbyPresentationPolicy.UnknownValue:sample.nickname;
+            parts.Name.text=LobbyAccountPresentation.Nickname(sample);
             parts.Level.text=LobbyAccountPresentation.Level(sample,persian);
             parts.Trust.text=LobbyAccountPresentation.Trust(sample,persian);
             int avatar=LobbyAccountPresentation.Avatar(sample);

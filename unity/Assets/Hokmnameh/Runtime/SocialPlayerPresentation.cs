@@ -146,8 +146,7 @@ namespace Hokmnameh.Unity
         internal static bool Alias(string value)=>value!=null&&Guid.TryParseExact(value,"D",out var id)&&id!=Guid.Empty;
         internal static bool UtcTime(string value)=>value!=null&&DateTimeOffset.TryParse(value,System.Globalization.CultureInfo.InvariantCulture,
             System.Globalization.DateTimeStyles.None,out var t)&&t.Offset==TimeSpan.Zero;
-        internal static bool SafeLabel(string value,int limit)=>!string.IsNullOrWhiteSpace(value)&&value.Length<=limit&&
-            !value.Any(c=>char.IsControl(c)||c=='<'||c=='>'||c>='\u202a'&&c<='\u202e'||c>='\u2066'&&c<='\u2069');
+        internal static bool SafeLabel(string value,int limit)=>DisplayLabelPolicy.IsSafe(value,limit);
         internal static bool Unique(IEnumerable<string> keys)=>keys.Distinct(StringComparer.OrdinalIgnoreCase).Count()==keys.Count();
         internal static string ShortAlias(string value)=>Alias(value)?value.Substring(0,8):"—";
         internal static SocialPlayerData Parse(SocialPlayerQuery q,string json)

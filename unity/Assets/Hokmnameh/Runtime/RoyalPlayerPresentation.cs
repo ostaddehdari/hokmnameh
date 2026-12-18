@@ -37,8 +37,7 @@ namespace Hokmnameh.Unity
         internal static bool Id(string s)=>!string.IsNullOrEmpty(s)&&s.Length<=128&&
             s.All(c=>c>='a'&&c<='z'||c>='A'&&c<='Z'||c>='0'&&c<='9'||c=='-'||c=='_'||c=='.');
         internal static bool Symbol(string s)=>s=="Root"||s=="Wave"||s=="Wind";
-        private static bool Hint(string s)=>!string.IsNullOrWhiteSpace(s)&&s.Length<=240&&
-            !s.Any(c=>char.IsControl(c)||c=='<'||c=='>'||c>='\u202a'&&c<='\u202e'||c>='\u2066'&&c<='\u2069');
+        private static bool Hint(string s)=>DisplayLabelPolicy.IsSafe(s,240);
         internal static bool Sequence(string[] values)=>values!=null&&values.Length==3&&values.All(Symbol)&&values.Distinct().Count()==3;
         internal bool Same(RoyalHallSample other)=>other!=null&&puzzleId==other.puzzleId&&revision==other.revision;
         internal bool Valid()
@@ -144,15 +143,16 @@ namespace Hokmnameh.Unity
         internal bool Valid()
         {
             return Id(collectionId)&&Id(revision)&&Id(artworkKey)&&Id(rewardAsset)&&
-                !string.IsNullOrWhiteSpace(titleFa)&&titleFa.Length<=160&&!string.IsNullOrWhiteSpace(titleEn)&&titleEn.Length<=160&&
+                DisplayLabelPolicy.IsSafe(titleFa,160)&&DisplayLabelPolicy.IsSafe(titleEn,160)&&
                 classificationFa=="افسانه‌ای"&&classificationEn=="Fiction"&&
                 (rewardKind=="Avatar"||rewardKind=="CardBack"||rewardKind=="Table"||rewardKind=="Frame"||rewardKind=="Emote"||rewardKind=="Title"||rewardKind=="Badge")&&
                 (lifecycle=="Active"||lifecycle=="Paused"||lifecycle=="Archived")&&
-                (period=="Permanent"||period=="Seasonal"&&!string.IsNullOrWhiteSpace(seasonId))&&
+                (period=="Permanent"&&string.IsNullOrEmpty(seasonId)||period=="Seasonal"&&Id(seasonId))&&
                 (access=="Unavailable"||access=="ExistingProgressOnly"||access=="ExistingProgressMayContinue"||access=="Open")&&
                 (!canSelect||lifecycle=="Active"&&(access=="Open"||access=="ExistingProgressMayContinue"))&&
                 pieces!=null&&pieces.Length>=1&&pieces.Length<=64&&pieces.All(Id)&&pieces.Distinct().Count()==pieces.Length&&
                 ownedPieces!=null&&ownedPieces.Distinct().Count()==ownedPieces.Length&&ownedPieces.All(p=>pieces.Contains(p))&&
+                ownedPieces.SequenceEqual(pieces.Where(ownedPieces.Contains))&&
                 completed==entitled&&(claimStatus=="Unavailable"&&!entitled||entitled&&(claimStatus=="Entitled"||claimStatus=="Pending"||claimStatus=="Claimed"));
         }
         internal bool CanClaim=>entitled&&completed&&ownedPieces.Length==pieces.Length&&claimStatus=="Entitled";

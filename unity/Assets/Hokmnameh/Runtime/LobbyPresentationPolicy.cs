@@ -1,5 +1,33 @@
+using System.Globalization;
+
 namespace Hokmnameh.Unity
 {
+    // Display-only text contract across own profile, approved Royal metadata
+    // and public social projections. Preserve Persian joiners and valid Unicode
+    // scalar pairs; hide invisible direction overrides, malformed fragments,
+    // line breaks and markup instead of allowing ambiguous visual/spoken labels.
+    internal static class DisplayLabelPolicy
+    {
+        internal static bool IsSafe(string value,int limit)
+        {
+            if(string.IsNullOrWhiteSpace(value)||limit<1||value.Length>limit)return false;
+            for(int i=0;i<value.Length;i++)
+            {
+                char c=value[i];
+                if(c=='<'||c=='>'||char.IsControl(c)||c=='\u2028'||c=='\u2029')return false;
+                if(char.IsLowSurrogate(c))return false;
+                if(char.IsHighSurrogate(c))
+                {
+                    if(i+1>=value.Length||!char.IsLowSurrogate(value[i+1]))return false;
+                    if(CharUnicodeInfo.GetUnicodeCategory(value,i)==UnicodeCategory.Format)return false;
+                    i++;continue;
+                }
+                if(CharUnicodeInfo.GetUnicodeCategory(c)==UnicodeCategory.Format&&c!='\u200c'&&c!='\u200d')return false;
+            }
+            return true;
+        }
+    }
+
     public static class LobbyPresentationPolicy
     {
         public const string UnknownValue = "—";
