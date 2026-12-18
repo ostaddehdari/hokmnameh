@@ -67,6 +67,16 @@ namespace Hokmnameh.Unity
     }
 
 #pragma warning restore CS0649, CS8618
+    // One local request generation per visible reaction scope. On a loss of
+    // authority, never apply a late read or replay a possibly committed write.
+    internal sealed class ReactionAuthorityFence
+    {
+        private long generation;
+        internal long Generation => generation;
+        internal void Invalidate() => generation++;
+        internal bool Accept(long captured, bool authorized) => authorized && captured == generation;
+    }
+
     // The panel is deliberately not a tactical/live table feature.
     internal static class ResultReactionPanelPolicy
     {

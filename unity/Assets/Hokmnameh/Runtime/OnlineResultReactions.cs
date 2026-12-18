@@ -14,7 +14,9 @@ namespace Hokmnameh.Unity
         [Serializable] private sealed class ReactionReportBody { public string reason; }
 
         private string _reactionCatalogRoom;
-        private int _reactionScope = -1, _reactionRequestGeneration;
+        private int _reactionScope = -1;
+        private readonly ReactionAuthorityFence _reactionFence = new ReactionAuthorityFence();
+        internal long ReactionPanelGeneration => _reactionFence.Generation;
         private bool _reactionOpen, _reactionPending, _reactionUnavailable;
         private double _reactionRefreshAt, _reactionDeadline;
         private ResultReactionView _reactionView;
@@ -39,11 +41,22 @@ namespace Hokmnameh.Unity
             if (!ReactionDeliveryEnabled || !IsCurrentReactionRoom(_roomGeneration)) return;
             bool open = !ResultReactionsOpen;
             _reactionScope = _roomGeneration;
-            _reactionRequestGeneration++;
+            _reactionFence.Invalidate();
             _reactionOpen = open;
             _reactionPending = _reactionUnavailable = false;
             _reactionView = null;
-            _reactionRefreshAt = 0;
+            _reactionRefreshAt = _reactionDeadline = 0;
+        }
+
+        private void InvalidateReactionAuthority()
+        {
+            if (!_reactionPending && _reactionView == null && !_reactionUnavailable && _reactionRefreshAt == 0) return;
+            _reactionFence.Invalidate();
+            _reactionPending = _reactionUnavailable = false;
+            _reactionView = null;
+            _reactionRefreshAt = _reactionDeadline = 0;
+            // Preserve explicit open intent in this room only. Upon a fresh
+            // authoritative snapshot, perform GET; never auto-repeat a write.
         }
 
         internal void TickResultReactions()
@@ -96,10 +109,10 @@ namespace Hokmnameh.Unity
             _reactionPending = true;
             _runner.StartCoroutine(ReadOrWriteReaction(method,
                 "/api/v1/rooms/" + match.ToString("D") + "/result-reactions" + suffix, json,
-                _reactionRequestGeneration, _hudRefresh.CaptureIdentity()));
+                _reactionFence.Generation, _hudRefresh.CaptureIdentity()));
         }
 
-        private IEnumerator ReadOrWriteReaction(string method, string path, string json, int ticket, long identity)
+        private IEnumerator ReadOrWriteReaction(string method, string path, string json, long ticket, long identity)
         {
             var sentAt = Time.realtimeSinceStartupAsDouble;
             using (var request = new UnityWebRequest(_baseUrl + path, method))
@@ -114,9 +127,10 @@ namespace Hokmnameh.Unity
                 request.redirectLimit = 0;
                 request.timeout = 6;
                 yield return request.SendWebRequest();
-                if (_stopped || ticket != _reactionRequestGeneration || !_hudRefresh.IsCurrentIdentity(identity)) yield break;
+                if (_stopped || !_reactionFence.Accept(ticket, true) || !_hudRefresh.IsCurrentIdentity(identity)) yield break;
                 _reactionPending = false;
-                if (!ResultReactionsOpen) yield break;
+                if (!_reactionFence.Accept(ticket, ResultReactionsOpen))
+                { InvalidateReactionAuthority(); yield break; }
                 if (method != "GET" && request.responseCode is 204 or 409)
                 {
                     _reactionView = null;
