@@ -58,8 +58,13 @@ internal static class RankedSkillShadowReplay
         if(reference?.Valid()!=true||candidate?.Valid()!=true||seeds==null||observations==null||
             seeds.Count>MaximumSamples*4||observations.Count>MaximumSamples)return Invalid();
         var seedSnapshot=seeds.ToArray();
-        var observedSnapshot=observations.Select(o=>o?.Receipt?.Result?.Seats is { } seats?
-            o with{Receipt=o.Receipt with{Result=o.Receipt.Result with{Seats=seats.ToArray()}}}:o).ToArray();
+        var observedSnapshot=new List<RankedSkillShadowObservation>(observations.Count);
+        foreach(var o in observations)
+        {
+            if(o is null||o.Receipt is null||o.Receipt.Result is null)return Invalid();
+            observedSnapshot.Add(o.Receipt.Result.Seats is { } seats?
+                o with{Receipt=o.Receipt with{Result=o.Receipt.Result with{Seats=seats.ToArray()}}}:o);
+        }
         var a=Run(reference,seedSnapshot,observedSnapshot);
         var b=Run(candidate,seedSnapshot,observedSnapshot);
         if(a==null||b==null||a.SeedSetSha256!=b.SeedSetSha256)return Invalid();
