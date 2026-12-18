@@ -624,8 +624,7 @@ namespace Hokmnameh.Unity
                     if (snapshot.phase == (int)GamePhase.Finished && room?.mode == "practice" &&
                         room.phase == (int)GamePhase.Finished && !string.IsNullOrEmpty(room.id))
                         DrawFinishedOnlinePractice(room.id);
-                    if (snapshot.phase == (int)GamePhase.Finished && room?.mode == "free" &&
-                        room.phase == (int)GamePhase.Finished && !_online.AwaitingRoomState)
+                    if (room!=null&&ResultReactionPanelPolicy.FinishedFree(room.mode,room.phase,snapshot.phase,_online.AwaitingRoomState))
                         DrawFinishedResultReactions(room.id);
                     if(snapshot.phase==(int)GamePhase.Finished&&room?.mode=="ranked"&&
                         room.phase==(int)GamePhase.Finished&&!_online.AwaitingRoomState)
