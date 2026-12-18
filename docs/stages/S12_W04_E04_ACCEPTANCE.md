@@ -53,3 +53,35 @@ and four physical device observations are separate required release evidence.
 ## Executable allocation reconciliation
 
 The internal E04AttemptAudit reconciler accepts three protected, bounded extracts: an independently complete allocation intake, event/replay observations, and independently held metadata anchors. Exact retry duplicates are deduplicated; conflicting duplicates reject the aggregate. Missing observations, interrupted allocations, intake faults, unresolved replay, missing/contradictory anchors and orphan receipts remain distinct. The verified closure numerator is divided by all allocated attempts when independently complete; unknown coverage or zero denominator reports no rate. This lower-bound indicator is **not** proof of fair entropy or intent and never sanctions an account. The output is aggregate-only and all interruption/evidence gaps request operator review. Operators must supply authentic independent intake and anchor custody; the reconciler does not claim production capture or certify external evidence. The E04 synthetic CI entry exercises the adversarial cases.
+
+## Incident decision record and strict acceptance boundary
+
+The threat model includes **event scope substitution**, replay/duplicate receipt,
+selective abort after a commitment, and seed grinding before commitment. Event
+scope and legal replay are required together; a valid hash is not an entropy
+audit. For a prospective production audit, register an opaque attempt with an
+independent intake authority **before** allocation or outcome observation.
+Close the UTC scope and obtain separate signed intake and anchor windows. Use
+the strict preallocation reader, never the legacy coverage-only reader, for a
+coverage claim. In addition to exact durable issue rows, both windows must have
+database receipt clocks at or after scope closure and not in the future.
+Pre-closure declarations and migrated rows with unknown receipt clocks cannot
+establish strict completeness. Do not rewrite timestamps or backfill them as
+if observed; investigate the scope and record a separate incident. Clocked
+receipt proves local receipt ordering only, not when the independent signer
+actually produced the document. Independent service ownership, clock integrity
+and append-only permissions must be established outside this pilot.
+
+| Observation | Incident handling |
+|---|---|
+| Scope/version/hash contradicts anchor or signature | Quarantine the evidence, reject disclosure and route to security owner; keep only opaque reference, scope, digest and reason. |
+| A valid issue has no matching closed replay, or records show interruption | Count in allocated denominator, preserve the unresolved/interrupted category, investigate without assigning intent. |
+| Missing intake/anchor, omitted issue, early receipt, unknown clock, or open scope | Report denominator unknown, no completion rate; escalate evidence collection. |
+| All issued attempts match verified closed replay and true closed-scope coverage | Report verified closure indicator only; never certify random entropy, unobserved attempts or absence of collusion. |
+
+Test the failure categories in the isolated PostgreSQL and process-local E04
+fixtures. For production, retain the incident receipt under independent
+approved custody, record review/closure separately, and prevent any deployment
+or account action based solely on the pilot aggregate. The task's documented
+scope, audit procedure, incident behavior and limitations do not substitute
+for a live independently operated allocation and anchor service.

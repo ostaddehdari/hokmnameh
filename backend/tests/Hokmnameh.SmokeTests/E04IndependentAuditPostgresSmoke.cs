@@ -81,6 +81,40 @@ internal static class E04IndependentAuditPostgresSmoke
         E04AttemptObservation[] completed=[new(old.Attempt,E04AttemptObservationKind.Closed,1,digest,true)];
         assert(await fresh.ReconcilePreallocatedAsync(oldHour,oldHour.AddHours(1),completed) is {DenominatorComplete:true,VerifiedClosureRate:1},
             "S12-W04-T03 closed synthetic exact durable preallocation set verifies");
+        // Mutate only disposable historical fixture metadata to simulate a
+        // premature receipt and a migrated legacy row. Production never rewrites receipts.
+        async Task FixtureReceiptClock(string stream,string sql)
+        {
+            await using var q=new NpgsqlCommand(
+                "UPDATE e04_independent_audit_windows_v1 SET received_at="+sql+
+                " WHERE scope_from=@hour AND scope_until=@until AND stream=@stream",c);
+            q.Parameters.AddWithValue("hour",oldHour);q.Parameters.AddWithValue("until",oldHour.AddHours(1));
+            q.Parameters.AddWithValue("stream",stream);
+            assert(await q.ExecuteNonQueryAsync()==1,"one disposable fixture clock updated");
+        }
+        await FixtureReceiptClock("intake","scope_until-INTERVAL '1 second'");
+        assert(await fresh.ReconcilePreallocatedAsync(oldHour,oldHour.AddHours(1),completed)
+            is {DenominatorComplete:false,VerifiedClosureRate:null,OperatorReviewRequired:true}&&
+            await fresh.ReconcileAsync(oldHour,oldHour.AddHours(1),completed)
+            is {DenominatorComplete:true,VerifiedClosureRate:1},
+            "S12-W04-T03 premature complete intake never becomes strict closed-window evidence");
+        await FixtureReceiptClock("intake","statement_timestamp()");
+        await FixtureReceiptClock("anchors","NULL");
+        assert(await fresh.ReconcilePreallocatedAsync(oldHour,oldHour.AddHours(1),completed)
+            is {DenominatorComplete:false,VerifiedClosureRate:null,OperatorReviewRequired:true},
+            "S12-W04-T03 unclocked legacy anchor cannot prove strict coverage");
+        await FixtureReceiptClock("anchors","scope_until-INTERVAL '1 second'");
+        assert(await fresh.ReconcilePreallocatedAsync(oldHour,oldHour.AddHours(1),completed)
+            is {DenominatorComplete:false,VerifiedClosureRate:null,OperatorReviewRequired:true},
+            "S12-W04-T03 premature anchor never becomes strict closed-window evidence");
+        await FixtureReceiptClock("anchors","statement_timestamp()+INTERVAL '1 hour'");
+        assert(await fresh.ReconcilePreallocatedAsync(oldHour,oldHour.AddHours(1),completed)
+            is {DenominatorComplete:false,VerifiedClosureRate:null,OperatorReviewRequired:true},
+            "S12-W04-T03 future receipt clock cannot prove strict coverage");
+        await FixtureReceiptClock("anchors","statement_timestamp()");
+        assert(await fresh.ReconcilePreallocatedAsync(oldHour,oldHour.AddHours(1),completed)
+            is {DenominatorComplete:true,VerifiedClosureRate:1},"fixture clocks restored before omitted issue test");
+        Console.WriteLine("PASS: S12-W04-T03 strict closed-window receipt clock; premature, legacy and future receipt rejection");
         await SeedTicket(old with{Attempt=Guid.NewGuid(),Receipt=Guid.NewGuid()});
         assert(await fresh.ReconcilePreallocatedAsync(oldHour,oldHour.AddHours(1),completed) is {DenominatorComplete:false,VerifiedClosureRate:null,OperatorReviewRequired:true},
             "S12-W04-T03 even independently signed completeness fails with omitted preallocation receipt");
