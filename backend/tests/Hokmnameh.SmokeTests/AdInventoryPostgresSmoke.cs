@@ -50,20 +50,41 @@ internal static class AdInventoryPostgresSmoke
         assert(route.Observe(routeOtherSession,true,true,2.8)==Guid.Empty,"clock rollback clears route");
         route.Reset();assert(route.Capture(3)==Guid.Empty,"synchronous hide clears navigation");
         route.Observe(routeSession,true,false,4);
-        var firstTicket=route.Issue(4);
-        var secondTicket=route.Issue(4.01);
+        var firstTicket=route.Issue(4,true);
+        var secondTicket=route.Issue(4.01,true);
         assert(firstTicket!=Guid.Empty&&secondTicket!=Guid.Empty&&firstTicket!=secondTicket&&
-            !route.TryConsume(firstTicket,4.02)&&route.TryConsume(secondTicket,4.02)&&
-            !route.TryConsume(secondTicket,4.03),"same-route late and duplicate creative replies denied");
-        var oldTicket=route.Issue(4.04);
+            !route.TryConsume(firstTicket,4.02,true)&&route.TryConsume(secondTicket,4.02,true)&&
+            !route.TryConsume(secondTicket,4.03,true),"same-route late and duplicate creative replies denied");
+        var oldTicket=route.Issue(4.04,true);
         route.Observe(routeSession,true,true,4.05);
-        assert(!route.TryConsume(oldTicket,4.05),"route rotation discards delivery ticket");
-        var expiredTicket=route.Issue(4.06);
-        assert(!route.TryConsume(expiredTicket,4.31)&&!route.TryConsume(expiredTicket,4.07),
+        assert(!route.TryConsume(oldTicket,4.05,true),"route rotation discards delivery ticket");
+        var expiredTicket=route.Issue(4.06,true);
+        assert(!route.TryConsume(expiredTicket,4.31,true)&&!route.TryConsume(expiredTicket,4.07,true),
             "expired delivery ticket consumed even upon refusal");
         route.Observe(routeSession,true,true,4.4);
-        var hiddenTicket=route.Issue(4.41);route.Reset();
-        assert(!route.TryConsume(hiddenTicket,4.42)&&route.Issue(4.42)==Guid.Empty,"hide prevents delivery and new ticket");
+        var hiddenTicket=route.Issue(4.41,true);route.Reset();
+        assert(!route.TryConsume(hiddenTicket,4.42,true)&&route.Issue(4.42,true)==Guid.Empty,"hide prevents delivery and new ticket");
+        // A safe-area/focus observation can become invalid between frame
+        // samples and a request or asynchronous delivery. No ticket survives it.
+        route.Observe(routeSession,true,false,5);
+        var unsafeDelivery=route.Issue(5,true);
+        assert(!route.TryConsume(unsafeDelivery,5.01,false)&&route.Capture(5.02)==Guid.Empty&&
+            !route.TryConsume(unsafeDelivery,5.02,true)&&route.Issue(5.02,true)==Guid.Empty,
+            "unsafe delivery clears route and cannot be replayed after recovery before next frame");
+        route.Observe(routeSession,true,false,5.03);
+        var unsafeRequest=route.Issue(5.03,true);
+        assert(route.Issue(5.04,false)==Guid.Empty&&!route.TryConsume(unsafeRequest,5.05,true),
+            "unsafe off-frame capture also clears earlier pending delivery");
+        route.Observe(routeSession,true,false,5.06);
+        var restoredTicket=route.Issue(5.06,true);
+        assert(restoredTicket!=Guid.Empty&&!route.TryConsume(unsafeDelivery,5.07,true)&&
+            route.TryConsume(restoredTicket,5.07,true),"stale response cannot clear a new genuinely safe ticket");
+        assert(Hokmnameh.Unity.LobbyInlineAdRoute.FitsViewport(1000,1000,0,0,400,720)&&
+            !Hokmnameh.Unity.LobbyInlineAdRoute.FitsViewport(1000,1000,950,0,500,1000)&&
+            !Hokmnameh.Unity.LobbyInlineAdRoute.FitsViewport(1000,1000,0,950,1000,500)&&
+            !Hokmnameh.Unity.LobbyInlineAdRoute.FitsViewport(1000,1000,float.NaN,0,1000,1000),
+            "reservation is measured against clipped viewport, not misleading raw safe-area width/height");
+        Console.WriteLine("PASS: S10-W01-T03 off-frame unsafe request/delivery invalidation and clipped reservation geometry; synthetic only");
         Console.WriteLine("PASS: S10-W01-T03 one-shot newest creative ticket and route invalidation");
         assert(Hokmnameh.Unity.LobbyInlineAdRoute.Fits(144,72)&&
             !Hokmnameh.Unity.LobbyInlineAdRoute.Fits(143,72)&&
