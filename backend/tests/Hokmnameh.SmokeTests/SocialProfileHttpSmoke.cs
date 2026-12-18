@@ -140,8 +140,16 @@ internal static class SocialProfileHttpSmoke
             var friendPage=SocialPlayerData.Parse(friendQuery,inbox.Json!.Value.GetRawText());
             assert(friendPage?.Friends.Length==1&&friendPage.Friends[0].connection=="incoming"&&Guid.Parse(friendPage.Friends[0].publicProfileId)==aa,
                 "S09-W01-T03 actual relationship JSON maps to Unity incoming public alias");
+            var incomingDetail=await Send(Relation(aa),HttpMethod.Get,b.AccessToken);
+            var incoming=SocialPlayerData.Parse(SocialPlayerQuery.Detail(SocialPlayerPage.Relationship,aa.ToString("D")),
+                incomingDetail.Json!.Value.GetRawText());
+            var accept=SocialPlayerCommand.Friend(incoming,"accept");
+            assert(accept!=null&&SocialPlayerCommand.Friend(incoming,"request")==null&&SocialPlayerCommand.Friend(friendPage,"accept")==null&&
+                !accept.Json.Contains("accountId"),"S09-W01-T03 action requires actual fresh incoming detail, exact alias/version and no actor override");
+            using var acceptBody=JsonDocument.Parse(accept!.Json);
             assert(await Action(a.AccessToken,bb,1,"accept")==404&&await Action(outsider.AccessToken,aa,1,"accept")==404&&
-                await Action(b.AccessToken,aa,1,"accept")==204,"only requested recipient can accept");
+                (await Send(accept.Path.Substring("/api/v1/social".Length),HttpMethod.Post,b.AccessToken,acceptBody.RootElement)).Code==204,
+                "only requested recipient can accept via actual runtime command JSON");
             var friends=await Send(Relation(bb),HttpMethod.Get,a.AccessToken);
             assert(friends.Json!.Value.GetProperty("connection").GetString()=="friends"&&
                 (await Send("/me/privacy",HttpMethod.Put,b.AccessToken,new{expectedVersion=2,visibility="friends",allowFriendRequests=true,allowLeaderboard=false})).Code==200&&

@@ -12,7 +12,16 @@ namespace Hokmnameh.Unity
         private Button _socialFirst,_socialEntry,_socialEntryFa;
         private SocialPlayerQuery _socialQuery;
         private SocialPlayerData _socialData;
-        private bool _socialLoading;
+        private bool _socialLoading,_socialBusy,_socialUnconfirmed,_socialInvite;
+        private string _socialInviteAlias="";
+        private SocialPlayerCommand _socialConfirm;
+        private Func<SocialPlayerCommand,bool> _submitSocial;
+        internal void BindSocialPlayer(Func<SocialPlayerCommand,bool> submit)=>_submitSocial=submit;
+        internal void FinishSocialCommand(SocialPlayerQuery query,bool success,SocialPlayerQuery after)
+        {
+            if(!ReferenceEquals(query,ActiveSocialQuery))return;
+            SelectSocial(success?after:query.Again());_socialUnconfirmed=!success;RenderSocial();
+        }
         private int _socialPageIndex;
         private SocialLeaderboardPresentation.Scope _socialScope;
         private SocialLeaderboardPresentation.Metric _socialMetric;
@@ -65,7 +74,7 @@ namespace Hokmnameh.Unity
         }
         private void ClearSocialView()
         {
-            DestroySocialPanel();_socialQuery=null;_socialData=null;_socialLoading=false;_socialPageIndex=0;
+            DestroySocialPanel();_socialQuery=null;_socialData=null;_socialLoading=_socialBusy=_socialUnconfirmed=false;_socialConfirm=null;_socialInvite=false;_socialInviteAlias="";_socialPageIndex=0;
         }
         private void OpenSocial()
         {
@@ -82,14 +91,14 @@ namespace Hokmnameh.Unity
         private void SelectSocial(SocialPlayerQuery query)
         {
             if(query==null||_overlay!=LobbyOverlay.Social)return;
-            _socialQuery=query;_socialData=null;_socialPageIndex=0;_socialLoading=true;RenderSocial();
+            _socialQuery=query;_socialData=null;_socialPageIndex=0;_socialLoading=true;_socialBusy=_socialUnconfirmed=false;_socialConfirm=null;_socialInvite=false;_socialInviteAlias="";RenderSocial();
         }
         internal void ReceiveSocial(SocialPlayerQuery query,SocialPlayerData data,bool loading)
         {
             if(_overlay!=LobbyOverlay.Social||!ReferenceEquals(query,_socialQuery)||query==null||
                 data!=null&&!ReferenceEquals(data.Query,query))return;
-            if(ReferenceEquals(data,_socialData)&&loading==_socialLoading)return;
-            _socialData=data;_socialLoading=loading;_socialPageIndex=0;RenderSocial();
+            if(ReferenceEquals(data,_socialData)&&loading==_socialLoading&&!_socialBusy)return;
+            _socialData=data;_socialLoading=loading;_socialBusy=false;_socialConfirm=null;_socialInvite=false;_socialInviteAlias="";_socialPageIndex=0;RenderSocial();
         }
         private void RenderSocial()
         {
@@ -125,6 +134,59 @@ namespace Hokmnameh.Unity
                     if(_socialPageIndex+1<pages)Act("Next",.68f,.135f,.95f,.222f,()=>{_socialPageIndex++;RenderSocial();});
                     else if(more!=null)Act("More",.68f,.135f,.95f,.222f,more);
                 }
+                void Command(SocialPlayerCommand command,float x0,float y0,float x1,float y1)
+                {
+                    if(command==null||_submitSocial==null)return;
+                    Act(command.Label,x0,y0,x1,y1,()=>
+                    {
+                        if(!ReferenceEquals(command.Source,_socialData))return;
+                        _socialConfirm=command;RenderSocial();
+                    });
+                }
+                if(_socialInvite)
+                {
+                    Line("Invite friend",.08f,.79f,.92f,.94f,35);
+                    Line("Public alias",.08f,.65f,.92f,.76f,26);
+                    var node=Place(pane,"Public alias field",.08f,.46f,.92f,.61f);Paint(node,Ink).raycastTarget=true;
+                    var input=node.gameObject.AddComponent<InputField>();input.characterLimit=36;input.lineType=InputField.LineType.SingleLine;
+                    var text=Place(node,"Alias value",.04f,.08f,.96f,.92f).gameObject.AddComponent<Text>();
+                    text.font=_font;text.fontSize=23;text.color=Paper;text.supportRichText=false;text.alignment=TextAnchor.MiddleCenter;
+                    input.textComponent=text;input.SetTextWithoutNotify(_socialInviteAlias);
+                    input.onValueChanged.AddListener(value=>_socialInviteAlias=value);
+                    SocialAccessible(node,"Public alias",AccessibilityRole.Button,()=>input.ActivateInputField());
+                    Act("Confirm",.06f,.25f,.48f,.38f,()=>
+                    {
+                        var command=SocialPlayerCommand.Invite(_socialData,_socialInviteAlias.Trim());
+                        if(command==null){_socialUnconfirmed=true;RenderSocial();return;}
+                        _socialInvite=false;_socialConfirm=command;_socialInviteAlias="";RenderSocial();
+                    });
+                    Act("Cancel",.52f,.25f,.94f,.38f,()=>{_socialInvite=false;_socialInviteAlias="";RenderSocial();});
+                    if(_socialUnconfirmed)Line("Command unconfirmed",.08f,.15f,.92f,.23f,19);
+                    Act("Back to dashboard",.12f,.02f,.88f,.115f,BackFromSocial);
+                    LinkVertical(buttons.ToArray());input.navigation=new Navigation{mode=Navigation.Mode.Explicit,selectOnDown=buttons[0]};
+                    var firstNavigation=buttons[0].navigation;firstNavigation.selectOnUp=input;buttons[0].navigation=firstNavigation;
+                    _socialFirst=buttons[0];_socialRoot.gameObject.SetActive(true);Focus(_socialFirst);UpdateSocialAccessibility();return;
+                }
+                if(_socialConfirm!=null||_socialBusy)
+                {
+                    Line(_socialBusy?"Loading":"Confirm action",.08f,.79f,.92f,.94f,35);
+                    if(!_socialBusy)
+                    {
+                        var command=_socialConfirm;Line(command.Label,.08f,.56f,.92f,.72f,30);
+                        Act("Confirm",.06f,.32f,.48f,.46f,()=>
+                        {
+                            if(!ReferenceEquals(command.Source,_socialData))return;
+                            _socialBusy=true;_socialConfirm=null;
+                            if(!_submitSocial(command)){_socialBusy=false;_socialData=null;_socialUnconfirmed=true;}
+                            else _socialData=null;
+                            RenderSocial();
+                        });
+                        Act("Cancel",.52f,.32f,.94f,.46f,()=>{_socialConfirm=null;_socialInvite=false;_socialInviteAlias="";RenderSocial();});
+                    }
+                    Act("Back to dashboard",.12f,.02f,.88f,.115f,BackFromSocial);
+                    LinkVertical(buttons.ToArray());_socialFirst=buttons[0];_socialRoot.gameObject.SetActive(true);
+                    Focus(_socialFirst);UpdateSocialAccessibility();return;
+                }
                 Line("Social",.06f,.94f,.94f,.99f,36);
                 Act("Friends",.04f,.84f,.34f,.93f,()=>SelectSocial(SocialPlayerQuery.List(SocialPlayerPage.Friends)));
                 Act("Clubs",.35f,.84f,.65f,.93f,()=>SelectSocial(SocialPlayerQuery.List(SocialPlayerPage.Clubs)));
@@ -159,7 +221,7 @@ namespace Hokmnameh.Unity
                                 // Dynamic shaping is unaccepted: avoid broken RTL on the
                                 // visual nickname, retain the authorized spoken nickname.
                                 string name=System.Linq.Enumerable.All(row.nickname,c=>c<128)?row.nickname:SocialPlayerData.ShortAlias(row.publicProfileId);
-                                Line(name,edges[1],lo,edges[2],hi,23,row.nickname);
+                                Act(name,edges[1],lo,edges[2],hi,()=>SelectSocial(SocialPlayerQuery.Detail(SocialPlayerPage.Relationship,row.publicProfileId)),row.nickname);
                                 Line(display.Cups,edges[2],lo,edges[3],hi);Line(display.Wins,edges[3],lo,edges[4],hi);
                                 Line(display.WinRate,edges[4],lo,edges[5],hi);
                             }
@@ -212,7 +274,11 @@ namespace Hokmnameh.Unity
                     {
                         Line("Public alias",.08f,.59f,.92f,.69f);
                         Line(row.publicProfileId,.04f,.48f,.96f,.58f,18);
-                        Line(RelLabel(row),.08f,.36f,.92f,.47f,30);
+                        Line(RelLabel(row),.08f,.39f,.92f,.47f,30);
+                        string first=row.blockedByMe?"unblock":row.connection=="none"?"request":row.connection=="incoming"?"accept":
+                            row.connection=="outgoing"?"cancel":"remove";
+                        Command(SocialPlayerCommand.Friend(data,first),.05f,.27f,.49f,.38f);
+                        if(!row.blockedByMe)Command(SocialPlayerCommand.Friend(data,row.connection=="incoming"?"decline":"block"),.51f,.27f,.95f,.38f);
                     }
                     else Line(_socialLoading?"Loading":"Verified data is unavailable",.08f,.36f,.92f,.60f);
                     Act("Back to friends",.12f,.135f,.88f,.222f,()=>SelectSocial(SocialPlayerQuery.List(SocialPlayerPage.Friends)));
@@ -222,17 +288,30 @@ namespace Hokmnameh.Unity
                     Line("Club consent",.08f,.70f,.92f,.82f,27);
                     Line(data?.Consent!=null?(data.Consent.enabled?"Opted in":"Not opted in"):_socialLoading?"Loading":"Verified data is unavailable",
                          .08f,.38f,.92f,.62f,26);
+                    if(data?.Consent!=null)
+                    {
+                        Command(SocialPlayerCommand.Consent(data,!data.Consent.enabled),.06f,.265f,.58f,.385f);
+                        if(data.Consent.enabled)Command(SocialPlayerCommand.CreateClub(data),.60f,.265f,.95f,.385f);
+                    }
                     Act("Back to clubs",.12f,.135f,.88f,.222f,()=>SelectSocial(SocialPlayerQuery.List(SocialPlayerPage.Clubs)));
                 }
                 else
                 {
                     if(data?.Club is { } club)
                     {
-                        Line(club.name,.08f,.74f,.92f,.83f,30);Line(Role(club.role),.08f,.65f,.92f,.73f,25);
-                        if(club.role=="invitee")Line("Invitation",.08f,.40f,.92f,.64f,32);
+                        Line(club.name,.08f,.74f,.92f,.83f,30);Line(Role(club.role),.08f,.65f,club.role=="leader"?.58f:.92f,.73f,25);
+                        if(club.role=="invitee")
+                        {
+                            Line("Invitation",.08f,.45f,.92f,.64f,32);
+                            Command(SocialPlayerCommand.Club(data,"accept"),.06f,.28f,.48f,.405f);
+                            Command(SocialPlayerCommand.Club(data,"decline"),.52f,.28f,.94f,.405f);
+                        }
                         else
                         {
-                            Line("Members",.08f,.58f,.92f,.64f,24);
+                            Line("Members",.08f,.58f,.54f,.64f,24);
+                            Command(SocialPlayerCommand.Club(data,"leave"),.56f,.58f,.94f,.64f);
+                            if(club.role=="leader"&&_submitSocial!=null)
+                                Act("Invite friend",.60f,.65f,.94f,.73f,()=>{_socialInvite=true;_socialInviteAlias="";_socialUnconfirmed=false;RenderSocial();});
                             int offset=_socialPageIndex*3;
                             for(int i=0;i<3&&i+offset<club.members.Length;i++)
                             {
@@ -245,6 +324,7 @@ namespace Hokmnameh.Unity
                     }
                     else Line(_socialLoading?"Loading":"Verified data is unavailable",.08f,.36f,.92f,.60f);
                 }
+                if(_socialUnconfirmed)Line("Command unconfirmed",.08f,.116f,.92f,.133f,16);
                 Act("Refresh",.05f,.02f,.48f,.115f,()=>SelectSocial(query.Again()));
                 Act("Back to dashboard",.51f,.02f,.95f,.115f,BackFromSocial);
                 LinkVertical(buttons.ToArray());_socialFirst=buttons[0];

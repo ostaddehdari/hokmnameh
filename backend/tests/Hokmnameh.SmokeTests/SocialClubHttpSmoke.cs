@@ -98,8 +98,13 @@ internal static class SocialClubHttpSmoke
             assert(await Consent(b.AccessToken,false)==200&&(await Send("",HttpMethod.Get,b.AccessToken)).Json!.Value.GetArrayLength()==0&&
                 (await Send(path,HttpMethod.Get,b.AccessToken)).Code==404&&await Action(b.AccessToken,2,"accept",invite:invitation)==404,
                 "withdrawal hides invitation and blocks acceptance");
-            assert(await Consent(b.AccessToken,true)==200&&await Action(b.AccessToken,2,"accept",invite:invitation)==200&&
-                await Action(b.AccessToken,2,"accept",invite:invitation)==404,"explicit acceptance and stale replay rejected");
+            var acceptInvite=SocialPlayerCommand.Club(previewView,"accept");
+            assert(acceptInvite!=null&&SocialPlayerCommand.Club(previewView,"leave")==null&&
+                SocialPlayerCommand.Invite(previewView,aa.ToString("D"))==null,"S09-W01-T03 actual invitee can accept only matching invitation, no leader action");
+            using var inviteBody=JsonDocument.Parse(acceptInvite!.Json);
+            assert(await Consent(b.AccessToken,true)==200&&
+                (await Send(acceptInvite.Path.Substring("/api/v1/social/clubs".Length),HttpMethod.Post,b.AccessToken,inviteBody.RootElement)).Code==200&&
+                await Action(b.AccessToken,2,"accept",invite:invitation)==404,"runtime club acceptance and stale replay rejected");
             var roster=await Send(path,HttpMethod.Get,b.AccessToken);
             assert(roster.NoStore&&roster.Json!.Value.GetProperty("role").GetString()=="member"&&
                 roster.Json.Value.GetProperty("members").EnumerateArray().All(m=>!m.TryGetProperty("accountId",out _))&&
