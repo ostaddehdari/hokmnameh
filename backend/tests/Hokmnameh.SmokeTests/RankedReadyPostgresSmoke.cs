@@ -76,7 +76,59 @@ internal static class RankedReadyPostgresSmoke
         assert(current is {ReadyCount:4,Status:RankedReadyStatus.AllReady}&&
             current.ToAllocatorCandidate(rid,current.Fence,current.Revision,later.AddSeconds(2))?.Members.Count==4,
             "four authenticated responses restore candidate, no actual match start");
+        // Exercise the real durable allocator against the exact persisted
+        // all-ready journal, with an explicit fixture clock and registered server.
+        var candidateClock=new ManualTimeProvider(later.AddSeconds(2));
+        var allocator=new RankedSessionAllocator(cs,[server],candidateClock);
+        bool denied=false;
+        try{new RankedSessionAllocator(cs,[],candidateClock).Allocate(current,rid,current.Fence,current.Revision);}
+        catch(Hokmnameh.Core.GameRuleException){denied=true;}
+        assert(denied,"unregistered server cannot allocate Ready roster");
+        var invented=RankedReadyCheck.Open(Guid.NewGuid(),Guid.NewGuid(),server,current.Fence+1,
+            nextProposal.Lineup,nextTickets,later,window,false);
+        foreach(var ticket in nextTickets)
+            invented=invented.Respond(invented.ReservationId,invented.Fence,invented.Revision,
+                ticket.FirstAccountId,ticket.TicketId,Guid.NewGuid(),RankedReadyDecision.Ready,later.AddSeconds(1));
+        denied=false;
+        try{allocator.Allocate(invented,invented.ReservationId,invented.Fence,invented.Revision);}
+        catch(Hokmnameh.Core.GameRuleException){denied=true;}
+        assert(denied,"fabricated all-ready object without persisted journal cannot allocate");
+        var allocations=await Task.WhenAll(Enumerable.Range(0,6).Select(_=>Task.Run(()=>
+            new RankedSessionAllocator(cs,[server],candidateClock).Allocate(current,rid,current.Fence,current.Revision))));
+        var allocation=allocations[0];
+        assert(allocations.All(x=>x.MatchId==allocation.MatchId&&x.State=="prepared"&&x.Seats.Count==4)&&
+            allocation.Seats.Select(x=>x.AccountId).ToHashSet().SetEquals(players)&&allocation.RequiresCut&&
+            allocation.RulesetVersion==Hokmnameh.Core.ClassicRules.ImmutableId,"six allocator contention attempts return one prepared ranked MatchId and exact roster");
+        async Task<long> Count(string sql)
+        {
+            await using var q=new NpgsqlCommand(sql,c);q.Parameters.AddWithValue("candidate",allocation.CandidateId);
+            q.Parameters.AddWithValue("match",allocation.MatchId);return (long)(await q.ExecuteScalarAsync())!;
+        }
+        assert(await Count("SELECT count(*) FROM ranked_active_allocation_claims_v1 WHERE candidate_id=@candidate")==4&&
+            await Count("SELECT count(*) FROM recorded_matches WHERE id=@match")==0,
+            "prepared allocation holds four DB claims without publishing a ghost match");
+        assert(await restarted.ExpireAsync(rid,current.Fence,current.Revision,later+window)==null,
+            "direct expiry cannot release an allocated or ambiguous roster");
+        candidateClock.Advance(TimeSpan.FromSeconds(25));
+        var pending=allocator.RequestQueueReturn(allocation.CandidateId,allocation.MatchId,RankedReturnReason.WorkerRejected);
+        assert(pending.State=="return_pending"&&allocator.PendingQueueReturns().Any(x=>x.MatchId==allocation.MatchId),
+            "new worker discovers durable return-pending allocation");
+        denied=false;
+        var returnReceipt=Guid.NewGuid();
+        try{allocator.ConfirmQueueReturn(allocation.CandidateId,allocation.MatchId,returnReceipt);}
+        catch(Hokmnameh.Core.GameRuleException){denied=true;}
+        assert(denied&&await Count("SELECT count(*) FROM ranked_active_allocation_claims_v1 WHERE candidate_id=@candidate")==4,
+            "premature return receipt cannot release allocation claims");
         var final=await restarted.ExpireAsync(rid,current.Fence,current.Revision,later+window);
+        assert(final is {Status:RankedReadyStatus.Expired}&&final.ReadyTicketsToReturn().Count==4,
+            "explicit failed pre-start handoff returns all intact tickets");
+        var returned=allocator.ConfirmQueueReturn(allocation.CandidateId,allocation.MatchId,returnReceipt);
+        assert(returned.State=="returned"&&allocator.ConfirmQueueReturn(allocation.CandidateId,allocation.MatchId,returnReceipt).State=="returned"&&
+            await Count("SELECT count(*) FROM ranked_active_allocation_claims_v1 WHERE candidate_id=@candidate")==0&&
+            await Count("SELECT count(*) FROM recorded_matches WHERE id=@match")==0,"durable return acknowledges once, releases four claims, no actual match");
+        assert(allocator.Allocate(current,rid,current.Fence,current.Revision).MatchId==allocation.MatchId,
+            "old exact committed Ready replay cannot create another MatchId");
+        Console.WriteLine("PASS: S04-W05 durable Ready-to-allocation fence, one MatchId, fail-closed expiry and acknowledged return");
         assert(final is {Status:RankedReadyStatus.Expired}&&final.ReadyTicketsToReturn().Count==4,
             "pre-allocator worker timeout returns all four; no ghost start");
         foreach(var t in nextTickets) assert(await queue.CancelQueuedAsync(t.FirstAccountId,t.TicketId),"cleanup returned fixture queue");

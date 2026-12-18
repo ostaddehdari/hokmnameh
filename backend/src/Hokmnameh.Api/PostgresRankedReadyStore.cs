@@ -7,7 +7,7 @@ namespace Hokmnameh.Api;
 
 // Durable pre-allocator Ready journal. Authenticated service supplies the selected
 // policy candidate, server, caller and clock. There is no live match start here.
-// Until allocator handoff is coupled to this store, no caller may allocate from it.
+// A prepared allocation revalidates this journal inside its own transaction; no live match-start is exposed.
 internal sealed class PostgresRankedReadyStore(string connectionString)
 {
     private sealed record Locked(RankedReadyCheck Check,byte[] Fingerprint,Guid[] TicketIds);
@@ -108,6 +108,12 @@ internal sealed class PostgresRankedReadyStore(string connectionString)
         await tx.CommitAsync(ct);return result?.Check;
     }
 
+    // Allocator must call this inside its own transaction: ReadLocked takes
+    // the reservation row lock and validates the complete persisted journal.
+    internal static async Task<RankedReadyCheck?> ReadForAllocationAsync(NpgsqlConnection c,
+        NpgsqlTransaction tx,Guid reservation,CancellationToken ct=default)
+        => (await ReadLocked(c,tx,reservation,ct))?.Check;
+
     public async Task<RankedReadyCheck?> RespondAsync(Guid reservationId,long fence,int expectedRevision,Guid account,
         Guid ticketId,Guid receipt,RankedReadyDecision decision,DateTimeOffset now,CancellationToken ct=default)
     {
@@ -136,7 +142,7 @@ internal sealed class PostgresRankedReadyStore(string connectionString)
         await tx.CommitAsync(ct);return next;
     }
 
-    // Only valid while no allocator transfer is enabled. Safe worker restart: replay
+    // Safe worker restart: replay
     // exact journal and persist expiry under the same fence; ready intact tickets
     // return retaining enqueued_at, unready tickets release all claims.
     public async Task<RankedReadyCheck?> ExpireAsync(Guid reservationId,long fence,int expectedRevision,DateTimeOffset now,CancellationToken ct=default)
@@ -149,6 +155,17 @@ internal sealed class PostgresRankedReadyStore(string connectionString)
         try{next=locked.Check.ExpireBeforeAllocation(reservationId,fence,expectedRevision,now);}
         catch(InvalidOperationException){return null;}
         if(ReferenceEquals(next,locked.Check)) return next;
+        // Allocate holds this reservation lock while creating the durable
+        // prepared row. Expiry may return its tickets only after a definitive
+        // pre-start failure is marked return_pending; started/ambiguous stays fenced.
+        await using(var allocation=new NpgsqlCommand("""
+            SELECT state FROM ranked_session_allocations_v1 WHERE reservation_id=@reservation
+            """,c,tx))
+        {
+            allocation.Parameters.AddWithValue("reservation",reservationId);
+            var state=await allocation.ExecuteScalarAsync(ct) as string;
+            if(state is not null&&state!="return_pending")return null;
+        }
         if(!await SaveStatus(c,tx,next,locked.Check.Revision,now,ct)||
             !await ReturnOrCancel(c,tx,locked.TicketIds,next,ct)) return null;
         await tx.CommitAsync(ct);return next;
