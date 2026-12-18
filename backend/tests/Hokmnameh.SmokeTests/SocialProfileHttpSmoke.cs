@@ -106,6 +106,28 @@ internal static class SocialProfileHttpSmoke
             lease.Begin(boardQuery,10);
             assert(lease.Accept(boardQuery,actualBoard,10.1)&&lease.Current(10.1)==actualBoard&&lease.Current(50)==null,
                 "social read lease expires rather than exposing stale ranking");
+            assert(lease.Current(10.2)==null&&!lease.Accept(boardQuery,actualBoard,10.3),
+                "expired social source cannot reappear after clock rollback or a second reply");
+            lease.Begin(boardQuery,10);
+            assert(lease.Accept(boardQuery,actualBoard,10.1)&&lease.Current(10.2)==actualBoard&&
+                lease.Current(10.15)==null&&lease.Current(10.3)==null&&!lease.Accept(boardQuery,actualBoard,10.4),
+                "even rollback inside the active lifetime revokes the exact social command source");
+            lease.Begin(boardQuery,10);
+            assert(lease.Current(10.2)==null&&!lease.Accept(boardQuery,actualBoard,10.1)&&lease.Current(10.3)==null,
+                "clock rollback before the first reply revokes pending lease");
+            foreach(var badClock in new[]{double.NaN,double.PositiveInfinity,double.NegativeInfinity})
+            {
+                lease.Begin(boardQuery,10);
+                assert(lease.Accept(boardQuery,actualBoard,10.1)&&lease.Current(badClock)==null&&lease.Current(10.2)==null,
+                    "invalid monotonic read cannot later resurrect cached social data");
+            }
+            lease.Begin(boardQuery,10);
+            assert(lease.Accept(boardQuery,actualBoard,10.1)&&lease.Current(10.1)==actualBoard,
+                "explicit fresh authorized query can acquire a new lease after clock/expiry fault");
+            lease.Begin(boardQuery,10);
+            assert(lease.Current(23)==null&&!lease.Accept(boardQuery,actualBoard,10.1),
+                "timed out pending read cannot acquire a lease by rewinding time");
+            Console.WriteLine("PASS: S09-W01-T03 social read lease irrevocable expiration and monotonic clock fault; actual isolated HTTP projection");
             var otherQuery=SocialPlayerQuery.Rankings(SocialLeaderboardPresentation.Scope.City,SocialLeaderboardPresentation.Metric.Wins);
             lease.Begin(otherQuery,10);
             assert(!lease.Accept(boardQuery,actualBoard,10.1)&&SocialPlayerData.Parse(otherQuery,board.Json.Value.GetRawText())==null,
