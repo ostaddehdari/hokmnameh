@@ -88,6 +88,7 @@
     <Compile Include="../../src/Hokmnameh.Api/RoundEventEnvelope.cs" Link="Api/RoundEventEnvelope.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoundDealProjection.cs" Link="Api/RoundDealProjection.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoundEventHashChain.cs" Link="Api/RoundEventHashChain.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/E04AttemptAudit.cs" Link="Api/E04AttemptAudit.cs" />
     <Compile Include="../../src/Hokmnameh.Api/AuditRevealEligibility.cs" Link="Api/AuditRevealEligibility.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/DealAnimationTimeline.cs" Link="Ui/DealAnimationTimeline.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/MatchInputPolicy.cs" Link="Ui/MatchInputPolicy.cs" />
