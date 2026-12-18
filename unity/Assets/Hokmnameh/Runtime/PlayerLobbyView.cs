@@ -988,7 +988,7 @@ namespace Hokmnameh.Unity
             int width = Screen.width, height = Screen.height;
             Rect area = Screen.safeArea;
             if (!_safeAreaState.Refresh(width, height, area.x, area.y, area.width, area.height,
-                out var bounds, out bool visible)) return;
+                out var bounds, out bool visible, Screen.dpi)) return;
             ResetInlineRoute();
             if (visible)
             {

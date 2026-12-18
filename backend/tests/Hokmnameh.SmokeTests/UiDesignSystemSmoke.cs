@@ -18,7 +18,7 @@ internal static class UiDesignSystemSmoke
             (W:720,H:1600,Dpi:320f), (W:1080,H:2400,Dpi:480f), (W:800,H:360,Dpi:160f),
             (W:540,H:960,Dpi:float.NaN), (W:540,H:960,Dpi:0f) })
         {
-            assert(SafeAreaLayout.TryCreate(screen.W,screen.H,0,0,screen.W,screen.H,out var frame),
+            assert(SafeAreaLayout.TryCreateInteractive(screen.W,screen.H,0,0,screen.W,screen.H,screen.Dpi,out var frame),
                 "synthetic safe frame");
             for (int count=1;count<=13;count++)
             {
@@ -44,6 +44,23 @@ internal static class UiDesignSystemSmoke
         }
         assert(gridCases==182,"182 synthetic hand geometry cases");
         Console.WriteLine("PASS: S06-W01-T02 exact card-face contrast and 182 DPI-aware RTL/LTR hand layout cases");
+
+        // A nonempty rectangle is valid measurement data, but may be
+        // physically impossible for even a single touch target.
+        assert(SafeAreaLayout.TryCreate(360,800,0,0,12,800,out _) &&
+            !SafeAreaLayout.TryCreateInteractive(360,800,0,0,12,800,160,out _) &&
+            !SafeAreaLayout.TryCreateInteractive(360,800,0,0,360,12,160,out _),
+            "positive slivers are measured but cannot expose touch controls");
+        assert(SafeAreaLayout.TryCreateInteractive(360,800,0,0,100,800,160,out _) &&
+            !SafeAreaLayout.TryCreateInteractive(360,800,0,0,100,800,640,out _) &&
+            SafeAreaLayout.TryCreateInteractive(360,800,0,0,360,800,640,out _),
+            "density changes can invalidate and recover interactive frame");
+        assert(!HandGridPolicy.CanFitSingleTarget(new SafeAreaFrame(float.NaN,0,500,500,1),160) &&
+            !HandGridPolicy.CanFitSingleTarget(new SafeAreaFrame(0,0,500,500,float.Epsilon),160) &&
+            !HandGridPolicy.CanFitSingleTarget(new SafeAreaFrame(0,0,500,float.PositiveInfinity,1),160),
+            "nonfinite or physically impossible frame cannot expose controls");
+        assert(HandGridPolicy.TargetPixels(float.NaN)==48 && HandGridPolicy.TargetPixels(80)==48 &&
+            HandGridPolicy.TargetPixels(640)==192,"same existing bounded DPI target/fallback");
 
         assert(LobbyPresentationPolicy.MetricLabels().SequenceEqual(new[] { "Cup", "League", "Coins", "Diamonds", "Missions" })
             && LobbyPresentationPolicy.UnknownValue == "—", "independent metric slots never imply fake zero balance");
@@ -85,5 +102,18 @@ internal static class UiDesignSystemSmoke
         assert(state.Refresh(800, 360, -5, -10, 820, 380, out var clipped, out visible)
             && visible && clipped.Left == 0 && clipped.Right == 800 && clipped.Bottom == 0 && clipped.Top == 360,
             "transient overlap clipped to viewport");
+        assert(state.Refresh(800,360,0,0,100,300,out _,out visible,160) && visible,
+            "small but nonempty viewport still fits a basic target at low DPI");
+        assert(state.Refresh(800,360,0,0,100,300,out _,out visible,640) && !visible,
+            "same-geometry DPI change hides impossible lobby controls");
+        assert(!state.Refresh(800,360,0,0,100,300,out _,out visible,640) && !visible,
+            "unchanged impossible geometry remains hidden");
+        assert(state.Refresh(800,360,0,0,100,300,out _,out visible,160) && visible,
+            "recovered DPI restores the same safe-area canvas");
+        assert(state.Refresh(800,360,0,0,30,300,out _,out visible,160) && !visible,
+            "positive safe-area sliver cannot enable lobby interaction");
+        assert(state.Refresh(800,360,0,0,800,360,out _,out visible,160) && visible,
+            "full viewport recovery restores controls");
+        Console.WriteLine("PASS: S06-W01-T02 impossible touch geometry, density-only loss and safe recovery fences");
     }
 }
