@@ -68,9 +68,12 @@ internal static class RankedSkillShadowReplay
                 (obs.IndependentReviewReceipt is { } review&&(review==Guid.Empty||!reviews.Add(review)))||
                 obs.ReviewCleared&&!obs.IndependentReviewReceipt.HasValue)return null;
         }
-        // A single evidence ID cannot be both an outcome approval and an
-        // independent review in this batch (including across different matches).
-        if(approvals.Overlaps(reviews))return null;
+        // A match or result identifier identifies the subject, not a
+        // distinct approval/review receipt. Enforce role separation across the
+        // entire input, including a held or invalid subject and across matches.
+        // This is an offline input-quality guard, not reviewer authentication.
+        if(matches.Overlaps(results)||matches.Overlaps(approvals)||matches.Overlaps(reviews)||
+            results.Overlaps(approvals)||results.Overlaps(reviews)||approvals.Overlaps(reviews))return null;
         // No authoritative order exists between equal-start receipts sharing
         // an account: GUID ordering must not choose one for calibration.
         var structurallyValid=new HashSet<Guid>();
