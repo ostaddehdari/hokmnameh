@@ -14,9 +14,20 @@ public static class HokmnamehPackageInventoryCapture
     {
         public string name, version, source;
     }
+    [Serializable] private sealed class Dependency
+    {
+        public string name, version;
+    }
+    [Serializable] private sealed class RegisteredEntry
+    {
+        public string name, version, source;
+        public Dependency[] dependencies;
+    }
     [Serializable] private sealed class Inventory
     {
-        public string schemaVersion = "hokmnameh-s06-package-inventory-v1";
+        public string schemaVersion = "hokmnameh-s06-package-inventory-v2";
+        public string coreManifestSha256;
+        public RegisteredEntry[] registeredPackages;
         public string editorVersion, observedAtUtc, manifestSha256, lockSha256;
         public bool uiType, tmpType, addressablesType;
         public Entry[] packages;
@@ -54,21 +65,41 @@ public static class HokmnamehPackageInventoryCapture
             var root=Directory.GetParent(Application.dataPath).FullName;
             string manifest=Path.Combine(root,"Packages","manifest.json");
             string lockFile=Path.Combine(root,"Packages","packages-lock.json");
+            string coreManifest=Path.Combine(root,"Packages","com.hokmnameh.core","package.json");
+            string manifestSha=Digest(manifest),lockSha=Digest(lockFile),coreSha=Digest(coreManifest);
             var list=new List<Entry>();
+            var registered=new List<RegisteredEntry>();int edgeCount=0;
             foreach(var package in PackageInfo.GetAllRegisteredPackages())
-                if(package!=null&&Target(package.name))
-                    list.Add(new Entry{name=package.name,version=package.version,source=package.source.ToString()});
+            {
+                if(package==null||registered.Count>=513)throw new IOException("Registered package inventory");
+                var dependencies=new List<Dependency>();
+                if(package.dependencies!=null)
+                    foreach(var dependency in package.dependencies)
+                    {
+                        if(++edgeCount>4096)throw new IOException("Registered dependency inventory");
+                        dependencies.Add(new Dependency{name=dependency.name,version=dependency.version});
+                    }
+                dependencies.Sort((a,b)=>string.CompareOrdinal(a.name,b.name));
+                string source=package.source.ToString();
+                registered.Add(new RegisteredEntry{name=package.name,version=package.version,source=source,dependencies=dependencies.ToArray()});
+                if(Target(package.name))list.Add(new Entry{name=package.name,version=package.version,source=source});
+            }
             list.Sort((a,b)=>string.CompareOrdinal(a.name,b.name));
+            registered.Sort((a,b)=>string.CompareOrdinal(a.name,b.name));
             var receipt=new Inventory
             {
                 editorVersion=Application.unityVersion,
                 observedAtUtc=DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'",CultureInfo.InvariantCulture),
-                manifestSha256=Digest(manifest),lockSha256=Digest(lockFile),
+                manifestSha256=manifestSha,lockSha256=lockSha,coreManifestSha256=coreSha,
+                registeredPackages=registered.ToArray(),
                 uiType=HasType("UnityEngine.UI.Text, UnityEngine.UI"),
                 tmpType=HasType("TMPro.TMP_Text, Unity.TextMeshPro"),
                 addressablesType=HasType("UnityEngine.AddressableAssets.Addressables, Unity.Addressables"),
                 packages=list.ToArray()
             };
+            if(EditorApplication.isCompiling||EditorApplication.isUpdating||EditorApplication.isPlaying||
+                Digest(manifest)!=manifestSha||Digest(lockFile)!=lockSha||Digest(coreManifest)!=coreSha)
+                throw new IOException("Package inventory changed during capture");
             var output=Path.Combine(root,"Library","HokmnamehQA");
             Directory.CreateDirectory(output);
             File.WriteAllText(Path.Combine(output,"s06-package-inventory.json"),JsonUtility.ToJson(receipt,true));
