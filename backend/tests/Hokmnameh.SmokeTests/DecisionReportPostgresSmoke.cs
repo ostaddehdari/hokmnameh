@@ -174,6 +174,7 @@ internal static class DecisionReportPostgresSmoke
             count.Parameters.AddWithValue("m",terminal.MatchId);
             assert((long)count.ExecuteScalar()! == 0,"expired durable jobs and results pruned by cascade");
             Console.WriteLine("PASS: decision report PostgreSQL encrypted synthetic replay, private ACL, lease and retention, quality and coach model versions");
+            await DecisionReportHostSmoke.RunAsync(cs,key64,terminal.MatchId,accounts,assert);
         }
         finally{CryptographicOperations.ZeroMemory(fixtureKey);}
     }

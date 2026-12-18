@@ -1,0 +1,149 @@
+using System.Diagnostics;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Hokmnameh.Api;
+using Hokmnameh.Core;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+
+// Real hosted worker and authenticated loopback report routes, with real
+// durable room commands in the same process and disposable PostgreSQL.
+// Synthetic measurement only; no distributed or production SLA.
+internal static class DecisionReportHostSmoke
+{
+    internal static async Task RunAsync(string cs,string auditKey,Guid terminal,Guid[] accounts,Action<bool,string> assert)
+    {
+        var cfg=new NpgsqlConnectionStringBuilder(cs);
+        if(cfg.Database!="hokmnameh_ci"||cfg.Host is not("localhost" or "127.0.0.1"))return;
+        using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(120));
+        var ct=limit.Token;
+        var pool=new NpgsqlConnectionStringBuilder(DecisionReportEndpoints.ReportPool(cs));
+        assert(pool.ApplicationName=="hokmnameh-decision-reports"&&pool.MaxPoolSize<=4&&pool.MinPoolSize==0&&
+            pool.CommandTimeout<=15&&pool.ConnectionString!=cfg.ConnectionString,"report requests and worker receive a distinct bounded database pool");
+        var builder=WebApplication.CreateBuilder(new WebApplicationOptions{EnvironmentName="Development"});
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string,string?>{
+            ["ConnectionStrings:Postgres"]=cs,["Hokm:AuditKeyBase64"]=auditKey,
+            ["Hokm:DecisionReports:Enabled"]="true",["Hokm:DecisionReports:ApprovedRevision"]=DecisionReportStore.QualityModel});
+        builder.Services.AddSingleton<AuthService>();
+        builder.Services.AddRateLimiter(options=>options.AddFixedWindowLimiter("authenticated-command",o=>
+        {o.PermitLimit=300;o.Window=TimeSpan.FromMinutes(1);o.QueueLimit=0;}));
+        builder.Services.AddDecisionReports(builder.Configuration);
+        await using var app=builder.Build();
+        app.UseRouting();app.UseRateLimiter();app.MapGroup("/hokmnameh").MapDecisionReports(app.Services);
+        await using var db=new NpgsqlConnection(cs);await db.OpenAsync(ct);
+        async Task<string> Session(Guid account)
+        {
+            var bearer=Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+            using var cmd=new NpgsqlCommand("INSERT INTO auth_sessions(account_id,token_hash,expires_at) VALUES(@a,@hash,now()+interval '1 hour')",db);
+            cmd.Parameters.AddWithValue("a",account);cmd.Parameters.AddWithValue("hash",SHA256.HashData(Encoding.UTF8.GetBytes(bearer)));
+            await cmd.ExecuteNonQueryAsync(ct);return bearer;
+        }
+        var owner=await Session(accounts[0]);var foreign=await Session(accounts[4]);
+        var id=Guid.NewGuid();
+        var authority=new PostgresMatchStore(cs,auditKey,"free");
+        var room=new GameRoom(id,id.ToString("N")[..8].ToUpperInvariant(),"free",accounts[0],120,ClassicRules.ImmutableId,eventStore:authority);
+        for(int seat=1;seat<4;seat++)room.Join(accounts[seat]);
+        var jsonOptions=new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        JsonElement State(int seat)=>JsonSerializer.SerializeToElement(room.State(accounts[seat]),jsonOptions);
+        long Act()
+        {
+            var view=State(0).GetProperty("game");
+            var phase=(GamePhase)view.GetProperty("phase").GetInt32();
+            if(phase==GamePhase.Waiting)
+            {
+                assert(room.Tick(),"actual independent room advances round");
+                view=State(0).GetProperty("game");
+                phase=(GamePhase)view.GetProperty("phase").GetInt32();
+            }
+            int actor=view.GetProperty(phase==GamePhase.ChoosingTrump?"hakem":"turn").GetInt32();
+            var own=State(actor);var game=own.GetProperty("game");long version=own.GetProperty("stateVersion").GetInt64();
+            if(phase==GamePhase.ChoosingTrump)
+                room.ChooseTrump(accounts[actor],new VersionedTrumpRequest(0,Guid.NewGuid(),version));
+            else
+            {
+                assert(phase==GamePhase.Playing,"independent durable game playing");
+                var legal=ClassicRules.LegalCards(game.GetProperty("hand").EnumerateArray().Select(x=>x.GetInt32()).ToArray(),game.GetProperty("ledSuit").GetInt32());
+                room.Play(accounts[actor],new VersionedPlayRequest(legal[0],Guid.NewGuid(),version));
+            }
+            long next=State(actor).GetProperty("stateVersion").GetInt64();
+            assert(next>version,"game command durably advances monotone cursor");
+            return next;
+        }
+        static double P95(List<double> data)=>data.Order().ElementAt(Math.Clamp((int)Math.Ceiling(data.Count*.95)-1,0,data.Count-1));
+        async Task<string?> Status()
+        {
+            using var cmd=new NpgsqlCommand("SELECT status FROM decision_report_jobs_v1 WHERE match_id=@m AND owner_id=@a AND model_version=@v",db);
+            cmd.Parameters.AddWithValue("m",terminal);cmd.Parameters.AddWithValue("a",accounts[0]);cmd.Parameters.AddWithValue("v",DecisionReportStore.QualityModel);
+            return (await cmd.ExecuteScalarAsync(ct)) as string;
+        }
+        await app.StartAsync(ct);
+        try
+        {
+            using var client=new HttpClient{BaseAddress=new Uri(app.Urls.Single()),Timeout=TimeSpan.FromSeconds(20)};
+            string Path(Guid match)=>"/hokmnameh/api/v1/rooms/"+match.ToString("D")+"/decision-report";
+            async Task<(int Code,string Body,bool NoStore)> Request(Guid match,HttpMethod method,string? token)
+            {
+                using var req=new HttpRequestMessage(method,Path(match));
+                if(token!=null)req.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);
+                using var res=await client.SendAsync(req,ct);
+                return ((int)res.StatusCode,await res.Content.ReadAsStringAsync(ct),res.Headers.CacheControl?.NoStore==true);
+            }
+            assert((await Request(terminal,HttpMethod.Get,null)).Code==401&&
+                (await Request(terminal,HttpMethod.Post,foreign)).Code==404&&
+                (await Request(id,HttpMethod.Post,owner)).Code==404&&
+                (await Request(id,HttpMethod.Get,owner)).Code==404,"actual report endpoints deny anonymous, nonmember, and unfinished game");
+            var baseline=new List<double>();var during=new List<double>();
+            long cursor=0;
+            for(int i=0;i<12;i++)
+            {
+                var start=Stopwatch.GetTimestamp();cursor=Act();baseline.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            }
+            var accepted=await Request(terminal,HttpMethod.Post,owner);
+            assert(accepted.Code is 202 or 200&&accepted.NoStore,"actual verified final report admission returns private response");
+            var watch=Stopwatch.StartNew();
+            // Only classify an action as overlapping the worker if its lease
+            // was actually observed in running state immediately before it.
+            while(watch.Elapsed<TimeSpan.FromSeconds(100))
+            {
+                ct.ThrowIfCancellationRequested();
+                string? status=await Status();
+                if(status=="done")break;
+                assert(status is "queued" or "running","durable hosted worker job remains valid");
+                if(status=="running"&&during.Count<48)
+                {
+                    var start=Stopwatch.GetTimestamp();long next=Act();during.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+                    assert(next>cursor,"independent gameplay continues during actual worker lease");cursor=next;
+                }
+                else await Task.Delay(10,ct);
+            }
+            assert(await Status()=="done"&&during.Count>0,"actual hosted worker completes while independent durable turns proceed");
+            using(var recovered=authority.LoadRecovery(id)!.Value.Bundle)
+                assert(recovered.AuditSequence==cursor&&MatchReplay.Rebuild(recovered).StateVersion==cursor,"independent room durable replay reconstructs exact cursor after hosted report");
+            var read=await Request(terminal,HttpMethod.Get,owner);
+            var repeat=await Request(terminal,HttpMethod.Post,owner);
+            using(var result=JsonDocument.Parse(read.Body))
+                assert(read.Code==200&&repeat.Code==200&&read.NoStore&&repeat.NoStore&&
+                    result.RootElement.GetProperty("status").GetString()=="ready"&&result.RootElement.GetProperty("summaries").GetArrayLength()>0&&
+                    (await Request(terminal,HttpMethod.Get,foreign)).Code==404,
+                    "hosted worker produces owner-only completed report and idempotent request");
+            using(var count=new NpgsqlCommand("SELECT count(*) FROM decision_report_jobs_v1 WHERE match_id=@m AND owner_id=@a AND model_version=@v",db))
+            {
+                count.Parameters.AddWithValue("m",terminal);count.Parameters.AddWithValue("a",accounts[0]);count.Parameters.AddWithValue("v",DecisionReportStore.QualityModel);
+                assert((long)(await count.ExecuteScalarAsync(ct))! == 1,"hosted report request is durable and unique");
+            }
+            // Guard against a gross synchronous stall, not an asserted SLA.
+            assert(during.Max()<5000,"no independent turn stalls for five seconds under one isolated report");
+            Console.WriteLine(FormattableString.Invariant($"PASS: S11-W03-T01 real hosted report worker, HTTP ACL and durable turns baseline_n={baseline.Count} baseline_p95_ms={P95(baseline):F2} overlapping_n={during.Count} overlapping_p95_ms={P95(during):F2} worker_ms={watch.Elapsed.TotalMilliseconds:F0} isolated=true"));
+        }
+        finally{await app.StopAsync(CancellationToken.None);}
+    }
+}
