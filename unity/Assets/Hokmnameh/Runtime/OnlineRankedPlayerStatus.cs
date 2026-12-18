@@ -1,3 +1,5 @@
+#nullable disable
+#pragma warning disable 0649
 using System;
 using System.Globalization;
 using UnityEngine;
@@ -87,7 +89,7 @@ namespace Hokmnameh.Unity
                 _rankedStatus.Reset();RefreshRankedPlayerStatus();
             }
             string error="Command not confirmed. Status will be refreshed.";
-            _runner.StartCoroutine(Request(method,RankedPilotPath+suffix,body,_=>End("Server confirmed. Status refreshed."),
+            _runner.StartCoroutine(Request(method,RankedPilotPath+suffix,body,_=>End("Server confirmed. Refreshing status."),
                 onFailure:()=>End(error),quiet:true,isCurrent:Current,
                 onUnauthorized:()=>error="Sign-in expired; command not confirmed.",
                 onHttpFailure:code=>

@@ -7,6 +7,7 @@ internal static class RankedPresentationSmoke
 {
     internal static void Run(Action<bool, string> assert)
     {
+        RankedClientGlueSmoke.Run(assert);
         var now = DateTimeOffset.UnixEpoch.AddMinutes(100);
         var duo = new RankedRehearsalSession(true);
         duo.Join(now);

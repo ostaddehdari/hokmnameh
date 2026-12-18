@@ -449,6 +449,7 @@ namespace Hokmnameh.Unity
 
         private void ClearLocalRoom()
         {
+            CloseRankedPlayerStatus();
             ResetDecisionCoach();
             _roomGeneration++;
             _roomJoinPending = false;
@@ -497,6 +498,7 @@ namespace Hokmnameh.Unity
             _sessionMemory?.Reject(_baseUrl, _accountId, _token);
             _restoringIdentity = false;
             SessionRejected = true;
+            CloseRankedPlayerStatus();
             _token = _accountId = "";
             _hudRefresh.Reset();
             _onboarding.CompleteGuest(false);
@@ -893,6 +895,7 @@ namespace Hokmnameh.Unity
 
         private void BeginRoom(OnlineRoomResumePoint room, string inviteCode, bool restoring)
         {
+            CloseRankedPlayerStatus();
             ResetDecisionCoach();
             _roomGeneration++;
             _roomJoinPending = false;
