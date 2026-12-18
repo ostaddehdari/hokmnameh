@@ -1,0 +1,85 @@
+using System.Reflection;
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using Hokmnameh.Unity;
+
+internal static class PresentationAssetSmoke
+{
+    private sealed class Handle:IDisposable
+    {
+        public int Releases;
+        public void Dispose()=>Releases++;
+    }
+    internal static void Run(Action<bool,string> assert)
+    {
+        const string key="hokm.local.royal.preview";
+        var lease=new LocalScreenAssetLease<string>(new[]{key});
+        var old=lease.Begin(key);var oldHandle=new Handle();
+        assert(lease.Attach(old,oldHandle),"attach local screen resource");
+        var current=lease.Begin(key);var live=new Handle();
+        assert(oldHandle.Releases==1&&!lease.Complete(old,"old",_=>throw new Exception("stale published")),
+            "new screen cancels old resource and ignores obsolete completion");
+        assert(lease.Attach(current,live)&&!lease.Attach(current,live)&&live.Releases==0,"one owner per handle");
+        var duplicate=new Handle();
+        assert(!lease.Attach(current,duplicate)&&duplicate.Releases==1,"unexpected second handle released");
+        int publishes=0;
+        assert(lease.Complete(current,"asset",_=>publishes++)&&!lease.Complete(current,"again",_=>publishes++)&&publishes==1,
+            "only one current completion is published");
+        lease.Close();lease.Close();
+        assert(live.Releases==1&&!lease.Complete(current,"late",_=>publishes++),"close is idempotent and late callback inert");
+        var delayed=lease.Begin(key);lease.Close();var later=new Handle();
+        assert(!lease.Attach(delayed,later)&&later.Releases==1&&!lease.Attach(delayed,later)&&later.Releases==1,
+            "completion after cancellation releases late transferred handle once");
+        var failure=lease.Begin(key);var failed=new Handle();lease.Attach(failure,failed);
+        assert(!lease.Complete(failure,null!,_=>publishes++)&&failed.Releases==1,"failed local load releases");
+        var reentrant=lease.Begin(key);var reentrantHandle=new Handle();lease.Attach(reentrant,reentrantHandle);
+        assert(lease.Complete(reentrant,"asset",_=>lease.Close())&&reentrantHandle.Releases==1,"publish can close without double release");
+        var error=lease.Begin(key);var errorHandle=new Handle();lease.Attach(error,errorHandle);
+        bool threw=false;
+        try{lease.Complete(error,"asset",_=>throw new InvalidOperationException());}catch(InvalidOperationException){threw=true;}
+        assert(threw&&errorHandle.Releases==1,"failed publication relinquishes handle");
+        var forbidden=lease.Begin(key);var forbiddenHandle=new Handle();lease.Attach(forbidden,forbiddenHandle);
+        assert(lease.Begin("https://example.invalid/art")==null&&forbiddenHandle.Releases==1&&
+            lease.Begin("hokm.local.unreviewed")==null,"unknown and remote keys cannot retain or acquire local resources");
+        bool bad=false;try{_=new LocalScreenAssetLease<string>(new[]{"hokm.local...escape"});}catch(ArgumentException){bad=true;}
+        assert(bad,"invalid allowlist rejected");
+        Console.WriteLine("PASS: S06 local screen asset ownership, stale completion and exactly-once release (synthetic driver)");
+
+        using var font=Assembly.GetExecutingAssembly().GetManifestResourceStream("Hokmnameh.Ui.LobbyFont");
+        assert(font!=null,"bundled font binary is embedded by test project");
+        using var bytes=new MemoryStream();font!.CopyTo(bytes);byte[] b=bytes.ToArray();
+        assert(b.Length==60012&&Convert.ToHexString(SHA256.HashData(b)).ToLowerInvariant()==
+            "49629b9ee856c6c5e695f27fd628c24ac17f6193fa809b0edb397bd9d66b0474","exact licensed local font bytes");
+        int U16(int n)=>BinaryPrimitives.ReadUInt16BigEndian(b.AsSpan(n,2));
+        int U32(int n)=>checked((int)BinaryPrimitives.ReadUInt32BigEndian(b.AsSpan(n,4)));
+        int cmap=-1;
+        for(int i=0;i<U16(4);i++){int row=12+16*i;if(b.AsSpan(row,4).SequenceEqual("cmap"u8))cmap=U32(row+8);}
+        assert(cmap>=0,"font has cmap");
+        int format4=-1;
+        for(int i=0;i<U16(cmap+2);i++)
+        {
+            int row=cmap+4+8*i, offset=cmap+U32(row+4);
+            if(U16(offset)==4){format4=offset;break;}
+        }
+        assert(format4>=0,"font has BMP Unicode cmap");
+        int count=U16(format4+6)/2,end=format4+14,start=end+2*count+2,delta=start+2*count,range=delta+2*count;
+        bool Has(char c)
+        {
+            for(int i=0;i<count;i++)
+            {
+                if(c<U16(start+2*i)||c>U16(end+2*i))continue;
+                int offset=U16(range+2*i),d=U16(delta+2*i);
+                if(offset==0)return ((c+d)&0xffff)!=0;
+                int glyph=U16(range+2*i+offset+2*(c-U16(start+2*i)));
+                return glyph!=0&&((glyph+d)&0xffff)!=0;
+            }
+            return false;
+        }
+        var examples=new[]{"علی","سلام","پژوهشگر","بازیکن\u200cایرانی","علی ۱۲۳","Ali علی","۳۳٫۳٪","Charge: ۲ / ۳","۱۲۳ / ۴۵","گنجینه تاج شکسته"};
+        foreach(string value in examples)
+        {
+            assert(LegacyPersianVisual.TryShape(value,out var visual)&&visual.All(Has),"font covers sample visual glyphs");
+        }
+        Console.WriteLine("PASS: S06 exact bundled font checksum and Unicode cmap for Persian visual fixtures (not Unity rendering)");
+    }
+}
