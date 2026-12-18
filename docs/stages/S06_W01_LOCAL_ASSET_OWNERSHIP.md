@@ -37,4 +37,19 @@ From the repository root, against that same resolved checkout:
 node tools/verify-s06-package-inventory.mjs unity unity/Library/HokmnamehQA/s06-package-inventory.json
 ```
 
-The structural verifier checks target package versions, lock depth/source, official registry, actual Editor version, exact manifest/lock byte hashes and type availability observations. A separate TMP package is optional when the observed TMP type is provided by uGUI. It blocks missing lock, unpinned versions, alternate source and mismatched inventory. `PACKAGE_INVENTORY_SHAPE_VALID` is package inventory shape only, not a signed reviewer attestation, package integrity check, complete dependency graph verification, actual local bundle lifecycle, font/RTL visual inspection, physical device or final acceptance. The menu itself is uncompiled/unrun in the available headless environment; fixtures use disposable synthetic files and never change the active manifest.
+The structural verifier checks target package versions, lock depth/source, official registry, actual Editor version, exact manifest/lock byte hashes and type availability observations. A separate TMP package is optional when the observed TMP type is provided by uGUI. It blocks missing lock, unpinned versions, alternate source and mismatched inventory. `PACKAGE_INVENTORY_SHAPE_VALID` is package inventory shape only, not a signed reviewer attestation, package-content integrity check, actual installed dependency graph verification, actual local bundle lifecycle, font/RTL visual inspection, physical device or final acceptance. The menu itself is uncompiled/unrun in the available headless environment; fixtures use disposable synthetic files and never change the active manifest.
+
+## Follow-up: recorded lock graph preflight
+
+The same exact manifest/lock byte binding now audits all recorded lock entries
+and edges, with Unity-registry/builtin sources and the optional exact embedded
+`com.hokmnameh.core` root allowed by this checkout. Other local/git/embedded
+sources, absent dependency edges, orphan nodes, depth discrepancies, cycles,
+downgrades and changed major versions require review (blocked preflight).
+Higher same-major resolutions are explicitly reported as differences, not
+approved compatibility. The embedded rules package is checked only if present
+in the lock: exact known local folder, regular manifest, bounded version and
+no dependencies. The preflight does not create, edit or resolve any lock.
+The report `recordedGraph` is a structural audit of the recorded file, not a
+Unity Package Manager resolver, package content/provenance verification,
+actual registered non-target package list or a renderer/bundle/device PASS.
