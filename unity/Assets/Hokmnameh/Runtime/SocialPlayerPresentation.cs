@@ -191,18 +191,33 @@ namespace Hokmnameh.Unity
     internal sealed class SocialPlayerReadLease
     {
         private SocialPlayerQuery _query;
-        private double _started;
+        private double _started,_lastClock;
         private SocialPlayerData _value;
         internal void Begin(SocialPlayerQuery query,double now)
-        {_query=Finite(now)&&now>=0?query:null;_started=now;_value=null;}
+        {_query=Finite(now)&&now>=0?query:null;_started=_lastClock=now;_value=null;}
         private static bool Finite(double value)=>!double.IsNaN(value)&&!double.IsInfinity(value);
+        // A clock failure or expired value ends the lease permanently; an older
+        // monotonic-looking timestamp cannot resurrect a social command source.
+        private bool Observe(double now)
+        {
+            if(_query==null)return false;
+            if(!Finite(now)||now<_lastClock){Clear();return false;}
+            _lastClock=now;return true;
+        }
         internal bool Accept(SocialPlayerQuery q,SocialPlayerData data,double now)
         {
-            if(q==null||_value!=null||!ReferenceEquals(q,_query)||data==null||!ReferenceEquals(data.Query,q)||!Finite(now)||!Finite(_started)||
-                now<_started||now-_started>12||now-_started>=data.Lifetime)return false;
+            if(q==null||!ReferenceEquals(q,_query)||!Observe(now)||_value!=null||
+                data==null||!ReferenceEquals(data.Query,q))return false;
+            if(now-_started>12||now-_started>=data.Lifetime){Clear();return false;}
             _value=data;return true;
         }
-        internal SocialPlayerData Current(double now)=>_value!=null&&Finite(now)&&now>=_started&&now-_started<_value.Lifetime?_value:null;
-        internal void Clear(){_query=null;_value=null;_started=0;}
+        internal SocialPlayerData Current(double now)
+        {
+            if(!Observe(now))return null;
+            if(_value!=null&&now-_started>=_value.Lifetime){Clear();return null;}
+            if(_value==null&&now-_started>12){Clear();return null;}
+            return _value;
+        }
+        internal void Clear(){_query=null;_value=null;_started=_lastClock=0;}
     }
 }
