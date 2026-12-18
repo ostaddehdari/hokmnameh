@@ -36,7 +36,7 @@ const evidence={schemaVersion:'hokmnameh-release-evidence-v1',candidateCommit:ca
     recoveryPointAt:at(-1260),simulatedFailureAt:at(-1200),restoredAt:at(-1160),rollbackVerifiedAt:at(-1100),
     restoreDurationSeconds:40,rollbackImageDigest:'sha256:'+receipt('image')}};
 function writeEvidence(value,wrong=false){
-  const bytes=Buffer.from(JSON.stringify(value));writeFileSync(file('evidence.json'),bytes);
+  const bytes=Buffer.from(typeof value==='string'?value:JSON.stringify(value));writeFileSync(file('evidence.json'),bytes);
   writeFileSync(file('evidence.sig'),sign(null,bytes,(wrong?policyKey:reviewKey).privateKey));
 }
 function check(value,expected,wrong=false,commit=candidate,artifact=data){
@@ -47,6 +47,10 @@ function check(value,expected,wrong=false,commit=candidate,artifact=data){
   const out=JSON.parse((r.status===0?r.stdout:r.stderr).trim());
   assert.equal(r.status===0,expected==='EVIDENCE_ACCEPTED');
   assert.equal(r.status===0?out.status:out.reason,expected);
+  if(expected==='EVIDENCE_ACCEPTED'){
+    assert.equal(out.observedRecoveryElapsedSeconds,40);
+    assert.equal(out.usableBeforeUtc,new Date(Math.min(Date.parse(policy.validUntil),Date.parse(evidence.android.signedAt)+policy.maxEvidenceAgeHours*3600000)).toISOString());
+  }
   // No raw signature, key, synthetic policy or fixture artifact contents printed.
   console.log('PASS: synthetic release evidence gate '+expected);
 }
@@ -63,5 +67,14 @@ try{
   check({...evidence,security:{...evidence.security,permissionIsolation:false}},'security_acceptance');
   check({...evidence,recovery:{...evidence.recovery,restoreDurationSeconds:61}},'recovery_acceptance');
   check(evidence,'android_evidence_rejected',false,candidate,Buffer.from('different synthetic artifact'));
-  console.log('PASS: synthetic release gate positive and eight negative scenarios; no actual signed Android artifact or device evidence');
+  // Signing malformed or ambiguous documents does not make them acceptable.
+  check(JSON.stringify(evidence).replace('"sessions":100','"sessions":1,"sessions":100'),'evidence_duplicate_json_key');
+  check(JSON.stringify(evidence).replace('"sessions":100','"se\\u0073sions":1,"sessions":100'),'evidence_duplicate_json_key');
+  check({...evidence,recovery:{...evidence.recovery,restoredAt:at(-1100),restoreDurationSeconds:40}},'recovery_acceptance');
+  check({...evidence,devices:evidence.devices.map((x,i)=>i===0?{...x,receiptSha256:evidence.devices[1].receiptSha256}:x)},'device_acceptance');
+  check({...evidence,android:{...evidence.android,signedAt:at(-7300)}},'android_build_time');
+  const ambiguousPolicy=Buffer.from(JSON.stringify(policy).replace('"minSessions":100','"minSessions":1,"minSessions":100'));
+  writeFileSync(file('policy.json'),ambiguousPolicy);writeFileSync(file('policy.sig'),sign(null,ambiguousPolicy,policyKey.privateKey));
+  check({...evidence,policySha256:sha(ambiguousPolicy)},'policy_duplicate_json_key');
+  console.log('PASS: S12-W03-T03 signed release gate ambiguity, elapsed RTO, distinct receipts and receipt expiry; synthetic only');
 }finally{rmSync(root,{recursive:true,force:true});}

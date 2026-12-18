@@ -45,7 +45,9 @@ loss to measure RPO. Supply the isolated restore receipt's duration for RTO.
 | `recovery` | `backupSha256`, `restoreReceiptSha256`, `rollbackReceiptSha256`, `encryptedOffHostVerified`, `isolatedRestore`, `migrationLedgerVerified`, `rollbackReadinessVerified`, `recoveryPointAt`, `simulatedFailureAt`, `restoredAt`, `rollbackVerifiedAt`, `restoreDurationSeconds`, and `rollbackImageDigest` (sha256-prefixed). All verification flags must be true. |
 
 The reviewer must verify the Android release signature and inspect all
-underlying receipts before signing this envelope. The verifier hashes the APK
+underlying receipts before signing this envelope. A short restore command duration alone never proves the RTO: the full elapsed time from simulated failure to restored state must also fit the signed limit. Duplicate JSON property names, including escaped equivalents, are rejected before field interpretation. Files changing during reads are rejected.
+
+The verifier hashes the APK
 locally, verifies both envelope signatures, compares timestamps and thresholds,
 and checks that the four distinct device receipts name the precise artifact.
 It does not unpack APK signatures or independently verify the underlying test
@@ -65,7 +67,7 @@ node tools/verify-release-evidence.mjs "$CANDIDATE_SHA" \
 ```
 
 Exit 0 produces a redacted `EVIDENCE_ACCEPTED` receipt with policy, evidence,
-commit, and artifact digests. Nonzero produces `BLOCKED` with a fixed reason.
+commit, and artifact digests, observed failure-to-restored elapsed seconds, and a conservative `usableBeforeUtc` derived from the shortest remaining validity. Nonzero produces `BLOCKED` with a fixed reason.
 Use the receipt only for that exact pinned release artifact before its policy
 and evidence expire. A verified envelope still leaves actual deployment
 authorization to the existing release process. No approved policy, signed APK,

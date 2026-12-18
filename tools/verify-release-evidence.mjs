@@ -1,6 +1,8 @@
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { createReadStream, openSync, closeSync, readSync, fstatSync, statSync, constants } from 'node:fs';
 
+import { parseUniqueEvidenceJson } from './strict-evidence-json.mjs';
+
 const SIGNATURE_BYTES = 64;
 const MAX_APK_BYTES = 1024 ** 3;
 const HOUR = 60 * 60 * 1000;
@@ -36,7 +38,9 @@ function readBounded(path, maxLength) {
       if (chunk === 0) break;
       count += chunk;
     }
-    require(count > 0 && count <= maxLength, 'input_size');
+    const after = fstatSync(fd);
+    require(count === meta.size && count <= maxLength && after.size === meta.size &&
+      after.mtimeMs === meta.mtimeMs && after.ctimeMs === meta.ctimeMs, 'input_changed');
     return data.subarray(0, count);
   } finally {
     closeSync(fd);
@@ -56,10 +60,14 @@ function verifyDocument(path, signaturePath, key, name, maxLength) {
   const bytes = readBounded(path, maxLength);
   const signature = readBounded(signaturePath, SIGNATURE_BYTES);
   require(signature.length === SIGNATURE_BYTES && verify(null, bytes, key, signature), name + '_signature');
-  return {
-    document: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)),
-    digest: hashBytes(bytes)
-  };
+  let document;
+  try { document = parseUniqueEvidenceJson(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
+  catch (error) {
+    if (error?.message === 'duplicate_json_key' || error?.message === 'json_depth')
+      throw new GateError(name + '_' + error.message);
+    throw new GateError(name + '_invalid_json');
+  }
+  return { document, digest: hashBytes(bytes) };
 }
 
 function utc(value, reason) {
@@ -117,7 +125,9 @@ async function hashApk(path) {
       require(size <= MAX_APK_BYTES, 'artifact_size');
       hash.update(chunk);
     }
-    require(size === meta.size, 'artifact_size_changed');
+    const after = fstatSync(fd);
+    require(size === meta.size && after.size === meta.size && after.mtimeMs === meta.mtimeMs &&
+      after.ctimeMs === meta.ctimeMs, 'artifact_changed_during_read');
     return hash.digest('hex');
   } finally {
     closeSync(fd);
@@ -134,10 +144,12 @@ function validateEvidence(evidence, candidate, policy, interval, policyDigest, a
   const issued = utc(evidence.issuedAt, 'evidence_time');
   require(issued <= now && issued >= interval.start &&
     now - issued <= policy.maxEvidenceAgeHours * HOUR, 'evidence_expired');
+  let validUntil = Math.min(interval.end, issued + policy.maxEvidenceAgeHours * HOUR);
   function fresh(stamp, reason) {
     const time = utc(stamp, reason);
     require(time <= issued && time >= interval.start &&
       now - time <= policy.maxEvidenceAgeHours * HOUR, reason);
+    validUntil = Math.min(validUntil, time + policy.maxEvidenceAgeHours * HOUR);
     return time;
   }
 
@@ -203,12 +215,15 @@ function validateEvidence(evidence, candidate, policy, interval, policyDigest, a
     (failure - recoveredPoint) / 1000 <= policy.recovery.maxRecoveryPointSeconds &&
     integer(recovery.restoreDurationSeconds, 1, policy.recovery.maxRestoreSeconds) &&
     recovery.restoreDurationSeconds * 1000 <= restored - failure &&
+    restored - failure <= policy.recovery.maxRestoreSeconds * 1000 &&
     typeof recovery.rollbackImageDigest === 'string' && /^sha256:[0-9a-f]{64}$/.test(recovery.rollbackImageDigest),
   'recovery_acceptance');
 
   return { devices: deviceAliases.size, crashSessions: crash.sessions,
     crashRateBps: Math.ceil(crash.crashedSessions * 10000 / crash.sessions),
-    restoreDurationSeconds: recovery.restoreDurationSeconds };
+    restoreDurationSeconds: recovery.restoreDurationSeconds,
+    observedRecoveryElapsedSeconds: (restored - failure) / 1000,
+    usableBeforeUtc: new Date(validUntil).toISOString() };
 }
 
 async function main(args) {
