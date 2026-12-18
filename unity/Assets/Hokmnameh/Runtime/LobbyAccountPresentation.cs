@@ -14,6 +14,7 @@ namespace Hokmnameh.Unity
         public bool hasCups, hasCoins, hasDiamonds, hasMissions, hasReputation;
         public int cups, missions, level, reputation;
         public long coins, diamonds, leagueVersion, avatarVersion, reputationVersion;
+        public LobbyLuckySample lucky;
 
         internal bool ValidFor(Guid actor)
         {
@@ -29,6 +30,44 @@ namespace Hokmnameh.Unity
         }
     }
 
+    [Serializable] internal sealed class LobbyLuckySample
+    {
+        public bool hasCycle,hasPool;
+        public int charged,required,capacity,remaining,rewardHours;
+        public string cosmeticId,kind,closesAt,rule;
+    }
+
+    internal static class LobbyLuckyPresentation
+    {
+        internal static bool Valid(LobbyLuckySample s)
+        {
+            if(s==null||s.rule!="eligible-capacity-no-draw"||s.rewardHours!=24)return false;
+            if(s.hasCycle&&(s.required<1||s.required>1000||s.charged<0||s.charged>s.required))return false;
+            if(s.hasPool&&(s.capacity<1||s.capacity>10000||s.remaining<0||s.remaining>s.capacity||
+                (s.kind!="avatar"&&s.kind!="card-back"&&s.kind!="table")||!SafeId(s.cosmeticId)||
+                !DateTimeOffset.TryParse(s.closesAt,CultureInfo.InvariantCulture,DateTimeStyles.None,out var closes)||closes.Offset!=TimeSpan.Zero))return false;
+            return true;
+        }
+        private static bool SafeId(string id)
+        {
+            if(string.IsNullOrEmpty(id)||id.Length>128)return false;
+            foreach(char c in id)if(!(c>='a'&&c<='z'||c>='A'&&c<='Z'||c>='0'&&c<='9'||c=='-'||c=='_'||c=='.'))return false;
+            return true;
+        }
+        // State and capacity are read-only diagnostics, never a probability or
+        // guarantee of entitlement. Numeric values remain exact.
+        internal static string[] Lines(LobbyAccountSample account,bool persian)
+        {
+            var s=account?.lucky;
+            if(!Valid(s))return new[]{"Charge: —","Reward: —","Pool: — · no draw"};
+            string N(int value)=>LobbyAccountPresentation.DisplayNumber(value,persian);
+            string charge=s.hasCycle?"Charge: "+N(s.charged)+" / "+N(s.required):"Charge: —";
+            string reward=s.hasPool?s.kind+" / "+s.cosmeticId+" · "+N(s.rewardHours)+" h":"Reward: —";
+            string pool=s.hasPool?"Pool: "+N(s.remaining)+" / "+N(s.capacity)+" · no draw":"Pool: unavailable · no draw";
+            return new[]{charge,reward,pool};
+        }
+    }
+
     internal static class LobbyAccountPresentation
     {
         private static string Number(bool known,long value,bool persian)
@@ -40,6 +79,8 @@ namespace Hokmnameh.Unity
             for(int i=0;i<chars.Length;i++)chars[i]=(char)('۰'+chars[i]-'0');
             return new string(chars);
         }
+
+        internal static string DisplayNumber(long value,bool persian)=>Number(true,value,persian);
 
         // An ID is not a threshold inference or translated name. Limit to a
         // safe readable identifier; unexpected labels stay unknown.

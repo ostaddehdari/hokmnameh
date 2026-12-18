@@ -59,7 +59,7 @@ internal static class LobbyAccountHttpSmoke
             var unknown=await Read(a,"?accountId="+b.AccountId);
             var before=Decode(unknown.Body);
             assert(unknown.Code==200&&unknown.NoStore&&before.ValidFor(a.AccountId)&&!before.hasCoins&&!before.hasDiamonds&&
-                !before.hasCups&&!before.hasMissions&&before.level>=1&&!unknown.Body.Contains(b.AccountId.ToString("D"),StringComparison.OrdinalIgnoreCase),
+                !before.hasCups&&!before.hasMissions&&before.lucky is {hasCycle:false,hasPool:false}&&before.level>=1&&!unknown.Body.Contains(b.AccountId.ToString("D"),StringComparison.OrdinalIgnoreCase),
                 "own-account query spoof ignored; unknown balance/ladder/mission not fabricated");
             var ledger=new PostgresWalletLedger(cs);
             assert((await ledger.ApplyAsync(WalletLedgerReceipt.FromAuthorizedGrant(Guid.NewGuid(),a.AccountId,WalletCurrency.Soft,10,"lobby-fixture"),ct)).Decision==WalletLedgerWriteDecision.Append&&
@@ -86,15 +86,33 @@ internal static class LobbyAccountHttpSmoke
                 UPDATE player_reputation_v1 SET score=17,version=version+1 WHERE account_id=@a;
                 """,db))
             {cmd.Parameters.AddWithValue("a",a.AccountId);await cmd.ExecuteNonQueryAsync(ct);}
+            // Isolated synthetic status rows; the separate LuckyCardPostgresSmoke
+            // validates trusted charges and real atomic claims on the real current day.
+            var luckyStore=new PostgresLuckyCardStore(cs);
+            var cosmetic=new PostgresCosmeticInventory(cs);
+            const string revision="lobby-lucky-fixture",item="lobby-fixture-table";
+            assert(await cosmetic.RegisterAsync(revision,new(item,"table","fixture-art",false,null,null),ct)==CosmeticWrite.Appended,
+                "isolated lobby cosmetic fixture");
+            var pool=new LuckyPoolDefinition(Guid.NewGuid(),new DateTimeOffset(SnapshotNow.UtcDateTime.Date,TimeSpan.Zero),revision,item,"table",5);
+            assert(await luckyStore.RegisterPoolAsync(pool,ct)==CosmeticWrite.Appended,"register separate fixture daily pool");
+            await using(var cmd=new NpgsqlCommand("""
+                INSERT INTO lucky_card_cycles_v1(cycle_id,account_id,policy_version,required_charges,charged,ready_at)
+                VALUES(@cycle,@a,'lobby-fixture',2,2,@ready)
+                """,db))
+            {cmd.Parameters.AddWithValue("cycle",Guid.NewGuid());cmd.Parameters.AddWithValue("a",a.AccountId);
+                cmd.Parameters.AddWithValue("ready",SnapshotNow.AddMinutes(-1));await cmd.ExecuteNonQueryAsync(ct);}
             var received=await Read(a);var sample=Decode(received.Body);
             assert(received.Code==200&&received.NoStore&&sample.ValidFor(a.AccountId)&&sample.hasCups&&sample.cups==42&&
                 sample.leagueId=="bronze"&&sample.hasCoins&&sample.coins==0&&sample.hasDiamonds&&sample.diamonds==7&&
-                !sample.hasMissions&&sample.avatarId=="avatar-03"&&sample.hasReputation&&sample.reputation==17,
+                !sample.hasMissions&&sample.lucky is {hasCycle:true,charged:2,required:2,hasPool:true,capacity:5,remaining:5}&&
+                LobbyLuckyPresentation.Valid(sample.lucky)&&sample.avatarId=="avatar-03"&&sample.hasReputation&&sample.reputation==17,
                 "real loopback PostgreSQL current quarter, persisted league, true zero and own profile metrics");
             assert(LobbyAccountPresentation.Metrics(sample,false).SequenceEqual(new[]{"42","bronze","0","7",LobbyPresentationPolicy.UnknownValue}),
                 "actual wire DTO drives independent lobby metrics");
+            assert(LobbyLuckyPresentation.Lines(sample,false).SequenceEqual(new[]{"Charge: 2 / 2","table / lobby-fixture-table · 24 h","Pool: 5 / 5 · no draw"}),
+                "read-only lucky card shows exact charge, item kind and fixed capacity rather than fake odds");
             var other=Decode((await Read(b,"?accountId="+a.AccountId)).Body);
-            assert(other.ValidFor(b.AccountId)&&!other.hasCoins&&!other.hasDiamonds&&!other.hasCups&&other.avatarId!="avatar-03"&&
+            assert(other.ValidFor(b.AccountId)&&!other.hasCoins&&!other.hasDiamonds&&!other.hasCups&&other.lucky is {hasCycle:false,hasPool:true}&&other.avatarId!="avatar-03"&&
                 (await ledger.ReadAuthorizedAsync(b.AccountId,ct)).Count==0,"other account cannot read or initialize peer wallet or ladder");
             using var post=await http.PostAsJsonAsync(route,new{accountId=a.AccountId},ct);
             assert((int)post.StatusCode==405,"no lobby snapshot mutation route");

@@ -10,10 +10,12 @@ namespace Hokmnameh.Api;
 
 // All fields describe the authenticated account. Unknown is distinct from a
 // real zero; a mission counter is not inferred from XP or practice activity.
+internal sealed record LobbyLuckySnapshot(bool HasCycle,int Charged,int Required,bool HasPool,string? CosmeticId,string? Kind,
+    int Capacity,int Remaining,DateTimeOffset? ClosesAt,string Rule,int RewardHours);
 internal sealed record LobbyAccountSnapshot(int SchemaVersion,Guid AccountId,DateTimeOffset ServerTime,
     bool HasCups,int Cups,string? LeagueId,long LeagueVersion,bool HasCoins,long Coins,
     bool HasDiamonds,long Diamonds,bool HasMissions,int Missions,
-    string Nickname,string? AvatarId,long AvatarVersion,int Level,bool HasReputation,int Reputation,long ReputationVersion);
+    string Nickname,string? AvatarId,long AvatarVersion,int Level,bool HasReputation,int Reputation,long ReputationVersion,LobbyLuckySnapshot Lucky);
 
 internal sealed class LobbyAccountSnapshotStore(string cs)
 {
@@ -26,7 +28,9 @@ internal sealed class LobbyAccountSnapshotStore(string cs)
         // initialization, wallet ledger append, XP, season or badge mutation.
         await using var sql=new NpgsqlCommand("""
             SELECT p.nickname,v.avatar_id,v.version,p.level,r.score,r.version,
-                league.league_id,league.version,l.cups,soft.balance,hard.balance
+                league.league_id,league.version,l.cups,soft.balance,hard.balance,
+                cy.charged,cy.required_charges,pool.item_id,pool.kind,pool.capacity,
+                pool.capacity-(SELECT count(*)::int FROM lucky_card_claims_v1 claims WHERE claims.pool_id=pool.pool_id),pool.opens_at
             FROM accounts a JOIN profiles p ON p.account_id=a.id
             LEFT JOIN player_profiles_v1 v ON v.account_id=a.id
             LEFT JOIN player_reputation_v1 r ON r.account_id=a.id
@@ -34,16 +38,23 @@ internal sealed class LobbyAccountSnapshotStore(string cs)
             LEFT JOIN ranked_rating_ladders_v1 l ON l.account_id=a.id AND l.season_id=@season
             LEFT JOIN wallet_balances_v1 soft ON soft.account_id=a.id AND soft.currency=1
             LEFT JOIN wallet_balances_v1 hard ON hard.account_id=a.id AND hard.currency=2
+            LEFT JOIN lucky_card_cycles_v1 cy ON cy.account_id=a.id AND cy.claimed_at IS NULL
+            LEFT JOIN lucky_card_pools_v1 pool ON pool.opens_at=@day
             WHERE a.id=@actor AND a.status='active'
             """,c);
         sql.Parameters.AddWithValue("actor",actor);sql.Parameters.AddWithValue("season",season.Id);
+        sql.Parameters.AddWithValue("day",new DateTimeOffset(now.UtcDateTime.Date,TimeSpan.Zero));
         await using var row=await sql.ExecuteReaderAsync(ct);
         if(!await row.ReadAsync(ct))return null;
         return new(1,actor,now,!row.IsDBNull(8),row.IsDBNull(8)?0:row.GetInt32(8),
             row.IsDBNull(6)?null:row.GetString(6),row.IsDBNull(7)?0:row.GetInt64(7),
             !row.IsDBNull(9),row.IsDBNull(9)?0:row.GetInt64(9),!row.IsDBNull(10),row.IsDBNull(10)?0:row.GetInt64(10),
             false,0,row.GetString(0),row.IsDBNull(1)?null:row.GetString(1),row.IsDBNull(2)?0:row.GetInt64(2),
-            row.GetInt32(3),!row.IsDBNull(4),row.IsDBNull(4)?0:row.GetInt32(4),row.IsDBNull(5)?0:row.GetInt64(5));
+            row.GetInt32(3),!row.IsDBNull(4),row.IsDBNull(4)?0:row.GetInt32(4),row.IsDBNull(5)?0:row.GetInt64(5),
+            new(!row.IsDBNull(11),row.IsDBNull(11)?0:row.GetInt32(11),row.IsDBNull(12)?0:row.GetInt32(12),
+                !row.IsDBNull(13),row.IsDBNull(13)?null:row.GetString(13),row.IsDBNull(14)?null:row.GetString(14),
+                row.IsDBNull(15)?0:row.GetInt32(15),row.IsDBNull(16)?0:row.GetInt32(16),
+                row.IsDBNull(17)?null:row.GetFieldValue<DateTimeOffset>(17).AddDays(1),"eligible-capacity-no-draw",24));
     }
 }
 
