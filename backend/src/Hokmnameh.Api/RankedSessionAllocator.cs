@@ -161,6 +161,8 @@ internal sealed class RankedSessionAllocator
             while (reader.Read()) count++;
             if (count != 4) throw new GameRuleException("Ranked allocation requires four active accounts");
         }
+        if(RankedRecoveryGate.IsRestrictedAsync(connection,tx,seats.Select(s=>s.AccountId).ToArray(),now).GetAwaiter().GetResult())
+            throw new GameRuleException("Ranked recovery requirement is active");
 
         try
         {

@@ -444,6 +444,7 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     await RankedRatingPostgresSmoke.RunAsync(otpDb, Assert);
     await RankedBehaviorPostgresSmoke.RunAsync(otpDb, Assert);
     await RankedRecoverySmoke.RunAsync(otpDb, Assert);
+    await RankedApprovedRecoveryPostgresSmoke.RunAsync(otpDb, Assert);
     await RankedQueuePolicySmoke.RunAsync(otpDb, Assert);
     await RankedReadyPostgresSmoke.RunAsync(otpDb, Assert);
     await RankedQueuePilotHttpSmoke.RunAsync(otpDb, Assert);

@@ -211,6 +211,7 @@ api.MapDevelopmentRankedNetworkProbe(app);
 api.MapDevelopmentRankedQueue(app);
 api.MapDevelopmentRankedPolicy(app);
 api.MapDevelopmentRankedIntegrity(app);
+api.MapDevelopmentRankedRecovery(app);
 api.MapSponsoredSkinPresentation(app.Configuration);
 api.MapDecisionReports(app.Services);
 if (api.MapSponsoredTournaments(app.Configuration))
