@@ -46,7 +46,7 @@ internal sealed class RoyalPlayerSnapshotStore(string cs,bool claimCommandEnable
         foreach(var (key,lifecycle) in keys)
         {
             var entry=PostgresRoyalRegistry.Read(c,tx,key);
-            var schedule=PostgresRoyalSchedule.Read(c,tx,key);
+            var schedule=PostgresRoyalSchedule.Read(c,tx,key,now);
             if(entry is null||schedule is null||!Enum.IsDefined(lifecycle))return null;
             var def=entry.Definition;
             var fa=RoyalShowcaseContent.Fiction(stories,def.Story,true);

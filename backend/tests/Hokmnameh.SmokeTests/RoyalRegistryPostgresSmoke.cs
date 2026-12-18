@@ -57,6 +57,43 @@ internal static class RoyalRegistryPostgresSmoke
         var identities=await Task.WhenAll(Enumerable.Range(0,4).Select(_=>auth.CreateGuestAsync(CancellationToken.None)));
         var players=identities.Select(x=>x.AccountId).ToArray();var player=players[0];
         using var c=new NpgsqlConnection(cs);c.Open();
+        // Read and access use the supplied authority time, not the mere
+        // existence of a later published schedule. Equality is inclusive.
+        using(var tx=c.BeginTransaction())
+        {
+            assert(PostgresRoyalSchedule.Read(c,tx,k1,s1.ApprovedAt.AddTicks(-10))==null&&
+                PostgresRoyalSchedule.Access(c,tx,player,k1,s1.ApprovedAt.AddTicks(-10),false)==RoyalSeasonalAccess.Unavailable&&
+                PostgresRoyalSchedule.Access(c,tx,player,k1,s1.ApprovedAt,false)==RoyalSeasonalAccess.Open,
+                "no access before schedule approval; exact approval boundary allowed");
+            tx.Rollback();
+        }
+        // A malformed persisted approval must be refused even if the
+        // immutable schedule row has otherwise valid permanent shape.
+        // This extra collection is unpublished for access (no schedule
+        // committed); malformed test rows exist only in rolled-back CI txs.
+        var malformedKey=k1 with{Revision="fixture-schedule-invalid-approval"};
+        var malformedReward=reward with{Reference=new("fixture-schedule-invalid-reward","1")};
+        var malformedDef=new RoyalPublishedCollection(malformedKey.Id,malformedKey.Revision,drafts[0].Pieces,story.Key,malformedReward.Reference);
+        assert(store.Publish(malformedDef,malformedReward,Approval(malformedKey))==RoyalPublicationDecision.InsertRevision,
+            "fixture isolated definition for uncommitted invalid schedule");
+        foreach(var invalid in new[]{(Id:Guid.Empty,At:now),(Id:Guid.NewGuid(),At:now.AddDays(1))})
+        {
+            using var tx=c.BeginTransaction();
+            using(var insert=new NpgsqlCommand("""
+                INSERT INTO royal_collection_schedules_v1(collection_id,collection_revision,policy_id,policy_revision,period,
+                    approval_id,approved_at) VALUES(@id,@revision,@policy,@policyRevision,0,@approval,@at)
+                """,c,tx))
+            {
+                insert.Parameters.AddWithValue("id",malformedKey.Id);insert.Parameters.AddWithValue("revision",malformedKey.Revision);
+                insert.Parameters.AddWithValue("policy",schedulePolicy.Id);insert.Parameters.AddWithValue("policyRevision",schedulePolicy.Revision);
+                insert.Parameters.AddWithValue("approval",invalid.Id);insert.Parameters.AddWithValue("at",invalid.At);
+                insert.ExecuteNonQuery();
+            }
+            assert(PostgresRoyalSchedule.Read(c,tx,malformedKey,now)==null&&
+                PostgresRoyalSchedule.Access(c,tx,player,malformedKey,now,false)==RoyalSeasonalAccess.Unavailable,
+                "empty or future stored schedule approval fails closed");
+            tx.Rollback();
+        }
         var choices=await Task.WhenAll(Task.Run(()=>store.Select(player,0,k1)),Task.Run(()=>store.Select(player,0,k2)));
         assert(choices.Count(x=>x.Status==RoyalFocusStatus.Proposed)==1&&choices.Count(x=>x.Status==RoyalFocusStatus.StaleVersion)==1&&
             choices.Single(x=>x.Status==RoyalFocusStatus.StaleVersion).Current?.Version==1,"two devices compete on initial version and stale device receives sync");
@@ -249,6 +286,14 @@ internal static class RoyalRegistryPostgresSmoke
         assert(rewardLedger.Deliver(pending,claimEntry.Definition,claimEntry.Reward)==RoyalReconciliationStatus.Settled&&
             ownPlayer.Read(player,DateTimeOffset.UtcNow)!.Collections.Single(x=>x.CollectionId==members[0].Id&&x.Revision==members[0].Revision).ClaimStatus=="Claimed",
             "Royal read claimed only after committed inventory settlement");
+        using(var tx=c.BeginTransaction())
+        {
+            assert(PostgresRoyalSchedule.Access(c,tx,player,seasonalKey,now.AddTicks(-10),false)==RoyalSeasonalAccess.ExistingProgressOnly&&
+                PostgresRoyalSchedule.Access(c,tx,players[2],seasonalKey,now.AddTicks(-10),false)==RoyalSeasonalAccess.Unavailable,
+                "later approval cannot retroactively enable new focus even with own effective pieces");
+            tx.Rollback();
+        }
+        Console.WriteLine("PASS: S08-W07-T04 persisted approval identity and effective-time schedule access; isolated PostgreSQL only");
         var nextQuarter=quarter.EndsBefore.AddSeconds(1);
         var archive=ownPlayer.Read(player,nextQuarter)!.Collections.Single(x=>x.CollectionId==seasonalKey.Id&&x.Revision==seasonalKey.Revision);
         var peerAfter=ownPlayer.Read(players[2],nextQuarter)!.Collections.Single(x=>x.CollectionId==seasonalKey.Id&&x.Revision==seasonalKey.Revision);
