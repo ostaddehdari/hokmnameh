@@ -2,6 +2,9 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using UnityEngine.Profiling;
 using System.Threading.Tasks;
 using UnityEngine;
 
@@ -18,6 +21,38 @@ namespace Hokmnameh.Unity
             "Persian labels and layout inspected", "English labels and layout inspected",
             "Foreground resume preserves the same seat", "Reconnect preserves the same seat and turn"
         };
+
+        // A separate S06 sidecar binds to the exact v2 S13 receipt bytes;
+        // the v2 capture layout and acceptance verifier remain unchanged.
+        private static readonly string[] UiTiers = { "unclassified", "low", "mid", "high" };
+        private static readonly string[] UiChecks =
+        {
+            "Safe area and touch targets reviewed", "Screen reader reviewed",
+            "Reduced motion reviewed", "20 navigation returns reviewed"
+        };
+        [Serializable]
+        private sealed class UiObservation
+        {
+            public int width, height;
+            public float safeLeft, safeBottom, safeRight, safeTop, dpi;
+            public long allocatedBytes, reservedBytes;
+        }
+        [Serializable]
+        private sealed class UiWindow
+        {
+            public int targetFps;
+            public bool geometryStable;
+            public UiObservation start, end;
+        }
+        [Serializable]
+        private sealed class UiProfile
+        {
+            public string schemaVersion = "hokmnameh-s06-ui-profile-v1";
+            public string alias, candidateCommit, apkSha256, captureSha256, unityVersion, tier;
+            public int reportedSystemMemoryMiB;
+            public UiWindow[] windows;
+            public bool[] reviewerChecks;
+        }
 
         [Serializable]
         private sealed class Capture
@@ -45,6 +80,9 @@ namespace Hokmnameh.Unity
         private readonly QaFrameSampler sampler = new QaFrameSampler();
         private readonly bool[] reviewed = new bool[4];
         private readonly QaFrameMeasurement[] windows = new QaFrameMeasurement[2];
+        private readonly UiWindow[] uiWindows = new UiWindow[2];
+        private readonly bool[] uiReviewed = new bool[4];
+        private int uiTier;
         private string candidateCommit = "";
         private string apkSha256 = "";
         private string verifyingHash = "", verifiedHash = "";
@@ -101,7 +139,9 @@ namespace Hokmnameh.Unity
             restoreFrameRate = true;
             Application.targetFrameRate = target;
             activeTarget = target;
-            windows[target == 30 ? 0 : 1] = null;
+            int index=target == 30 ? 0 : 1;
+            windows[index] = null;
+            uiWindows[index]=new UiWindow{targetFps=target,geometryStable=true,start=ReadUiObservation()};
             if (!sampler.Begin(target,Time.realtimeSinceStartupAsDouble))
             { AbortWindow("The frame clock was unavailable."); return; }
             show = false; // Do not render the overlay during a frame sample.
@@ -126,10 +166,18 @@ namespace Hokmnameh.Unity
                 lastReachability = reachability;
             }
             if (activeTarget == 0) return;
+            int index=activeTarget==30?0:1;
+            var ui=uiWindows[index];
+            if(ui!=null&&!SameUiGeometry(ui.start))ui.geometryStable=false;
             var result=sampler.Tick(Time.realtimeSinceStartupAsDouble,!paused&&Application.isFocused,out var measured);
             if(result==QaFrameSampleStatus.Pending)return;
             if(result==QaFrameSampleStatus.Invalid){AbortWindow("The foreground measurement was interrupted.");return;}
-            windows[activeTarget==30?0:1]=measured;
+            windows[index]=measured;
+            if(ui!=null)
+            {
+                ui.end=ReadUiObservation();
+                ui.geometryStable=ui.geometryStable&&SameUiGeometry(ui.start);
+            }
             activeTarget=0;
             RestoreFrameRate();
             show=true;
@@ -139,6 +187,7 @@ namespace Hokmnameh.Unity
         private void AbortWindow(string reason)
         {
             sampler.Cancel();
+            if(activeTarget!=0)uiWindows[activeTarget==30?0:1]=null;
             activeTarget=0;
             RestoreFrameRate();
             show=true;
@@ -221,6 +270,9 @@ namespace Hokmnameh.Unity
             GUILayout.Label("Pause/resume: " + pauseCycles + "   Reachability changes: " + reachabilityChanges);
             physical = GUILayout.Toggle(physical, "Reviewed on a physical Android device");
             for (int i = 0; i < reviewed.Length; i++) reviewed[i] = GUILayout.Toggle(reviewed[i], Checks[i]);
+            GUILayout.Label("S06 UI cohort tier (reviewer classification, not automatic)");
+            uiTier=GUILayout.SelectionGrid(uiTier,UiTiers,4);
+            for(int i=0;i<uiReviewed.Length;i++)uiReviewed[i]=GUILayout.Toggle(uiReviewed[i],UiChecks[i]);
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Hide to perform the drill")) show = false;
             GUI.enabled = windows[0] != null && windows[1] != null && activeTarget == 0 && artifactCheck==null && ArtifactReady;
@@ -257,9 +309,20 @@ namespace Hokmnameh.Unity
             };
             try
             {
-                File.WriteAllText(Path.Combine(Application.persistentDataPath, "hokm-qa-" + evidence.alias + ".json"),
-                    JsonUtility.ToJson(evidence, true));
-                status = "Evidence exported to the application's local data directory.";
+                byte[] capture=Encoding.UTF8.GetBytes(JsonUtility.ToJson(evidence,true));
+                File.WriteAllBytes(Path.Combine(Application.persistentDataPath, "hokm-qa-" + evidence.alias + ".json"),capture);
+                string captureHash;
+                using(var hash=SHA256.Create())
+                    captureHash=BitConverter.ToString(hash.ComputeHash(capture)).Replace("-","").ToLowerInvariant();
+                var uiProfile=new UiProfile
+                {
+                    alias=evidence.alias,candidateCommit=evidence.candidateCommit,apkSha256=evidence.apkSha256,
+                    captureSha256=captureHash,unityVersion=evidence.unityVersion,tier=UiTiers[uiTier],
+                    reportedSystemMemoryMiB=SystemInfo.systemMemorySize,windows=uiWindows,reviewerChecks=uiReviewed
+                };
+                File.WriteAllBytes(Path.Combine(Application.persistentDataPath,"hokm-qa-ui-"+evidence.alias+".json"),
+                    Encoding.UTF8.GetBytes(JsonUtility.ToJson(uiProfile,true)));
+                status = "Local S13 receipt and S06 UI profile exported; independent review still required.";
             }
             catch (IOException)
             {
@@ -269,6 +332,29 @@ namespace Hokmnameh.Unity
             {
                 status = "Evidence storage was unavailable.";
             }
+        }
+
+        // Profiler counters describe Unity allocator pools, not GPU/PSS,
+        // Java heap or device peak memory. A zero counter means unavailable.
+        // Query them only outside measured intervals.
+        private static UiObservation ReadUiObservation()
+        {
+            var r=Screen.safeArea;
+            var dpi=Screen.dpi;
+            var result=new UiObservation{width=Screen.width,height=Screen.height,
+                safeLeft=r.xMin,safeBottom=r.yMin,safeRight=r.xMax,safeTop=r.yMax,
+                dpi=float.IsNaN(dpi)||float.IsInfinity(dpi)||dpi<0?0:dpi};
+            result.allocatedBytes=Profiler.GetTotalAllocatedMemoryLong();
+            result.reservedBytes=Profiler.GetTotalReservedMemoryLong();
+            return result;
+        }
+
+        private static bool SameUiGeometry(UiObservation initial)
+        {
+            if(initial==null)return false;
+            var r=Screen.safeArea;
+            return Screen.width==initial.width&&Screen.height==initial.height&&
+                r.xMin==initial.safeLeft&&r.yMin==initial.safeBottom&&r.xMax==initial.safeRight&&r.yMax==initial.safeTop;
         }
 
         private static bool IsHex(string value, int count)
