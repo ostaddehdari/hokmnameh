@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync,renameSync,symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -118,6 +118,58 @@ try{
     console.log('PASS: synthetic registered graph '+expected);
   }
   console.log('PASS: S06-W01-T01 full registered package metadata and embedded manifest binding; synthetic only');
+  // Use real temporary filesystem aliases, not simulated path strings.
+  // Restore a valid ordinary v1 receipt before testing each path.
+  const mb=JSON.stringify(baseManifest),lb=JSON.stringify(baseLock),r={...baseReceipt,manifestSha256:hash(mb),lockSha256:hash(lb)};
+  writeFileSync(manifestPath,mb);writeFileSync(lockPath,lb);writeFileSync(receiptPath,JSON.stringify(r));
+  const run=()=>spawnSync(process.execPath,['tools/verify-s06-package-inventory.mjs',project,receiptPath],{encoding:'utf8'});
+  if(run().status!==0)throw Error('regular package fixture unexpectedly blocked');
+  // CI Linux permits file links and directory links. Windows environments
+  // may need link creation rights; this explicit test reports that separately.
+  function alias(path,expected,type){
+    const moved=path+'.real-fixture';renameSync(path,moved);
+    try{
+      symlinkSync(moved,path,type);
+      const result=run();
+      if(result.status!==1||result.stderr.trim()!=='BLOCKED '+expected)
+        throw Error('local alias unexpectedly allowed: '+expected+' '+result.stderr);
+    }finally{rmSync(path,{force:true});renameSync(moved,path);}
+  }
+  alias(manifestPath,'manifest-file','file');
+  alias(lockPath,'lock-file','file');
+  alias(pvPath,'project-version','file');
+  alias(receiptPath,'inventory-file','file');
+  alias(pkg,'project-directory','dir');
+  alias(settings,'project-directory','dir');
+  if(run().status!==0)throw Error('ordinary paths not restored');
+  console.log('PASS: S06-W01-T01 real local metadata file and directory symlink rejection; synthetic only');
+  // Deterministically replace or change the manifest after its first read,
+  // while the verifier reads a later fixture. The preload is used only in
+  // this isolated test process; production verifier has no mutation hook.
+  const preload=join(root,'mutate-later.cjs');
+  writeFileSync(preload,`const fs=require('node:fs');
+const {syncBuiltinESMExports}=require('node:module');
+const original=fs.lstatSync;let changed=false;
+fs.lstatSync=function(path,...args){
+  if(!changed&&path===process.env.HOKM_FIXTURE_TRIGGER){
+    changed=true;
+    const target=process.env.HOKM_FIXTURE_MANIFEST;
+    if(process.env.HOKM_FIXTURE_MODE==='replace'){
+      fs.writeFileSync(target+'.new',fs.readFileSync(target));fs.renameSync(target+'.new',target);
+    }else fs.appendFileSync(target,'\\n');
+  }
+  return original.call(this,path,...args);
+};
+syncBuiltinESMExports();`);
+  for(const mode of ['replace','change']){
+    const result=spawnSync(process.execPath,['--require',preload,'tools/verify-s06-package-inventory.mjs',project,receiptPath],
+      {encoding:'utf8',env:{...process.env,HOKM_FIXTURE_TRIGGER:receiptPath,HOKM_FIXTURE_MANIFEST:manifestPath,HOKM_FIXTURE_MODE:mode}});
+    writeFileSync(manifestPath,mb);
+    if(result.status!==1||result.stderr.trim()!=='BLOCKED inputs-changed')
+      throw Error('concurrent metadata '+mode+' not blocked: '+result.stderr+' '+result.stdout);
+  }
+  if(run().status!==0)throw Error('regular inputs not restored after change fixture');
+  console.log('PASS: S06-W01-T01 full named metadata set rechecked against real file changes and same-byte replacement; synthetic only');
   rmSync(lockPath);
   const missing=spawnSync(process.execPath,['tools/verify-s06-package-inventory.mjs',project,receiptPath],{encoding:'utf8'});
   if(missing.status!==1||missing.stderr.trim()!=='BLOCKED lock-file')throw Error('missing lock not blocked');
