@@ -427,6 +427,7 @@ namespace Hokmnameh.Unity
 
         private void ResetRoomRequestsForBearerChange()
         {
+            CloseRankedPlayerStatus();
             ResetDecisionCoach();
             _roomGeneration++;
             if (_roomJoinPending) _onboarding.EndPractice();
@@ -448,6 +449,7 @@ namespace Hokmnameh.Unity
 
         private void ClearLocalRoom()
         {
+            CloseRankedPlayerStatus();
             ResetDecisionCoach();
             _roomGeneration++;
             _roomJoinPending = false;
@@ -496,6 +498,7 @@ namespace Hokmnameh.Unity
             _sessionMemory?.Reject(_baseUrl, _accountId, _token);
             _restoringIdentity = false;
             SessionRejected = true;
+            CloseRankedPlayerStatus();
             _token = _accountId = "";
             _hudRefresh.Reset();
             _onboarding.CompleteGuest(false);
@@ -892,6 +895,7 @@ namespace Hokmnameh.Unity
 
         private void BeginRoom(OnlineRoomResumePoint room, string inviteCode, bool restoring)
         {
+            CloseRankedPlayerStatus();
             ResetDecisionCoach();
             _roomGeneration++;
             _roomJoinPending = false;
@@ -1081,7 +1085,7 @@ namespace Hokmnameh.Unity
                 }
                 if (!string.IsNullOrEmpty(_token)) request.SetRequestHeader("Authorization", "Bearer " + _token);
                 bool funnel = path.StartsWith("/api/v1/beta-funnel/", StringComparison.Ordinal);
-                if (funnel || (method == "GET" && path.Contains("?afterStateVersion="))) request.redirectLimit = 0;
+                if (funnel || path.StartsWith("/api/v1/ranked/pilot/",StringComparison.Ordinal) || (method == "GET" && path.Contains("?afterStateVersion="))) request.redirectLimit = 0;
                 if (!funnel) request.SetRequestHeader("X-Hokm-Device-Id", _deviceId);
                 request.SetRequestHeader(ClientReleaseProtocol.Header, ClientReleaseProtocol.Version);
                 request.SetRequestHeader(ClientReleaseProtocol.RulesHeader, ClientReleaseProtocol.Rules);
@@ -1112,6 +1116,7 @@ namespace Hokmnameh.Unity
         public void Stop()
         {
             _stopped = true;
+            CloseRankedPlayerStatus();
             _token = _accountId = "";
             ResetAcademy();
             _hudRefresh.Reset();

@@ -1094,6 +1094,7 @@ namespace Hokmnameh.Unity
                     if (GUILayout.Button("Retry connection", GUILayout.Height(44))) _online.CreateGuest();
                 }
             }
+            if(profile != null && !_phoneReal && !_phoneDemo) DrawRankedPlayerStatus();
             DrawAcademyControls();
             if (profile != null)
             {

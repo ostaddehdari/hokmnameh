@@ -55,6 +55,9 @@
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanAddressQrMatrix.cs" Link="Ui/LanAddressQrMatrix.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanInvite.cs" Link="Ui/LanInvite.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/RankedLobbyPresentation.cs" Link="Ui/RankedLobbyPresentation.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/RankedPlayerStatusPresentation.cs" Link="Ui/RankedPlayerStatusPresentation.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/OnlineRankedPlayerStatus.cs" Link="Ui/OnlineRankedPlayerStatus.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LauncherRankedPlayerStatus.cs" Link="Ui/LauncherRankedPlayerStatus.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/RankedRehearsalSession.cs" Link="Ui/RankedRehearsalSession.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/DevPhoneEndpointGuard.cs" Link="Ui/DevPhoneEndpointGuard.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedRatingReceipt.cs" Link="Api/RankedRatingReceipt.cs" />
@@ -102,6 +105,7 @@
     <Compile Include="../../src/Hokmnameh.Api/RankedPolicyPilotEndpoints.cs" Link="Api/RankedPolicyPilotEndpoints.cs" />
     <Compile Include="../../src/Hokmnameh.Api/PostgresRankedQueueStore.cs" Link="Api/PostgresRankedQueueStore.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedQueuePilotEndpoints.cs" Link="Api/RankedQueuePilotEndpoints.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedPlayerStatusStore.cs" Link="Api/RankedPlayerStatusStore.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedDuoPilotEndpoints.cs" Link="Api/RankedDuoPilotEndpoints.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedReadyCheck.cs" Link="Api/RankedReadyCheck.cs" />
     <Compile Include="../../src/Hokmnameh.Api/PostgresRankedReadyStore.cs" Link="Api/PostgresRankedReadyStore.cs" />
