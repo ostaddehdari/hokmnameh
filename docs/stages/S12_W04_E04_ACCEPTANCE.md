@@ -7,11 +7,10 @@
 | S12-W04-T03 | Authority-only review procedure below distinguishes metadata event-chain integrity, legal replay, disclosure eligibility and incident escalation. |
 | S12-W04-T04 | Unity's renderer uses the extracted pure timeline. The fixture drives four clocks at 15/30/60/120 FPS, with and without Skip, and compares each settled seat's commitment, cursor, turn and own hand with the exact authority replay. Reconnect establishes a fresh visual baseline. |
 
-## Deferred invocation
+## Repeatable invocation
 
 From the repository root, run the opt-in C# smoke entry with `--s12-e04`
-and separately invoke `node docs/verify-e04-decision-v1.mjs`. The new acceptance
-entry was written but not executed. It creates its own local fixtures, does not
+and separately invoke `node docs/verify-e04-decision-v1.mjs`. The CI acceptance job runs both entries. It creates its own local fixtures, does not
 invoke a network service or release data, and reports named gates and aggregate
 frequency diagnostics. Existing synthetic fixture vector and authority-owned
 test material remain in process. Frequency sentinels are regression detectors,
@@ -50,3 +49,7 @@ restrict any proof reads to the approved audit role, and keep account action
 separate from statistical signals. Durable independent intake/anchor custody,
 server-side aggregation, deployed transport checks, proof retention acceptance,
 and four physical device observations are separate required release evidence.
+
+## Executable allocation reconciliation
+
+The internal E04AttemptAudit reconciler accepts three protected, bounded extracts: an independently complete allocation intake, event/replay observations, and independently held metadata anchors. Exact retry duplicates are deduplicated; conflicting duplicates reject the aggregate. Missing observations, interrupted allocations, intake faults, unresolved replay, missing/contradictory anchors and orphan receipts remain distinct. The verified closure numerator is divided by all allocated attempts when independently complete; unknown coverage or zero denominator reports no rate. This lower-bound indicator is **not** proof of fair entropy or intent and never sanctions an account. The output is aggregate-only and all interruption/evidence gaps request operator review. Operators must supply authentic independent intake and anchor custody; the reconciler does not claim production capture or certify external evidence. The E04 synthetic CI entry exercises the adversarial cases.

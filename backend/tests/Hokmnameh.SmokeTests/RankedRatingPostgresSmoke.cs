@@ -60,6 +60,13 @@ internal static class RankedRatingPostgresSmoke
             "same result ID cannot write another match");
         assert(await store.ApplyAsync(Receipt(free,Guid.NewGuid(),110,120))==RankedRatingWriteDecision.Conflict,
             "free result cannot award ranked cups");
+        var changes=accounts.Select(account=>new RankedRatingChange(account,110,120)).ToArray();
+        var wrongPolicy=RankedRatingReceipt.FromAdjudicatedMatch(second,Guid.NewGuid(),season,"unapproved-fixture-version",changes);
+        var wrongQuarter=RankedRatingReceipt.FromAdjudicatedMatch(second,Guid.NewGuid(),RankedSeasonPolicy.WindowContaining(season.EndsBefore),"synthetic-rating-fixture-v1",changes);
+        assert(await store.ApplyAsync(wrongPolicy)==RankedRatingWriteDecision.Conflict&&
+            await store.ApplyAsync(wrongQuarter)==RankedRatingWriteDecision.Conflict,
+            "ranked ladder rejects different policy version and wrong calendar quarter before writing");
+        Console.WriteLine("PASS: S07-W02-T01 ranked-only cups, exact policy version and quarter; replay and stale transitions fenced");
         await using(var check=new NpgsqlCommand("""
             SELECT count(*) FROM ranked_rating_history_v1 WHERE match_id=@match AND cups_before=100 AND cups_after=110
             """,c))

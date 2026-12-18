@@ -20,6 +20,7 @@ internal static class E04AcceptanceScenarios
 
     internal static void Run()
     {
+        E04AttemptAuditSmoke.Run();
         using var store = new FixtureStore();
         var clock = new FixtureClock();
         var seats = Enumerable.Range(1, 4).Select(seat => new Guid(seat, 0, 0, new byte[8])).ToArray();
