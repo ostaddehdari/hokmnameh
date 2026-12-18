@@ -10,7 +10,7 @@ internal static class LobbyAccountSmoke
             Visual("علی ۱۲۳")=="۱۲۳ \ufbfd\ufee0\ufecb"&&Visual("Ali علی")=="Ali \ufbfd\ufee0\ufecb",
             "legacy Persian visual shaping preserves connected glyphs, lam-alef and digit order");
         assert(Visual("علی ABC 123")=="ABC 123 \ufbfd\ufee0\ufecb"&&Visual("علی\u200cعلی")==
-            "\ufbfd\ufee0\ufecb\ufbfd\ufee0\ufecb"&&Visual("۱۲۳ / ۴۵")=="۱۲۳ / ۴۵",
+            "\ufbfd\ufee0\ufecb\ufbfd\ufee0\ufecb"&&Visual("۱۲۳ / ۴۵")=="۱۲۳ / ۴۵"&&Visual("۳۳٫۳٪")=="۳۳٫۳٪",
             "legacy Persian visual directional runs and ZWNJ");
         assert(new[]{"علی\u202e","عَلی","علی!","علی123","\u200cعلی","علی\u200dعلی","علی  تهران","<علی>","علی🙂"}
             .All(s=>!LegacyPersianVisual.TryShape(s,out _))&&LegacyPersianVisual.NeedsFont("۱۲۳")&&

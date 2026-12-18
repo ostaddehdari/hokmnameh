@@ -77,7 +77,7 @@ namespace Hokmnameh.Unity
         }
         private static bool Digit(char c)=>c>='0'&&c<='9'||c>='\u0660'&&c<='\u0669'||c>='\u06f0'&&c<='\u06f9';
         private static bool Latin(char c)=>c>='A'&&c<='Z'||c>='a'&&c<='z';
-        private static bool LeftToken(char c)=>Digit(c)||Latin(c)||"-_./:·—–✓…".IndexOf(c)>=0;
+        private static bool LeftToken(char c)=>Digit(c)||Latin(c)||"-_./:·—–✓…٪٫٬%".IndexOf(c)>=0;
         private static char LamAlef(char c,bool prior)
         {
             int glyph=c=='\u0622'?0xfef5:c=='\u0623'?0xfef7:c=='\u0625'?0xfef9:c=='\u0627'?0xfefb:0;
