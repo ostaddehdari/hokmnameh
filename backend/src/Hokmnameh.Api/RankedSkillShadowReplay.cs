@@ -28,6 +28,12 @@ internal sealed record RankedSkillShadowReport(string Policy,string PolicySha256
     int Observed,int Applied,int Held,int Excluded,double? BrierScore,
     IReadOnlyDictionary<Guid,RankedSkill> Final);
 
+internal enum RankedSkillShadowComparisonStatus { Comparable, InvalidInput, NoAppliedSamples, DifferentAppliedCohort }
+internal sealed record RankedSkillShadowComparison(RankedSkillShadowComparisonStatus Status,
+    string? ReferencePolicySha256,string? CandidatePolicySha256,string? SeedSetSha256,
+    string? ReferenceCohortSha256,string? CandidateCohortSha256,int? ReferenceApplied,int? CandidateApplied,
+    double? ReferenceBrier,double? CandidateBrier,double? DeltaCandidateMinusReference);
+
 // Only server-side audit-bound ranked adjudications and separately supplied
 // reviewed scope may enter this replay. No player JSON, cups, wallet, VIP,
 // cosmetic ownership, device fingerprint, paid features or automatic sanctions.
@@ -40,6 +46,33 @@ internal static class RankedSkillShadowReplay
     private sealed record AppliedSeat(Guid Account,int Team);
     private sealed record AppliedEvidence(Guid Match,Guid Result,string ParticipationPolicy,Guid Approval,Guid Review,
         long AuditSequence,string AuditChecksum,long StartedUtcTicks,long AdjudicatedUtcTicks,int Winner,AppliedSeat[] Seats);
+    // Compare candidates only on precisely identical, nonempty denominators.
+    // The result is a descriptive paired replay, never a deployment decision.
+    // Snapshot the shared inputs before the two runs; nested receipt/seat data
+    // must be immutable during this internal offline operation.
+    internal static RankedSkillShadowComparison Compare(RankedSkillShadowPolicy reference,RankedSkillShadowPolicy candidate,
+        IReadOnlyList<RankedSkillShadowSeed> seeds,IReadOnlyList<RankedSkillShadowObservation> observations)
+    {
+        RankedSkillShadowComparison Invalid()=>new(RankedSkillShadowComparisonStatus.InvalidInput,
+            null,null,null,null,null,null,null,null,null,null);
+        if(reference?.Valid()!=true||candidate?.Valid()!=true||seeds==null||observations==null||
+            seeds.Count>MaximumSamples*4||observations.Count>MaximumSamples)return Invalid();
+        var seedSnapshot=seeds.ToArray();
+        var observedSnapshot=observations.Select(o=>o?.Receipt?.Result?.Seats is { } seats?
+            o with{Receipt=o.Receipt with{Result=o.Receipt.Result with{Seats=seats.ToArray()}}}:o).ToArray();
+        var a=Run(reference,seedSnapshot,observedSnapshot);
+        var b=Run(candidate,seedSnapshot,observedSnapshot);
+        if(a==null||b==null||a.SeedSetSha256!=b.SeedSetSha256)return Invalid();
+        RankedSkillShadowComparison Result(RankedSkillShadowComparisonStatus status,bool scores=false)=>
+            new(status,a.PolicySha256,b.PolicySha256,a.SeedSetSha256,a.AppliedCohortSha256,b.AppliedCohortSha256,
+                a.Applied,b.Applied,scores?a.BrierScore:null,scores?b.BrierScore:null,
+                scores?b.BrierScore-a.BrierScore:null);
+        if(a.Applied!=b.Applied||a.AppliedCohortSha256!=b.AppliedCohortSha256)
+            return Result(RankedSkillShadowComparisonStatus.DifferentAppliedCohort);
+        if(a.Applied==0||a.BrierScore==null||b.BrierScore==null)
+            return Result(RankedSkillShadowComparisonStatus.NoAppliedSamples);
+        return Result(RankedSkillShadowComparisonStatus.Comparable,true);
+    }
     internal static RankedSkillShadowReport? Run(RankedSkillShadowPolicy policy,IReadOnlyList<RankedSkillShadowSeed> seeds,
         IReadOnlyList<RankedSkillShadowObservation> observations)
     {
