@@ -480,6 +480,15 @@ namespace Hokmnameh.Unity
         }
         // Only presentation resets on OS suspension. The host/server still
         // controls cards, deadlines, reconnect, and all legal commands.
+        // Focus can change without a pause (for example an OS overlay).
+        // Clear only decorative history; never alter authority/round state.
+        private void OnApplicationFocus(bool focused)
+        {
+            _matchTable.RequireFreshDealBaseline();
+            _matchTable.ClearSelection();
+            _cancelResumedCutDrag=true;
+        }
+
         private void OnApplicationPause(bool paused)
         {
             if (paused)
@@ -1504,7 +1513,7 @@ namespace Hokmnameh.Unity
             if (s == null)
             {
                 _matchTable.ClearSelection();
-                if (!authorityFresh) _matchTable.SuppressMotion();
+                if (!authorityFresh) _matchTable.RequireFreshDealBaseline();
                 if (!online || (_online?.State?.room != null && !_online.AwaitingRoomState &&
                     !HasFreshFreeLobby(_online.State.room)))
                     GUILayout.Label(online && _online.IsCutPending ? "Waiting for the cut..." :

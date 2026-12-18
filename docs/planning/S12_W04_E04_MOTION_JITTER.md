@@ -1,3 +1,5 @@
 # S12-W04-T04 authority-based motion jitter
 
 The Unity renderer uses a shared monotone clock and frame fence. Backward observation/draw clock and stale frame clear animation, wait for a fresh safe baseline, and never rewind the game. Authority loss establishes a baseline before visual motion resumes. Synthetic acceptance drives the actual public runtime timeline for four authorized seat projections at 15/30/60/120 FPS, every speed, missed frames, stale packets, Skip and reconnection; settled state is compared against exact replay. This does not measure actual GPU or four physical devices.
+
+Foreground loss now establishes the same decorative fresh-baseline fence as authority loss. Match rendering cannot advance motion while unfocused; a null stale snapshot also requests a fresh baseline rather than just clearing current cues. A retained pending cut cannot override an outstanding baseline on resume; a subsequent actual new-round cut can still animate. Four synthetic seat cases cover this regression; no change to authoritative deck, turns or legal input, and no physical FPS or focus acceptance.

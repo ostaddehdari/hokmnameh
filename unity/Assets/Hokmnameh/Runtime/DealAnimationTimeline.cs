@@ -66,8 +66,9 @@ namespace Hokmnameh.Unity
         internal void NotePendingCut()
         {
             ClearTimeline();
-            _awaitingBaseline = false;
-            _cutPendingSeen = true;
+            // The same pending cut can still be visible on reconnect or
+            // resume; it cannot cancel an outstanding baseline fence.
+            _cutPendingSeen = !_awaitingBaseline;
         }
 
         internal void SuppressMotion()

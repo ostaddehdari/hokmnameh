@@ -159,7 +159,7 @@ namespace Hokmnameh.Unity
 
             DrawDealControls(persian);
             double visualNow = Time.unscaledTimeAsDouble;
-            if (authorityFresh)
+            if (authorityFresh && Application.isFocused)
                 _deal.Observe(view.round, view.yourSeat, view.dealCursor, view.cutIndex, phase,
                     view.trick.Length != 0 || view.lastTrick.Length != 0, offlinePractice, visualNow);
             else _deal.RequireFreshBaseline();
