@@ -56,14 +56,14 @@ internal static class UiDesignSystemSmoke
 
         foreach(bool current in new[]{false,true})
         foreach(bool modal in new[]{false,true})
-        foreach(bool visible in new[]{false,true})
+        foreach(bool controlVisible in new[]{false,true})
         {
-            assert(LobbyPresentationPolicy.CanInvokeModalAction(current,modal,visible)==(current&&modal&&visible),
+            assert(LobbyPresentationPolicy.CanInvokeModalAction(current,modal,controlVisible)==(current&&modal&&controlVisible),
                 "retired social/royal modal route cannot dispatch clicks even with unchanged query");
             foreach(bool interactable in new[]{false,true})
             foreach(bool reader in new[]{false,true})
-                assert(LobbyPresentationPolicy.CanInvokeAccessibility(current,modal,visible,interactable,reader)==
-                    (current&&modal&&visible&&interactable&&reader),"native action fenced on panel lifecycle, disabled control and reader");
+                assert(LobbyPresentationPolicy.CanInvokeAccessibility(current,modal,controlVisible,interactable,reader)==
+                    (current&&modal&&controlVisible&&interactable&&reader),"native action fenced on panel lifecycle, disabled control and reader");
         }
         Console.WriteLine("PASS: S09-W01-T03 shared modal accessibility and delayed input fences, 40 boundary cases");
 
