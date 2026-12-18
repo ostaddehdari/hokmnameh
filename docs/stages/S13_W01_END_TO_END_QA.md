@@ -49,7 +49,7 @@ dotnet run --project backend/tests/Hokmnameh.SmokeTests -- --s13-qa
    after observing each behavior. Unity's reachability changes represent
    transport hints, which do not establish server reachability or successful
    reconnect by themselves.
-5. Export local JSON from each device. The capture retains aggregate frame
+5. Export local JSON from each device. Each export writes both S13 and S06 JSON files in a fresh `hokm-qa-evidence/<alias>-<random>/` directory under the app's persistent data path. Collect both from the same completed directory; never collect a `.partial` directory or mix files from different exports. Re-exporting the same alias does not replace previous evidence. If either measurement is repeated, review checkboxes, physical confirmation and tier selection reset, and must be recorded again after both windows complete. The portable local fixture verifies exact byte binding and preservation of old exports; Android storage and review flows are still untested. The capture retains aggregate frame
    timing, battery level/status at the ends of the cohort session, pause/resume
    counts, reachability-change counts and explicit reviewer statements. Battery
    percent is a coarse observation, and charging or unavailable measurements
