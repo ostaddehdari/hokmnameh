@@ -1,0 +1,3 @@
+# S10-W01-T03 local visual guard
+
+The shared pure guard requires fresh monotonic navigation observations each frame, exact safe surface and match, unblocked foreground and bounded creative lifetime. Gaps, blocking interactions, focus loss, expiry and changed scope clear the reserved non-raycast texture. No automatic resume after a gap. PostgreSQL fixture exercises the exact guard without billing or production traffic. This change does not attach a live placement source or claim trusted viewability; physical rendering, approved content and trusted runtime navigation/measurement remain release gates.
