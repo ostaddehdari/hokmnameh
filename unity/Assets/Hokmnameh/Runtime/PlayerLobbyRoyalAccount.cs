@@ -36,12 +36,14 @@ namespace Hokmnameh.Unity
         }
         private void RoyalAccountAccessible(RectTransform control,string label,AccessibilityRole role,Action action=null)
         {
-            if(_royalAccountAccessibility==null)return;
+            var hierarchy=_royalAccountAccessibility;
+            if(hierarchy==null)return;
             if(_persian&&_royalAccountFaNames.TryGetValue(label,out var translated))label=translated;
-            var node=_royalAccountAccessibility.AddNode(label,null);node.role=role;
+            var node=hierarchy.AddNode(label,null);node.role=role;
             node.frameGetter=()=>
             {
-                if(control==null||!control.gameObject.activeInHierarchy)return Rect.zero;
+                if(!ReferenceEquals(hierarchy,_royalAccountAccessibility)||_overlay!=LobbyOverlay.RoyalAccount||
+                    control==null||!control.gameObject.activeInHierarchy)return Rect.zero;
                 control.GetWorldCorners(_royalAccountCorners);
                 Vector2 min=RectTransformUtility.WorldToScreenPoint(null,_royalAccountCorners[0]);
                 Vector2 max=RectTransformUtility.WorldToScreenPoint(null,_royalAccountCorners[2]);
@@ -49,14 +51,24 @@ namespace Hokmnameh.Unity
             };
             if(action!=null)node.selected+=()=>
             {
-                if(_overlay!=LobbyOverlay.RoyalAccount||control==null||!control.gameObject.activeInHierarchy)return false;
+                bool visible=control!=null&&control.gameObject.activeInHierarchy;
+                bool enabled=visible&&control.TryGetComponent<Button>(out var button)&&button.IsInteractable();
+                if(!RoyalPanelInputPolicy.CanInvoke(ReferenceEquals(hierarchy,_royalAccountAccessibility),
+                    _overlay==LobbyOverlay.RoyalAccount,visible,enabled,
+                    AssistiveSupport.isScreenReaderEnabled&&ReferenceEquals(AssistiveSupport.activeHierarchy,hierarchy)))return false;
                 action();return true;
             };
         }
         private void UpdateRoyalAccountAccessibility()
         {
-            if(_overlay==LobbyOverlay.RoyalAccount&&_royalAccountAccessibility!=null&&AssistiveSupport.isScreenReaderEnabled&&
-                AssistiveSupport.activeHierarchy!=_royalAccountAccessibility)AssistiveSupport.activeHierarchy=_royalAccountAccessibility;
+            if(_royalAccountAccessibility==null)return;
+            bool visible=_overlay==LobbyOverlay.RoyalAccount&&_royalAccountRoot!=null&&_royalAccountRoot.gameObject.activeInHierarchy;
+            if(visible&&AssistiveSupport.isScreenReaderEnabled)
+            {
+                if(AssistiveSupport.activeHierarchy!=_royalAccountAccessibility)
+                    AssistiveSupport.activeHierarchy=_royalAccountAccessibility;
+            }
+            else if(AssistiveSupport.activeHierarchy==_royalAccountAccessibility)AssistiveSupport.activeHierarchy=null;
         }
         private void OpenRoyalShowcase()
         {

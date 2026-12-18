@@ -57,6 +57,49 @@ namespace Hokmnameh.Unity
         internal bool ValidFor(RoyalHallSample sample)=>sample?.Valid()==true&&sample.status=="Available"&&
             puzzleId==sample.puzzleId&&revision==sample.revision&&(status=="Incorrect"||status=="Solved");
     }
+    // Native accessibility callbacks can arrive after the old modal was replaced,
+    // hidden by a safe-area change, or its button disabled.
+    internal static class RoyalPanelInputPolicy
+    {
+        internal static bool CanInvoke(bool currentHierarchy, bool activeModal, bool activeControl,
+            bool interactable, bool assistiveActive) =>
+            currentHierarchy && activeModal && activeControl && interactable && assistiveActive;
+
+        internal static int VisualColumn(int logical, bool rtl) =>
+            logical >= 0 && logical < 3 ? (rtl ? 2 - logical : logical) : -1;
+
+        internal static string SlotLabel(int logical, string symbol, bool rtl)
+        {
+            if (logical < 0 || logical >= 3) return "";
+            if (!RoyalHallSample.Symbol(symbol)) symbol = "Empty";
+            if (!rtl) return "Slot " + (logical + 1) + ": " + symbol;
+            string translated = symbol == "Root" ? "ریشه" : symbol == "Wave" ? "موج" :
+                symbol == "Wind" ? "باد" : "خالی";
+            return "خانه " + LobbyAccountPresentation.DisplayNumber(logical + 1, true) + ": " + translated;
+        }
+    }
+
+    // A second finger or delayed drag-end cannot commit a different pointer's
+    // local draft. Cancel on rebuild, hide or device input interruption.
+    internal sealed class RoyalHallDragFence
+    {
+        private bool _active;
+        private int _pointer;
+        internal bool Begin(int pointer, bool primary)
+        {
+            if (_active || !primary) return false;
+            _active = true; _pointer = pointer; return true;
+        }
+        internal bool Owns(int pointer) => _active && pointer == _pointer;
+        internal bool End(int pointer, bool inside)
+        {
+            if (!Owns(pointer)) return false;
+            _active = false;
+            return inside;
+        }
+        internal void Cancel() => _active = false;
+    }
+
     // No answer or reward logic. A drag and a tap feed the same bounded input.
     internal sealed class RoyalHallSequence
     {
