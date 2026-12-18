@@ -37,6 +37,9 @@ can produce a signed QA APK or AAB; production must produce an AAB with no
 development, debugging or profiling options. Inspect the actual output and
 signing certificate independently; this check is not a signature verification. Per-device, security, stability and recovery evidence is
 reviewed using the [signed release evidence contract](../qa/S12_RELEASE_EVIDENCE.md).
+An APK-only check is staging QA only. Distribution of an AAB requires the
+reviewer-signed binding of that exact AAB to its exact tested derived APK,
+`CANDIDATE_PAIR_EVIDENCE_ACCEPTED` and the separate release authorization.
 
 No preflight execution, Unity test, signing operation, artifact generation or
 distribution was performed in this work.

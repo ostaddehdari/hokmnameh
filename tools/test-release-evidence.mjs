@@ -48,11 +48,42 @@ function check(value,expected,wrong=false,commit=candidate,artifact=data){
   assert.equal(r.status===0,expected==='EVIDENCE_ACCEPTED');
   assert.equal(r.status===0?out.status:out.reason,expected);
   if(expected==='EVIDENCE_ACCEPTED'){
+    assert.equal(out.scope,'staging-apk-only');
     assert.equal(out.observedRecoveryElapsedSeconds,40);
     assert.equal(out.usableBeforeUtc,new Date(Math.min(Date.parse(policy.validUntil),Date.parse(evidence.android.signedAt)+policy.maxEvidenceAgeHours*3600000)).toISOString());
   }
   // No raw signature, key, synthetic policy or fixture artifact contents printed.
   console.log('PASS: synthetic release evidence gate '+expected);
+}
+const bundleData=Buffer.from('Synthetic bundle digest fixture; not an AAB.');
+const binding={schemaVersion:'hokmnameh-release-bundle-binding-v1',candidateCommit:candidate,
+  policySha256:sha(policyBytes),evidenceSha256:sha(Buffer.from(JSON.stringify(evidence))),
+  apkSha256:artifactHash,aabSha256:sha(bundleData),applicationId:evidence.android.applicationId,
+  versionCode:evidence.android.versionCode,versionName:evidence.android.versionName,
+  targetApi:evidence.android.targetApi,unityEditor:evidence.android.unityEditor,reviewedAt:at(-1),
+  bundleSignatureVerified:true,installedApkDerivedFromBundle:true,approvedEndpointBindingVerified:true,
+  sourceMatchVerified:true,bindingReceiptSha256:receipt('bundle-binding')};
+function checkPair(value,expected,{wrong=false,bundle=bundleData,evidenceValue=evidence}={}){
+  writeEvidence(evidenceValue);
+  writeFileSync(file('fixture.apk'),data);
+  writeFileSync(file('fixture.aab'),bundle);
+  const bytes=Buffer.from(typeof value==='string'?value:JSON.stringify(value));
+  writeFileSync(file('binding.json'),bytes);
+  writeFileSync(file('binding.sig'),sign(null,bytes,(wrong?policyKey:reviewKey).privateKey));
+  const r=spawnSync(process.execPath,['tools/verify-release-evidence.mjs',candidate,file('policy.json'),file('policy.sig'),
+    file('trust.pem'),file('evidence.json'),file('evidence.sig'),file('fixture.apk'),file('fixture.aab'),file('binding.json'),file('binding.sig')],
+    {encoding:'utf8',timeout:10000});
+  const out=JSON.parse((r.status===0?r.stdout:r.stderr).trim());
+  assert.equal(r.status===0,expected==='CANDIDATE_PAIR_EVIDENCE_ACCEPTED');
+  assert.equal(r.status===0?out.status:out.reason,expected);
+  if(r.status===0){
+    assert.equal(out.scope,'exact-aab-with-tested-derived-apk');
+    assert.equal(out.aabSha256,sha(bundle));
+    assert.equal(out.apkSha256,artifactHash);
+    assert.equal(out.bindingSha256,sha(bytes));
+    assert.equal(out.usableBeforeUtc,new Date(Math.min(Date.parse(policy.validUntil),Date.parse(evidence.android.signedAt)+policy.maxEvidenceAgeHours*3600000)).toISOString());
+  }
+  console.log('PASS: synthetic release bundle binding '+expected);
 }
 try{
   writeFileSync(file('policy.json'),policyBytes);
@@ -80,6 +111,23 @@ try{
   check({...evidence,recovery:{...evidence.recovery,restoreReceiptSha256:evidence.security.receiptSha256}},'evidence_receipt_reused');
   check({...evidence,recovery:{...evidence.recovery,rollbackReceiptSha256:evidence.recovery.restoreReceiptSha256}},'evidence_receipt_reused');
   console.log('PASS: S12-W03-T03 cross-category receipt identity fence; synthetic only');
+  checkPair(binding,'CANDIDATE_PAIR_EVIDENCE_ACCEPTED');
+  checkPair(binding,'bundle_binding_signature',{wrong:true});
+  checkPair(binding,'bundle_binding_scope',{bundle:Buffer.from('different bundle')});
+  checkPair({...binding,apkSha256:receipt('wrong')},'bundle_binding_scope');
+  checkPair({...binding,aabSha256:artifactHash},'bundle_binding_scope',{bundle:data});
+  checkPair({...binding,versionCode:2},'bundle_binding_scope');
+  checkPair({...binding,installedApkDerivedFromBundle:false},'bundle_binding_acceptance');
+  checkPair({...binding,approvedEndpointBindingVerified:false},'bundle_binding_acceptance');
+  checkPair({...binding,bundleSignatureVerified:false},'bundle_binding_acceptance');
+  checkPair({...binding,sourceMatchVerified:false},'bundle_binding_acceptance');
+  checkPair({...binding,reviewedAt:at(600)},'bundle_binding_time');
+  checkPair({...binding,reviewedAt:at(-6)},'bundle_binding_time');
+  checkPair({...binding,bindingReceiptSha256:evidence.devices[0].receiptSha256},'bundle_binding_receipt_reused');
+  checkPair({...binding,bindingReceiptSha256:evidence.recovery.backupSha256},'bundle_binding_receipt_reused');
+  checkPair(binding,'bundle_binding_scope',{evidenceValue:{...evidence,issuedAt:at(-4)}});
+  checkPair(JSON.stringify(binding).replace('"versionCode":1','"versionCode":2,"versionCode":1'),'bundle_binding_duplicate_json_key');
+  console.log('PASS: S12-W03-T03 exact AAB and tested derived APK signed release gate; synthetic only');
   const ambiguousPolicy=Buffer.from(JSON.stringify(policy).replace('"minSessions":100','"minSessions":1,"minSessions":100'));
   writeFileSync(file('policy.json'),ambiguousPolicy);writeFileSync(file('policy.sig'),sign(null,ambiguousPolicy,policyKey.privateKey));
   check({...evidence,policySha256:sha(ambiguousPolicy)},'policy_duplicate_json_key');

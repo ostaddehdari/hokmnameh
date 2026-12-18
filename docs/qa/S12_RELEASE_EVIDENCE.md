@@ -56,7 +56,36 @@ receipt for a different acceptance category, even if correctly signed. This
 checks receipt identity only, not truthfulness or reviewer independence.
 It does not unpack APK signatures or independently verify the underlying test
 receipts. Device aliases exclude serial numbers, accounts and fingerprints.
-Only one signed APK is accepted for the candidate and device cohort.
+Only one signed APK is accepted for the candidate and device cohort. An APK-only pass is scoped to staging QA; it is not sufficient for production or Closed Beta distribution of an AAB.
+
+### Exact production bundle binding envelope
+
+For distribution of an AAB, a second document signed by the authorized reviewer
+must bind the exact AAB bytes to the exact tested installable APK bytes and the
+reviewed evidence document. The permitted JSON fields are:
+
+| Field | Required value |
+|---|---|
+| `schemaVersion` | `hokmnameh-release-bundle-binding-v1` |
+| `candidateCommit`, `policySha256`, `evidenceSha256` | Exact candidate commit, policy byte digest and reviewed evidence byte digest |
+| `apkSha256`, `aabSha256` | Exact separate artifact digests, unequal |
+| `applicationId`, `versionCode`, `versionName`, `targetApi`, `unityEditor` | Same values as the signed Android evidence |
+| `reviewedAt` | UTC, at or after evidence issuance but not in the future, within current policy and freshness limits |
+| `bundleSignatureVerified`, `installedApkDerivedFromBundle`, `approvedEndpointBindingVerified`, `sourceMatchVerified` | All true, following independent inspection |
+| `bindingReceiptSha256` | Distinct receipt digest describing bundle inspection, derivation, exact installed bytes, approved endpoint binding and source verification |
+
+The four-device cohort and crash measurement must cover the tested APK
+actually derived from the pinned AAB under the distribution signing process.
+The reviewer independently checks AAB and installed APK signatures and
+derivation (e.g. using approved bundletool/installation artifacts), and verifies
+the exact candidate source, version and endpoint. A separately compiled staging
+APK with a different endpoint cannot substitute for the production candidate.
+Where the exact derived installable artifact cannot be tested in a controlled,
+nonpublic acceptance environment, distribution stays blocked. Do not change
+endpoint binding or substitute synthetic receipts to pass. The verifier checks
+signed assertions and file digests, not actual bundle structure, Play signing,
+receipt truthfulness, or the independence of a reviewer. It does not contact a
+store, sign a package, or approve deployment.
 
 ## Operator invocation
 
@@ -70,9 +99,35 @@ node tools/verify-release-evidence.mjs "$CANDIDATE_SHA" \
   /secure/release/evidence.json /secure/release/evidence.sig /secure/build/hokmnameh.apk
 ```
 
-Exit 0 produces a redacted `EVIDENCE_ACCEPTED` receipt with policy, evidence,
-commit, and artifact digests, observed failure-to-restored elapsed seconds, and a conservative `usableBeforeUtc` derived from the shortest remaining validity. Nonzero produces `BLOCKED` with a fixed reason.
-Use the receipt only for that exact pinned release artifact before its policy
-and evidence expire. A verified envelope still leaves actual deployment
-authorization to the existing release process. No approved policy, signed APK,
-device matrix, crash result, or test run was created by this work.
+Exit 0 in the seven-argument mode produces `EVIDENCE_ACCEPTED` with
+`scope: staging-apk-only`. It must not be accepted by a release approver
+as evidence for a distribution AAB.
+
+For the distribution candidate, the release approver must require the full
+ten-argument invocation and verify `status: CANDIDATE_PAIR_EVIDENCE_ACCEPTED`
+and `scope: exact-aab-with-tested-derived-apk`:
+
+```sh
+node tools/verify-release-evidence.mjs "$CANDIDATE_SHA" \
+  /secure/release/policy.json /secure/release/policy.sig /secure/trust/policy-public.pem \
+  /secure/release/evidence.json /secure/release/evidence.sig /secure/build/tested-derived.apk \
+  /secure/build/hokmnameh.aab /secure/release/binding.json /secure/release/binding.sig
+```
+
+Both modes return redacted policy, evidence, commit and APK digests, elapsed
+failure-to-restore seconds and a conservative `usableBeforeUtc`; the pair mode
+also returns the AAB and binding digests. Nonzero produces `BLOCKED` with a fixed
+reason. Pin the exact candidate, policy, evidence and artifact digests before
+distribution and reject expired evidence. Require a separate deployment and
+publication authorization. No real approved policy, signed APK/AAB, independent
+review, device matrix or crash measurement was created by this work.
+
+## Acceptance definition versus execution
+
+S12-W03-T03 defines the mandatory crash, four-device, Android and security
+release conditions, plus recovery and exact artifact identity. The signed
+policy provides controlled thresholds; the verifier fails closed on missing or
+unacceptable input. CI uses ephemeral keys and synthetic bytes solely to test
+the contract. Real approved policy, actual Android artifacts, four-device
+results, measured stability and independent release authorization remain
+S13-W01 and S13-W02 acceptance work, not passed by synthetic CI.
