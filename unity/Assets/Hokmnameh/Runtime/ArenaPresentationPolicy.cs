@@ -56,7 +56,10 @@ namespace Hokmnameh.Unity
         {
             if(now<clock||now<0){active=null;until=0;return false;}
             clock=now;
-            return effects&&!reducedMotion&&currentRevision==revision&&now<until&&active.HasValue&&
+            // Once hidden by a preference or expiry, this receipt must not
+            // reappear if effects are enabled again on the same revision.
+            if(!effects||reducedMotion||now>=until){active=null;until=0;return false;}
+            return currentRevision==revision&&active.HasValue&&
                 action is ArenaActionReceipt receipt&&!receipt.IsTimeout&&receipt.Revision==revision&&receipt.Kind==active.Value;
         }
     }
