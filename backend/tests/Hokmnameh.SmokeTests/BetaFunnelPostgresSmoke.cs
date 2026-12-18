@@ -57,6 +57,46 @@ internal static class BetaFunnelPostgresSmoke
         await store.RecordAsync(a,"hand-finished",ct);
         assert(!await store.HasAsync(a,ct) && await Count(a)==0 && await Count(b)==2,"withdrawal cascades and denies later collection without affecting other subject");
         await store.SetAsync(b,false,ct);
+        // Real disposable PG cohort; no real user or raw identifiers in the
+        // output. A failure marker followed by a success is not an unresolved
+        // connection loss, and pre-cohort events must never inflate completion.
+        var subjects=Enumerable.Range(0,40).Select(_=>store.Subject(Guid.NewGuid())).ToArray();
+        var empty=await store.PrioritySummaryAsync(ct);
+        assert(empty.Available&&empty.Priorities.All(x=>x.Status=="insufficient-cohort"&&x.Eligible==null),"small cohort gaps suppressed");
+        for(int i=0;i<subjects.Length;i++)
+        {
+            var subject=subjects[i];await store.SetAsync(subject,true,ct);
+            var steps=new List<string>{"session-start"};
+            if(i<30)steps.Add("tutorial-finished");
+            if(i<32)steps.Add("connect-attempt");
+            if(i<25)steps.Add("connect-ok");
+            if(i>=18&&i<32)steps.Add("connect-failed");
+            if(i<12)steps.Add("hand-finished");
+            using(var insert=new NpgsqlCommand("""
+                INSERT INTO development_beta_funnel_days_v1(subject,observed_day,step)
+                SELECT @s,(now() AT TIME ZONE 'UTC')::date-10,step FROM unnest(@steps) AS t(step)
+                """,db))
+            {insert.Parameters.AddWithValue("s",subject);insert.Parameters.AddWithValue("steps",steps.ToArray());await insert.ExecuteNonQueryAsync(ct);}
+            foreach(int gap in new[]{1,7})
+                if(i<(gap==1?16:8))
+                {
+                    using var insert=new NpgsqlCommand("""
+                        INSERT INTO development_beta_funnel_days_v1(subject,observed_day,step)
+                        VALUES(@s,(now() AT TIME ZONE 'UTC')::date-10+@gap,'session-start')
+                        """,db);
+                    insert.Parameters.AddWithValue("s",subject);insert.Parameters.AddWithValue("gap",gap);await insert.ExecuteNonQueryAsync(ct);
+                }
+        }
+        var priorities=await store.PrioritySummaryAsync(ct);
+        var metrics=priorities.Priorities.ToDictionary(x=>x.Metric);
+        assert(priorities.Available&&priorities.Priorities[0].Metric=="day7-return"&&
+            metrics["day7-return"] is {Eligible:40,Missing:32}&&metrics["day1-return"] is {Eligible:40,Missing:24}&&
+            metrics["tutorial-onboarding"] is {Eligible:40,Missing:10}&&metrics["connection-recovery"] is {Eligible:32,Missing:7}&&
+            metrics["hand-completion"] is {Eligible:25,Missing:13}&&metrics.Values.All(x=>x.Lower95<=x.GapRate&&x.GapRate<=x.Upper95),
+            "actual consented closed-UTC aggregate ranks diagnostic gaps without counting recovered connection failures twice");
+        foreach(var subject in subjects)await store.SetAsync(subject,false,ct);
+        assert((await store.PrioritySummaryAsync(ct)).Priorities.All(x=>x.Eligible==null),"consent withdrawal removes diagnostics");
+        Console.WriteLine("PASS: S13-W03-T02 real isolated PG 40 synthetic subjects, intersection-safe retention and connection gaps, low-denominator suppression, ranked priorities and erasure");
         await OperatorFunnelHttpSmoke.FunnelAsync(database,assert);
         Console.WriteLine("PASS: Beta funnel PostgreSQL consent, deduplication, mature cohorts, retention and erasure");
     }
