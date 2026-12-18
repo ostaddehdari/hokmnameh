@@ -156,6 +156,15 @@ internal sealed class RankedSettlementCoordinator(string connectionString)
             if(!await r.ReadAsync(ct))return true; // historical synthetic receipts only
             candidate=r.GetGuid(0);reservation=r.GetGuid(1);
         }
+        int expectedTickets;
+        await using(var count=new NpgsqlCommand("""
+            SELECT count(DISTINCT queue_ticket_id) FROM ranked_session_allocation_seats_v1 WHERE candidate_id=@c
+            """,c,tx))
+        {
+            count.Parameters.AddWithValue("c",candidate);
+            if(await count.ExecuteScalarAsync(ct) is not long n||n is <2 or >4)return false;
+            expectedTickets=(int)n;
+        }
         await using(var update=new NpgsqlCommand("""
             UPDATE ranked_queue_tickets_v1 t SET state='completed'
             WHERE t.state='reserved' AND t.reservation_id=@r
@@ -163,7 +172,7 @@ internal sealed class RankedSettlementCoordinator(string connectionString)
             """,c,tx))
         {
             update.Parameters.AddWithValue("r",reservation);update.Parameters.AddWithValue("c",candidate);
-            var n=await update.ExecuteNonQueryAsync(ct);if(n is <2 or >4)return false;
+            if(await update.ExecuteNonQueryAsync(ct)!=expectedTickets)return false;
         }
         await using(var drop=new NpgsqlCommand("""
             DELETE FROM ranked_queue_claims_v1 q USING ranked_session_allocation_seats_v1 s
