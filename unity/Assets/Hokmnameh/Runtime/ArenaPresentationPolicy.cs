@@ -8,7 +8,8 @@ namespace Hokmnameh.Unity
         // staging Android candidates only. No public/production Arena route.
         internal static bool CanOpenLocalLesson(bool editor,bool androidDevelopment,bool diagnostics,bool staging)=>
             editor||(androidDevelopment&&diagnostics&&staging);
-        internal static bool CanInteractLocalLesson(bool eligible,bool foreground)=>eligible&&foreground;
+        internal static bool CanInteractLocalLesson(bool eligible,bool foreground,bool interactiveViewport)=>
+            eligible&&foreground&&interactiveViewport;
         internal static bool Has(ArenaSeatSnapshot view,ArenaActionKind kind) =>
             view!=null&&view.Phase!=ArenaPhase.Finished&&view.RemainingMs>0&&Array.IndexOf(view.AvailableActions,kind)>=0;
         internal static bool CanConfirm(ArenaSeatSnapshot view,int expectedSeat,int revision,ArenaActionKind kind,int value) =>

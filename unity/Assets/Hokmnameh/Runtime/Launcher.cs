@@ -531,6 +531,9 @@ namespace Hokmnameh.Unity
                 _matchTable.ClearSelection();
                 // Do not deliver a stale IMGUI press after a transient viewport.
                 GUIUtility.hotControl = 0;
+#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
+                _arenaEditor.SuspendForUnavailableViewport();
+#endif
                 return;
             }
 
