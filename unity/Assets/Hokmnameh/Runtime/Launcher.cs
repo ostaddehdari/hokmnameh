@@ -585,6 +585,8 @@ namespace Hokmnameh.Unity
                         LanLine("verifying-seat", "Confirming your private seat…", _body, atlas: _lanJoinFa);
                     else
                         LanLine("reaching-host", "Connecting to the host…", _body, atlas: _lanJoinFa);
+                    if (guest.AwaitingHost)
+                        LanLine("sync", "Synchronizing your seat. Moves are paused.", _body, atlas: _onlineConnectionFa);
                 }
                 if (_mode == Mode.Host)
                 {
@@ -625,8 +627,11 @@ namespace Hokmnameh.Unity
                 }
                 bool onlineCut = _mode == Mode.Online && _online?.IsCutPending == true;
                 if (cutSeat < 0 && !onlineCut) _cutView.CancelDrag();
-                if (cutSeat >= 0 || (onlineCut && _online?.AwaitingRoomState == false))
+                bool lanHostFresh = _mode != Mode.Client || _client?.HasFreshAuthority == true;
+                if ((cutSeat >= 0 && lanHostFresh) || (onlineCut && _online?.AwaitingRoomState == false))
                     _matchTable.NotePendingCut();
+                else if (cutSeat >= 0 && !lanHostFresh)
+                { _cutView.CancelDrag(); _matchTable.RequireFreshDealBaseline(); }
                 else if (onlineCut || _client?.SessionEnded == true)
                     _matchTable.SuppressMotion();
                 bool onlineTableFirst = _mode == Mode.Online && !onlineCut && snapshot != null &&
@@ -1486,7 +1491,8 @@ namespace Hokmnameh.Unity
         private void DrawGame(GameSnapshot s, SafeAreaFrame frame)
         {
             bool online = _mode == Mode.Online;
-            bool authorityFresh = !online || _online?.AwaitingRoomState == false;
+            bool authorityFresh = online ? _online?.AwaitingRoomState == false :
+                _mode != Mode.Client || _client?.HasFreshAuthority == true;
             if (online && s != null) DrawOnlineLinkStatus();
             if (s == null)
             {
