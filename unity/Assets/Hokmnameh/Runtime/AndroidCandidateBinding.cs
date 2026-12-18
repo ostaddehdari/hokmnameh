@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 namespace Hokmnameh.Unity
 {
     // Public nonsecret metadata. Only the selected endpoint is bundled; no
@@ -50,4 +51,23 @@ namespace Hokmnameh.Unity
         internal bool Allows(string endpoint)=>Valid()&&TryEndpoint(endpoint,out var normalized)&&normalized==api;
     }
 #pragma warning restore CS0649, CS8618, CS8632
+
+    // Pure guard for the selected build profile; only booleans and the
+    // output extension cross into this helper. No key material or paths.
+    public static class AndroidCandidateBuildPolicy
+    {
+        public static IReadOnlyList<string> Blockers(string channel,bool bundle,string outputExtension,
+            bool diagnosticBuild,bool customSigning,bool keyStoreMatches,bool aliasMatches,bool signingInputsMatch)
+        {
+            var blockers=new List<string>();
+            if(channel!="staging"&&channel!="production")blockers.Add("candidate-build-channel");
+            if(!string.Equals(outputExtension,bundle?".aab":".apk",StringComparison.OrdinalIgnoreCase))
+                blockers.Add("candidate-output-format-mismatch");
+            if(channel=="production"&&!bundle)blockers.Add("production-candidate-requires-aab");
+            if(channel=="production"&&diagnosticBuild)blockers.Add("production-candidate-diagnostics-enabled");
+            if(!customSigning)blockers.Add("candidate-debug-signing");
+            if(!keyStoreMatches||!aliasMatches||!signingInputsMatch)blockers.Add("candidate-signing-profile-mismatch");
+            return blockers.AsReadOnly();
+        }
+    }
 }

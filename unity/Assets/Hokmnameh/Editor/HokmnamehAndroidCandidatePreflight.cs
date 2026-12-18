@@ -50,6 +50,34 @@ public static class HokmnamehAndroidCandidatePreflight
 
     private static string Read(string name) => Environment.GetEnvironmentVariable(Prefix + name) ?? "";
 
+    // Check the configured signing settings in memory at build time, not
+    // only the environment preflight. Never log values or write settings.
+    internal static IReadOnlyList<string> InspectBuildProfile(BuildReport report, AndroidCandidateBinding expected)
+    {
+        bool matchingKeystore=false;
+        try
+        {
+            string configured=PlayerSettings.Android.keystoreName ?? "";
+            string required=Read("KEYSTORE_PATH");
+            var comparison=Path.DirectorySeparatorChar=='\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            matchingKeystore=IsReadableOutsideGit(configured)&&IsReadableOutsideGit(required)&&
+                string.Equals(Path.GetFullPath(configured),Path.GetFullPath(required),comparison);
+        }
+        catch(Exception error) when(error is IOException||error is ArgumentException||
+            error is UnauthorizedAccessException||error is NotSupportedException||error is SecurityException) { }
+        bool aliasMatches=!string.IsNullOrWhiteSpace(Read("KEY_ALIAS"))&&
+            string.Equals(PlayerSettings.Android.keyaliasName,Read("KEY_ALIAS"),StringComparison.Ordinal);
+        bool signingInputsMatch=!string.IsNullOrWhiteSpace(Read("KEYSTORE_PASSWORD"))&&
+            !string.IsNullOrWhiteSpace(Read("KEY_PASSWORD"))&&
+            string.Equals(PlayerSettings.Android.keystorePass,Read("KEYSTORE_PASSWORD"),StringComparison.Ordinal)&&
+            string.Equals(PlayerSettings.Android.keyaliasPass,Read("KEY_PASSWORD"),StringComparison.Ordinal);
+        var diagnostic=(report.summary.options&(BuildOptions.Development|BuildOptions.AllowDebugging|
+            BuildOptions.ConnectWithProfiler|BuildOptions.EnableDeepProfilingSupport|BuildOptions.ConnectToHost|BuildOptions.EnableCodeCoverage))!=0;
+        return AndroidCandidateBuildPolicy.Blockers(expected?.channel,EditorUserBuildSettings.buildAppBundle,
+            Path.GetExtension(report.summary.outputPath ?? ""),diagnostic,PlayerSettings.Android.useCustomKeystore,
+            matchingKeystore,aliasMatches,signingInputsMatch);
+    }
+
     internal static bool TryBinding(out AndroidCandidateBinding binding) =>
         AndroidCandidateBinding.TryCreate(Read("CHANNEL"),Read("STAGING_API"),Read("PRODUCTION_API"),
             Read("CANDIDATE_API"),Read("CANDIDATE_COMMIT"),out binding);
@@ -160,6 +188,7 @@ public sealed class HokmnamehAndroidBindingBuildGuard : IPreprocessBuildWithRepo
             catch(ArgumentException){}
         }
         if(!exact)blockers.Add("candidate-binding-mismatch");
+        blockers.AddRange(HokmnamehAndroidCandidatePreflight.InspectBuildProfile(report,expected));
         if(blockers.Count>0)throw new BuildFailedException("Hokmnameh Android candidate blocked: "+string.Join(", ",blockers));
     }
 }
