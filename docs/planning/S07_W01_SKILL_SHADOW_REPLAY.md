@@ -3,3 +3,18 @@
 A deliberately inactive candidate model takes only timestamped independent skill mean/uncertainty seeds and final ranked audit-bound outcomes, plus independent review clearance. No cups, wallet, premium membership, purchase, cosmetic, identity fingerprint or client signal enters the calculation. The persisted terminal reader does not accept legacy missing adjudications. The versioned update parameters are explicit, with no default/active policy. Team's mean change is bounded by the configured step times observed minus predicted outcome; uncertainty retention/floor are provisional candidate parameters. The prediction model is the existing RankedSkillQuality. Replay is deterministic and atomic over each four-player observation, rejects duplicate match/result/review receipts, holds unreviewed, excludes bot/leave/invalid/overlap/missing, and reports exact observed/applied/held/excluded denominators with Brier score only when applied. An unexpected outcome under the configured envelope is not a smurf/collusion finding; existing repeated-opposition/concentrated-wins integrity review remains separate.
 
 The synthetic replay cases exercise symmetry, correctness, invalid parameters, sequencing, duplicate replay and review; the real isolated PostgreSQL terminal fixture reads its stored verified result and excludes actual bot takeover. No ratings or player data are mutated. This is a shadow test mechanism, NOT approved/calibrated production MMR, an official skill writer or evidence of real model accuracy. Real independent review/seed intake, calibration on actual approved ranked outcomes, reviewed parameters and a production activation decision are still required.
+
+## Follow-up chronology / independence fence
+
+Replay now tracks each structurally valid terminal receipt's conservative
+start-to-adjudication interval separately from the last applied rating. A held
+review, ineligible participation or overlapping sample cannot create a gap
+through which a later overlapping cleared match updates skill. The latest
+observed end is retained for each account; an exact touching boundary and a
+completely disjoint four-player cohort remain eligible. This is a conservative
+engineering input-quality exclusion, not proof of actual match overlap or
+misconduct and not a sanction. It does not choose a product policy or write MMR.
+The batch also rejects any evidence ID reused as both outcome approval and
+independent review, even across different matches. Synthetic cases validate
+held/bot/overlap, exact boundary, disjoint cohorts and collision rejection;
+actual independently cleared seeds/outcomes and calibration remain open.
