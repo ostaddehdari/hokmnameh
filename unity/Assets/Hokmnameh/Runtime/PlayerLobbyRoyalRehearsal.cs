@@ -133,7 +133,7 @@ namespace Hokmnameh.Unity
         private bool RoyalComplete(int slot) => _royalOwned[slot] == RoyalPieceCount;
         private bool RoyalAvailable(int slot) => slot != 3 || RoyalComplete(0);
         private bool RoyalPuzzleAvailable => RoyalComplete(0) && RoyalComplete(1) && RoyalComplete(2) && RoyalComplete(3);
-        private static bool RoyalReducedMotion => PlayerPrefs.GetInt("Hokmnameh.DealMotion", 2) == 0;
+        private static bool RoyalReducedMotion => DealAnimationTimeline.NormalizeSpeed(PlayerPrefs.GetInt("Hokmnameh.DealMotion", 2)) == 0;
 
         private void ShowRoyalPage(RoyalPage page)
         {

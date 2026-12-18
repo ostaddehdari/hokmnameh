@@ -27,6 +27,9 @@ namespace Hokmnameh.Unity
         private static readonly float[] CutSeconds = { 0f, .14f, .28f, .42f };
         private static readonly float[] ShuffleSeconds = { 0f, .18f, .34f, .52f };
         internal static int SpeedCount => Seconds.Length;
+        // All four UI modes share this exclusive range. Unknown persisted
+        // preferences reduce motion rather than clamp to the fastest/longest mode.
+        internal static int NormalizeSpeed(int value)=>value>=0&&value<SpeedCount?value:0;
 
         private double _shuffleStart, _shuffleEnd, _cutStart, _cutEnd;
         private bool _cutPendingSeen, _awaitingBaseline;
@@ -89,6 +92,8 @@ namespace Hokmnameh.Unity
             if (!AcceptClock(now) || frame<0 || frame<_lastFrame)
             {RequireFreshBaseline();return;}
             _lastFrame=frame;
+            speed=NormalizeSpeed(speed);
+            if(speed==0)SuppressMotion();
             // A pending marker can survive a waiting projection. It is consumed
             // only by a usable public deal snapshot.
             if (phase == GamePhase.Waiting)

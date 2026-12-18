@@ -48,7 +48,7 @@ namespace Hokmnameh.Unity
         // invalid preferences or clock anomalies. No gameplay authority here.
         public static float MotionPreviewFraction(int preference, double elapsed, double duration)
         {
-            if ((preference != 1 && preference != 2) ||
+            if (DealAnimationTimeline.NormalizeSpeed(preference)==0 ||
                 double.IsNaN(elapsed) || double.IsInfinity(elapsed) || elapsed < 0 ||
                 double.IsNaN(duration) || double.IsInfinity(duration) || duration <= 0) return 1f;
             return elapsed >= duration ? 1f : (float)(elapsed / duration);

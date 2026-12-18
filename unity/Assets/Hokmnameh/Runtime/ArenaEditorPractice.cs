@@ -34,7 +34,7 @@ namespace Hokmnameh.Unity
 
         private static long NowMs => (long)(Time.realtimeSinceStartupAsDouble * 1000);
         private static bool EffectsEnabled => PlayerPrefs.GetInt(EffectsPreference, 1) == 1;
-        private static bool ReducedMotion => PlayerPrefs.GetInt(SharedMotionPreference, 2) == 0;
+        private static bool ReducedMotion => DealAnimationTimeline.NormalizeSpeed(PlayerPrefs.GetInt(SharedMotionPreference, 2)) == 0;
 
         internal void Open()
         {
