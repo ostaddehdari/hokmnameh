@@ -1,6 +1,5 @@
 using System;
 using System.Collections;
-using System.Globalization;
 using System.Text;
 using Hokmnameh.Core;
 using UnityEngine;
@@ -8,133 +7,6 @@ using UnityEngine.Networking;
 
 namespace Hokmnameh.Unity
 {
-    [Serializable] internal sealed class CoachEstimate
-    {
-        public double estimate, lower, upper;
-
-        internal bool IsProbability() => lower >= 0 && lower <= estimate && estimate <= upper && upper <= 1;
-    }
-
-    [Serializable] internal sealed class CoachOption
-    {
-        public int ordinal;
-        public bool chosen, best;
-        public CoachEstimate winRate;
-    }
-
-    [Serializable] internal sealed class CoachChoice
-    {
-        public int selectedValue, modelBestValue, tip;
-    }
-
-    [Serializable] internal sealed class CoachQuality
-    {
-        public long beforeSequence;
-        public int round, kind, horizon, samples;
-        public string model;
-        public CoachEstimate headroom;
-        public CoachOption[] options;
-        public CoachChoice coach;
-
-        internal bool IsValidFor(CoachDecision row, bool expectsLabels)
-        {
-            if (beforeSequence != row.beforeSequence || round != row.round || kind != row.kind ||
-                horizon != (row.IsTrump ? 1 : 0) || samples != row.samples || model != row.model ||
-                headroom == null || !headroom.IsProbability() ||
-                Math.Abs(headroom.estimate - (row.bestEstimate - row.chosenEstimate)) > 1e-9 ||
-                options == null || options.Length is < 1 or > 13 || (row.IsTrump && options.Length != 4))
-                return false;
-
-            int selected = -1, best = -1;
-            for (int i = 0; i < options.Length; i++)
-            {
-                var option = options[i];
-                if (option == null || option.ordinal != i || option.winRate == null ||
-                    !option.winRate.IsProbability() || option.winRate.estimate > row.bestEstimate)
-                    return false;
-                if (option.chosen)
-                {
-                    if (selected >= 0 || option.winRate.estimate != row.chosenEstimate ||
-                        option.winRate.lower != row.chosenLower || option.winRate.upper != row.chosenUpper)
-                        return false;
-                    selected = i;
-                }
-                if (option.best)
-                {
-                    if (best >= 0 || option.winRate.estimate != row.bestEstimate) return false;
-                    best = i;
-                }
-            }
-            if (selected < 0 || best < 0) return false;
-            if (!expectsLabels) return coach == null;
-            if (coach == null) return false;
-            if (row.IsTrump) return coach.tip == 5 && coach.selectedValue == selected && coach.modelBestValue == best;
-            if ((uint)coach.selectedValue >= 52u || (uint)coach.modelBestValue >= 52u ||
-                coach.selectedValue.CompareTo(coach.modelBestValue) != selected.CompareTo(best))
-                return false;
-            return coach.tip switch
-            {
-                1 => options.Length == 1,
-                2 or 4 => options.Length > 1,
-                3 => options.Length > 1 &&
-                    HokmGame.SuitOf(coach.selectedValue) == HokmGame.SuitOf(coach.modelBestValue),
-                _ => false
-            };
-        }
-    }
-
-    [Serializable] internal sealed class CoachDecision
-    {
-        public long beforeSequence;
-        public int round, kind, samples;
-        public string model;
-        public double chosenEstimate, bestEstimate, chosenLower, chosenUpper;
-        public CoachQuality quality;
-
-        internal bool IsTrump => kind == 0;
-
-        internal bool IsValid(long terminalVersion, bool expectsQuality, bool expectsLabels) =>
-            beforeSequence > 0 && beforeSequence < terminalVersion && round is >= 1 and <= 13 &&
-            kind is 0 or 1 && samples == 128 &&
-            model == (IsTrump ? "classic-match-uniform-first-five-low-rank-v1" : "classic-round-uniform-low-rank-v1") &&
-            chosenLower >= 0 && chosenLower <= chosenEstimate && chosenEstimate <= chosenUpper && chosenUpper <= 1 &&
-            bestEstimate >= chosenEstimate && bestEstimate <= 1 &&
-            (expectsQuality ? quality != null && quality.IsValidFor(this, expectsLabels) : quality == null);
-    }
-
-    [Serializable] internal sealed class CoachReport
-    {
-        public string modelVersion, observationVersion, status, expiresAt;
-        public int observed, inspected;
-        public CoachDecision[] summaries;
-
-        [NonSerialized] internal DateTimeOffset Expiry;
-
-        internal bool IsValid(long terminalVersion, DateTimeOffset now)
-        {
-            bool hasLabels = modelVersion == "classic-seat-coach-report-v3";
-            bool hasQuality = hasLabels || modelVersion == "classic-seat-quality-report-v2";
-            if ((!hasQuality && modelVersion != "classic-seat-baseline-report-v1") ||
-                observationVersion != "hokmnameh-decision-observation-v2" ||
-                !DateTimeOffset.TryParse(expiresAt, CultureInfo.InvariantCulture, DateTimeStyles.None, out var expiry) ||
-                expiry <= now || expiry > now.AddDays(8))
-                return false;
-            Expiry = expiry;
-            if (status is "pending" or "unavailable") return summaries == null || summaries.Length == 0;
-            if (status != "ready" || observed < 0 || observed >= terminalVersion || inspected < 0 ||
-                inspected > observed || inspected > 8 || summaries == null || summaries.Length > inspected)
-                return false;
-            long previous = 0;
-            foreach (var row in summaries)
-            {
-                if (row == null || row.beforeSequence <= previous ||
-                    !row.IsValid(terminalVersion, hasQuality, hasLabels)) return false;
-                previous = row.beforeSequence;
-            }
-            return true;
-        }
-    }
-
     internal enum DecisionCoachState { Closed, Loading, Pending, Ready, Retry, Unavailable }
 
     public sealed partial class OnlineClient
@@ -147,19 +19,21 @@ namespace Hokmnameh.Unity
         {
             internal readonly Guid MatchId;
             internal readonly int RoomGeneration, Seat;
-            internal readonly long Identity, TerminalVersion;
+            internal readonly long Identity, TerminalVersion, AuthorityGeneration;
 
-            internal CoachScope(Guid match, int roomGeneration, long identity, long version, int seat)
+            internal CoachScope(Guid match, int roomGeneration, long identity, long version, int seat, long authorityGeneration)
             {
                 MatchId = match;
                 RoomGeneration = roomGeneration;
                 Identity = identity;
                 TerminalVersion = version;
                 Seat = seat;
+                AuthorityGeneration = authorityGeneration;
             }
 
             internal bool SameAs(CoachScope other) => MatchId == other.MatchId && RoomGeneration == other.RoomGeneration &&
-                Identity == other.Identity && TerminalVersion == other.TerminalVersion && Seat == other.Seat;
+                Identity == other.Identity && TerminalVersion == other.TerminalVersion && Seat == other.Seat &&
+                RoomProjectionFence.Matches(AuthorityGeneration, other.AuthorityGeneration, true);
         }
 
         private CoachScope _coachScope;
@@ -167,6 +41,7 @@ namespace Hokmnameh.Unity
         private bool _coachJobAccepted;
         private double _coachRetryAfter;
         private CoachReport _coachReport;
+        private readonly CoachReportLifetime _coachLifetime=new CoachReportLifetime();
         private DecisionCoachState _coachState;
 
         internal bool CanOpenDecisionCoach => TryCoachScope(out _);
@@ -174,14 +49,25 @@ namespace Hokmnameh.Unity
         {
             get
             {
-                if (!IsCoachScopeCurrent(_coachScope)) return DecisionCoachState.Closed;
-                if (_coachState == DecisionCoachState.Ready &&
-                    (_coachReport == null || _coachReport.Expiry <= DateTimeOffset.UtcNow))
-                    return DecisionCoachState.Unavailable;
+                if (!IsCoachScopeCurrent(_coachScope))
+                {
+                    if(_coachReport!=null)ClearCoachCache();
+                    return DecisionCoachState.Closed;
+                }
+                // Also retire expired payloads while the panel is closed.
+                if(_coachReport!=null)CoachCacheCurrent();
+                if(_coachState==DecisionCoachState.Ready&&_coachReport==null)
+                    _coachState=DecisionCoachState.Unavailable;
                 return _coachState;
             }
         }
         internal CoachReport DecisionCoachReport => CoachState == DecisionCoachState.Ready ? _coachReport : null;
+        private bool CoachCacheCurrent()
+        {
+            if(_coachReport!=null&&_coachLifetime.Current(DateTimeOffset.UtcNow,Time.realtimeSinceStartupAsDouble))return true;
+            ClearCoachCache();return false;
+        }
+        private void ClearCoachCache(){_coachReport=null;_coachLifetime.Reset();}
         internal bool CanRetryDecisionCoach => CoachState == DecisionCoachState.Retry &&
             _coachAttempts < CoachOpenAttempts && Time.realtimeSinceStartupAsDouble >= _coachRetryAfter;
 
@@ -198,7 +84,7 @@ namespace Hokmnameh.Unity
             }
             else if (CoachState is DecisionCoachState.Loading or DecisionCoachState.Pending or DecisionCoachState.Ready)
                 return;
-            if (_coachReport != null && _coachReport.Expiry > DateTimeOffset.UtcNow)
+            if (CoachCacheCurrent())
             {
                 _coachState = DecisionCoachState.Ready;
                 return;
@@ -221,27 +107,34 @@ namespace Hokmnameh.Unity
         {
             CloseDecisionCoach();
             _coachScope = default;
-            _coachReport = null;
+            ClearCoachCache();
             _coachAttempts = 0;
             _coachJobAccepted = false;
             _coachRetryAfter = 0d;
+        }
+
+        private void InvalidateCoachAuthority()
+        {
+            // A ready or in-flight report is no longer an authorized projection
+            // after loss. Require an explicit open on the next fresh terminal state.
+            if (_coachScope.MatchId != Guid.Empty || _coachState != DecisionCoachState.Closed || _coachReport != null)
+                ResetDecisionCoach();
         }
 
         private bool TryCoachScope(out CoachScope scope)
         {
             scope = default;
             if (_stopped || SessionRejected || string.IsNullOrEmpty(_token) || AwaitingRoomState ||
-                State?.room is not { started: true, mode: "free" or "practice", phase: (int)GamePhase.Finished } room ||
-                State.game?.phase != (int)GamePhase.Finished || State.game.yourSeat != _roomSeat ||
-                _roomSeat is < 0 or > 3 || State.stateVersion is < 1 or > 2048 ||
-                State.stateVersion != _lastAcceptedRoomVersion ||
+                State?.room is not { } room || State.game == null ||
+                !CoachPresentation.FinishedScope(room.mode,room.started,room.phase,State.game.phase,
+                    _roomSeat,State.game.yourSeat,State.stateVersion,_lastAcceptedRoomVersion,AwaitingRoomState) ||
                 !string.Equals(room.id, _roomId, StringComparison.OrdinalIgnoreCase) ||
                 !Guid.TryParse(_roomId, out var match) || match == Guid.Empty ||
                 !Uri.TryCreate(_baseUrl, UriKind.Absolute, out var uri) ||
                 !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment) ||
                 (uri.Scheme != Uri.UriSchemeHttps && !DevPhoneEndpointGuard.IsLocalDevelopmentUrl(_baseUrl)))
                 return false;
-            scope = new CoachScope(match, _roomGeneration, _hudRefresh.CaptureIdentity(), State.stateVersion, _roomSeat);
+            scope = new CoachScope(match, _roomGeneration, _hudRefresh.CaptureIdentity(), State.stateVersion, _roomSeat, DealPresentationEpoch);
             return true;
         }
 
@@ -263,7 +156,7 @@ namespace Hokmnameh.Unity
                 return;
             }
             _coachAttempts++;
-            _coachReport = null;
+            ClearCoachCache();
             _coachState = DecisionCoachState.Loading;
             _runner.StartCoroutine(LoadDecisionCoach(scope, ++_coachTicket));
         }
@@ -313,7 +206,9 @@ namespace Hokmnameh.Unity
                     CoachReport decoded = null;
                     if (request.result == UnityWebRequest.Result.Success && (code == 200 || (code == 202 && method == post)))
                         decoded = download.Decode();
-                    if (decoded == null || !decoded.IsValid(scope.TerminalVersion, DateTimeOffset.UtcNow) ||
+                    var receivedUtc=DateTimeOffset.UtcNow;
+                    var receivedMonotonic=Time.realtimeSinceStartupAsDouble;
+                    if (decoded == null || !decoded.IsValid(scope.TerminalVersion, receivedUtc) ||
                         (method == post && (code == 202) != (decoded.status == "pending")))
                     {
                         _coachState = DecisionCoachState.Unavailable;
@@ -322,7 +217,9 @@ namespace Hokmnameh.Unity
                     _coachJobAccepted = true;
                     if (decoded.status != "pending")
                     {
-                        _coachReport = decoded.status == "ready" ? decoded : null;
+                        ClearCoachCache();
+                        if(decoded.status=="ready"&&_coachLifetime.Start(receivedUtc,receivedMonotonic,decoded.Expiry))
+                            _coachReport=decoded;
                         _coachState = _coachReport != null ? DecisionCoachState.Ready : DecisionCoachState.Unavailable;
                         yield break;
                     }
@@ -346,7 +243,7 @@ namespace Hokmnameh.Unity
         private void MarkCoachRetry(int ticket)
         {
             if (ticket != _coachTicket) return;
-            _coachReport = null;
+            ClearCoachCache();
             _coachRetryAfter = Time.realtimeSinceStartupAsDouble + CoachRetrySeconds;
             _coachState = _coachAttempts < CoachOpenAttempts ? DecisionCoachState.Retry : DecisionCoachState.Unavailable;
         }
@@ -369,7 +266,11 @@ namespace Hokmnameh.Unity
 
             internal CoachReport Decode()
             {
-                try { return JsonUtility.FromJson<CoachReport>(Utf8.GetString(_body, 0, _size)); }
+                try
+                {
+                    var json=Utf8.GetString(_body,0,_size);
+                    return RealtimeEnvelope.TryCoachReportJson(json)?JsonUtility.FromJson<CoachReport>(json):null;
+                }
                 catch (ArgumentException) { return null; }
             }
         }

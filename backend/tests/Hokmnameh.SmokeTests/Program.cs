@@ -22,6 +22,17 @@ void AssertCutError(Action action, string code, int status)
         Assert(e.Code == code && e.StatusCode == status, "typed cut error " + code);
     }
 }
+if (args is [var valkeyMode, var valkeyPort] && valkeyMode is ("--s12-valkey-real" or "--s12-valkey-down" or "--s12-valkey-probe"))
+{
+    await ValkeyRealSmoke.RunAsync(valkeyMode, int.Parse(valkeyPort), Assert);
+    return;
+}
+if (args is ["--s06-design"])
+{
+    UiDesignSystemSmoke.Run(Assert);
+    MatchPresentationSmoke.Run(Assert);
+    return;
+}
 if (args is ["--sponsor-skin-parity"])
 {
     SponsoredSkinParityFixture.Run(Assert);
@@ -29,7 +40,7 @@ if (args is ["--sponsor-skin-parity"])
 }
 if (args is ["--decision-goldens"])
 {
-    Assert(DecisionGoldenScenarios.Run() == 25, "25 AI-01 golden scenarios");
+    Assert(DecisionGoldenScenarios.Run() == 27, "27 AI-01 golden scenarios");
     return;
 }
 if (args is ["--s12-local-scenarios", var tier])
@@ -49,9 +60,20 @@ if (args is ["--s12-mm01"])
     Assert(RankedMm01Scenarios.Run() == 25, "25 MM-01 acceptance scenarios");
     return;
 }
+if (args is ["--s12-mm01-db-load"])
+{
+    await RankedDatabaseLoadSmoke.RunAsync(Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB")
+        ??throw new InvalidOperationException("Isolated PostgreSQL fixture configuration required."),Assert);
+    return;
+}
 if (args is ["--s12-mm01-load"])
 {
     RankedMm01Scenarios.RunLoad();
+    return;
+}
+if (args is ["--s07-ranked-simulation"])
+{
+    RankedMm01Scenarios.RunQueueSimulation();
     return;
 }
 if (args is ["--s12-rl01"])
@@ -61,6 +83,7 @@ if (args is ["--s12-rl01"])
 }
 if (args is ["--s13-qa"])
 {
+    await RealtimeTransportSmoke.RunAsync();
     await EndToEndQaScenarios.RunAsync();
     return;
 }
@@ -69,6 +92,13 @@ if (args is ["--s14-arena-rules"])
     ArenaRulesScenarios.Run();
     return;
 }
+if (args is ["--s14-arena-pilot"])
+{
+    ArenaPilotScenarios.Run(Assert);
+    return;
+}
+UiDesignSystemSmoke.Run(Assert);
+MatchPresentationSmoke.Run(Assert);
 var patternHandler = new PatternCaptureHandler();
 using (var http = new HttpClient(patternHandler))
 {
@@ -131,6 +161,54 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
         Assert(await edit.ExecuteNonQueryAsync(CancellationToken.None) == 1,
             "OTP fixture prepares independent edited nickname");
     }
+    // S03-W01-T01: preserve genuine achievement relationships, not just the
+    // nickname, through the mock-provider OTP upgrade of this synthetic guest.
+    var achievementFixtureSettings = new Npgsql.NpgsqlConnectionStringBuilder(otpDb);
+    if (achievementFixtureSettings.Host != "127.0.0.1" || achievementFixtureSettings.Database != "hokmnameh_ci")
+        throw new InvalidOperationException("Achievement fixture requires isolated loopback CI database");
+    var achievementMatchId = Guid.NewGuid();
+    await using (var seedProgress = new Npgsql.NpgsqlCommand("""
+        INSERT INTO recorded_matches(id,ruleset_version,game_mode,started_at,ended_at,winning_team,audit_sequence)
+        VALUES(@match,@rules,'practice',now()-interval '1 minute',now(),0,1);
+        INSERT INTO match_participants(match_id,account_id,seat) VALUES(@match,@account,0);
+        INSERT INTO match_events_v1(match_id,sequence,action_id,actor_seat,ruleset_version,
+            happened_at,state_version,kind,public_value)
+        VALUES(@match,1,@action,-1,@rules,now(),1,'round-closed',1);
+        INSERT INTO round_results_v1(match_id,event_sequence,winning_team,eligible_seats) VALUES(@match,1,0,1);
+        INSERT INTO xp_awards_v1(match_id,event_sequence,account_id,amount,policy_version,policy_day)
+        VALUES(@match,1,@account,12,1,(now() AT TIME ZONE 'Asia/Tehran')::date);
+        UPDATE profiles SET xp=12,level=1 WHERE account_id=@account;
+        UPDATE player_profiles_v1 SET avatar_id='avatar-03',version=4 WHERE account_id=@account;
+        INSERT INTO academy_starter_credits_v1(account_id,match_id,event_sequence) VALUES(@account,@match,1);
+        """,otpProfileDb))
+    {
+        seedProgress.Parameters.AddWithValue("match",achievementMatchId);
+        seedProgress.Parameters.AddWithValue("account",prior.AccountId);
+        seedProgress.Parameters.AddWithValue("action",Guid.NewGuid());
+        seedProgress.Parameters.AddWithValue("rules",ClassicRules.ImmutableId);
+        await seedProgress.ExecuteNonQueryAsync(CancellationToken.None);
+    }
+    async Task<bool> AchievementFixturePreserved(bool expectGuest)
+    {
+        await using var verifyProgress = new Npgsql.NpgsqlCommand("""
+            SELECT a.is_guest,a.phone_verified_at IS NOT NULL,p.xp,p.level,d.avatar_id,d.version,
+                (SELECT count(*) FROM xp_awards_v1 x WHERE x.account_id=a.id AND x.match_id=@match AND x.amount=12),
+                (SELECT count(*) FROM academy_starter_credits_v1 x WHERE x.account_id=a.id AND x.match_id=@match AND x.amount=200),
+                (SELECT count(*) FROM match_participants x WHERE x.account_id=a.id AND x.match_id=@match)
+            FROM accounts a JOIN profiles p ON p.account_id=a.id
+            JOIN player_profiles_v1 d ON d.account_id=a.id WHERE a.id=@account
+            """,otpProfileDb);
+        verifyProgress.Parameters.AddWithValue("match",achievementMatchId);
+        verifyProgress.Parameters.AddWithValue("account",prior.AccountId);
+        await using var achievementReader = await verifyProgress.ExecuteReaderAsync(CancellationToken.None);
+        return await achievementReader.ReadAsync(CancellationToken.None) &&
+            achievementReader.GetBoolean(0) == expectGuest && achievementReader.GetBoolean(1) != expectGuest &&
+            achievementReader.GetInt64(2) == 12 && achievementReader.GetInt32(3) == 1 &&
+            achievementReader.GetString(4) == "avatar-03" && achievementReader.GetInt64(5) == 4 &&
+            achievementReader.GetInt64(6) == 1 && achievementReader.GetInt64(7) == 1 &&
+            achievementReader.GetInt64(8) == 1;
+    }
+    Assert(await AchievementFixturePreserved(true), "guest upgrade fixture includes existing XP, avatar, academy credit and match history");
     var providerCapture = new PatternCaptureHandler();
     using var providerHttp = new HttpClient(providerCapture);
     var sender = new IpPanelPatternSender(providerHttp,otpConfig);
@@ -165,6 +243,7 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     Assert(verified.AccountId == prior.AccountId && verified.Nickname == otpNickname &&
         verified.Nickname != challenge.Phone,
         "verified phone upgrades the same guest without replacing its nickname");
+    Assert(await AchievementFixturePreserved(false), "OTP upgrade preserves XP ledger, profile progress, avatar, academy credit and match history");
     await using (var profile = new Npgsql.NpgsqlCommand("""
         SELECT nickname,nickname_normalized,nickname_version FROM profiles
         WHERE account_id=@account
@@ -217,6 +296,7 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
         (await accounts.ValidateAsync(returningRequest.Request,CancellationToken.None))?.AccountId == prior.AccountId &&
         (await accounts.ValidateAsync(identityRequest.Request,CancellationToken.None))?.AccountId == prior.AccountId,
         "ordinary verified login issues a fresh bearer without revoking existing verified sessions");
+    Assert(await AchievementFixturePreserved(false), "returning phone login preserves the same achievements without duplicate rewards");
     // Session admin statements must reauthorize the caller even after the
     // route resolved an account ID. Use only this isolated synthetic fixture.
     var bothSessions = (await accounts.ListSessionsAsync(prior.AccountId,returningRequest.Request,CancellationToken.None))!;
@@ -280,8 +360,215 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     Assert(newOtpIdentity.AccountId != prior.AccountId && newOtpIdentity.Nickname ==
         "Guest-" + newOtpIdentity.AccountId.ToString("N")[..8] && newOtpIdentity.Nickname != newOtpChallenge.Phone,
         "OTP on a fresh account preserves generated nickname instead of exposing phone");
+    // Real OTP context controls, exercised only with the CI mock sender.
+    async Task ExpectInvalidContext(DevPhoneVerify request, DefaultHttpContext context, string label)
+    {
+        try
+        {
+            await otp.VerifyForClientAsync(request,context.Request,CancellationToken.None);
+            throw new Exception("FAILED: " + label);
+        }
+        catch (DevPhoneException e) when (e.Code == "invalid_challenge" && e.Status == 400)
+        { Console.WriteLine("PASS: " + label); }
+    }
+    var boundGuest = await accounts.CreateGuestAsync(CancellationToken.None);
+    var boundDevice = Guid.NewGuid().ToString("D");
+    var boundContext = new DefaultHttpContext();
+    boundContext.Request.Headers.Authorization = "Bearer " + boundGuest.AccessToken;
+    boundContext.Request.Headers["X-Hokm-Device-Id"] = boundDevice;
+    var boundChallenge = await otp.RequestForClientAsync("+12025550127",boundContext.Request,CancellationToken.None);
+    using var boundPayload = JsonDocument.Parse(providerCapture.Body);
+    var boundCode = boundPayload.RootElement.GetProperty("params").GetProperty("verify_code").GetString()!;
+    var boundVerify = new DevPhoneVerify(boundChallenge.ChallengeId,boundChallenge.Phone,boundCode);
+    var foreignContext = new DefaultHttpContext();
+    foreignContext.Request.Headers.Authorization = "Bearer " + newOtpIdentity.AccessToken;
+    Assert((await accounts.ValidateAsync(foreignContext.Request,CancellationToken.None))?.AccountId == newOtpIdentity.AccountId,
+        "foreign OTP context uses another valid account bearer");
+    foreignContext.Request.Headers["X-Hokm-Device-Id"] = boundDevice;
+    await ExpectInvalidContext(boundVerify,foreignContext,"OTP rejects a different bearer with the correct device");
+    var wrongDeviceContext = new DefaultHttpContext();
+    wrongDeviceContext.Request.Headers.Authorization = "Bearer " + boundGuest.AccessToken;
+    wrongDeviceContext.Request.Headers["X-Hokm-Device-Id"] = Guid.NewGuid().ToString("D");
+    await ExpectInvalidContext(boundVerify,wrongDeviceContext,"OTP rejects the correct bearer on a different device");
+    var anonymousContext = new DefaultHttpContext();
+    anonymousContext.Request.Headers["X-Hokm-Device-Id"] = boundDevice;
+    await ExpectInvalidContext(boundVerify,anonymousContext,"OTP rejects absent origin bearer even on the correct device");
+    await using (var probe = new Npgsql.NpgsqlCommand("""
+        SELECT attempts=0 AND consumed_at IS NULL FROM phone_challenges_v1 WHERE id=@id
+        """,otpProfileDb))
+    {
+        probe.Parameters.AddWithValue("id",boundChallenge.ChallengeId);
+        Assert(await probe.ExecuteScalarAsync() is true,
+            "invalid OTP context does not consume challenge or spend the code-guess budget");
+    }
+    var boundSessions = (await accounts.ListSessionsAsync(boundGuest.AccountId,boundContext.Request,CancellationToken.None))!;
+    Assert(boundSessions.Count == 1 &&
+        await accounts.RevokeSessionAsync(boundGuest.AccountId,boundSessions[0].Id,boundContext.Request,CancellationToken.None) == SessionRevokeResult.Revoked,
+        "fixture revokes OTP origin session");
+    await ExpectInvalidContext(boundVerify,boundContext,"OTP rejects correct code after origin session is revoked");
+    await using (var probe = new Npgsql.NpgsqlCommand("""
+        SELECT is_guest AND phone_verified_at IS NULL AND phone_e164 IS NULL FROM accounts WHERE id=@account
+        """,otpProfileDb))
+    {
+        probe.Parameters.AddWithValue("account",boundGuest.AccountId);
+        Assert(await probe.ExecuteScalarAsync() is true,"revoked OTP context cannot upgrade guest identity");
+    }
+    var bruteGuest = await accounts.CreateGuestAsync(CancellationToken.None);
+    var bruteContext = new DefaultHttpContext();
+    bruteContext.Request.Headers.Authorization = "Bearer " + bruteGuest.AccessToken;
+    bruteContext.Request.Headers["X-Hokm-Device-Id"] = Guid.NewGuid().ToString("D");
+    var bruteChallenge = await otp.RequestForClientAsync("+12025550128",bruteContext.Request,CancellationToken.None);
+    using var brutePayload = JsonDocument.Parse(providerCapture.Body);
+    var bruteCode = brutePayload.RootElement.GetProperty("params").GetProperty("verify_code").GetString()!;
+    var badCode = bruteCode == "100000" ? "100001" : "100000";
+    for (var attempt = 0; attempt < 5; attempt++)
+    {
+        try
+        {
+            await otp.VerifyForClientAsync(new DevPhoneVerify(bruteChallenge.ChallengeId,bruteChallenge.Phone,badCode),
+                bruteContext.Request,CancellationToken.None);
+            throw new Exception("FAILED: wrong OTP accepted");
+        }
+        catch (DevPhoneException e) when (e.Code == "invalid_code") { }
+    }
+    await ExpectInvalidContext(new DevPhoneVerify(bruteChallenge.ChallengeId,bruteChallenge.Phone,bruteCode),
+        bruteContext,"OTP rejects even correct code after five failed guesses");
+    await using (var probe = new Npgsql.NpgsqlCommand("""
+        SELECT attempts=5 AND consumed_at IS NULL FROM phone_challenges_v1 WHERE id=@id
+        """,otpProfileDb))
+    {
+        probe.Parameters.AddWithValue("id",bruteChallenge.ChallengeId);
+        Assert(await probe.ExecuteScalarAsync() is true,"OTP guess budget stays at five, no code consumed");
+    }
+    await IdentityCredentialRetentionSmoke.RunAsync(otpDb);
+    await AcademyCapSmoke.RunAsync(otpDb);
+    await RankedRatingPostgresSmoke.RunAsync(otpDb, Assert);
+    await RankedBehaviorPostgresSmoke.RunAsync(otpDb, Assert);
+    await RankedRecoverySmoke.RunAsync(otpDb, Assert);
+    await RankedApprovedRecoveryPostgresSmoke.RunAsync(otpDb, Assert);
+    await RankedQueuePolicySmoke.RunAsync(otpDb, Assert);
+    await RankedReadyPostgresSmoke.RunAsync(otpDb, Assert);
+    await RankedQueuePilotHttpSmoke.RunAsync(otpDb, Assert);
+    await LobbyAccountHttpSmoke.RunAsync(otpDb, Assert);
+    await RankedStartPostgresSmoke.RunAsync(otpDb, Assert);
+    await E04IndependentAuditPostgresSmoke.RunAsync(otpDb, Assert);
+    await RankedNetworkProbePostgresSmoke.RunAsync(otpDb, Assert);
+    await RankedPolicyRegistrySmoke.RunAsync(otpDb, Assert);
+    await RankedPolicyPilotPostgresSmoke.RunAsync(otpDb, Assert);
+    await RankedDashboardPostgresSmoke.RunAsync(otpDb, Assert);
+    await RankedIntegrityPostgresSmoke.RunAsync(otpDb, Assert);
+    await WalletPostgresSmoke.RunAsync(otpDb, Assert);
+    await CosmeticInventoryPostgresSmoke.RunAsync(otpDb, Assert);
+    await MatchSoftCoinPostgresSmoke.RunAsync(otpDb, Assert);
+    await LuckyCardPostgresSmoke.RunAsync(otpDb, Assert);
+    await RoyalLedgerPostgresSmoke.RunAsync(otpDb, Assert);
+    await RoyalRegistryPostgresSmoke.RunAsync(otpDb, Assert);
+    await SocialPostgresSmoke.RunAsync(otpDb, Assert);
+    await SocialChatPostgresSmoke.RunAsync(otpDb, Assert);
+    await TableReactionPostgresSmoke.RunAsync(otpDb, Assert);
+    await AdInventoryPostgresSmoke.RunAsync(otpDb, Assert);
+    await SponsoredSkinPostgresSmoke.RunAsync(otpDb, Assert);
+    await SponsoredTournamentPostgresSmoke.RunAsync(otpDb, Assert);
+    Assert(DecisionGoldenScenarios.Run() == 27, "27 AI-01 golden scenarios in CI");
+    await DecisionReportPostgresSmoke.RunAsync(otpDb, Assert);
+    await MatchActorPostgresSmoke.RunAsync(otpDb, Assert);
+    PhaseRecoveryPostgresSmoke.Run(otpDb, Assert);
+    await OperationalTelemetrySmoke.RunAsync(Assert);
+    await BetaFunnelPostgresSmoke.RunAsync(otpDb, Assert);
+    await ReleaseCompatibilitySmoke.RunAsync(Assert);
+    SponsoredSkinParityFixture.Run(Assert);
     Console.WriteLine("PASS: mock IPPanel OTP, guest upgrade, fixed-code rejection, replay and cooldown");
 }
+// S04-W03-T02: exercise the real PostgreSQL behavior-review query and
+// appeal write contract with synthetic accounts and isolated audit fixtures.
+if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } behaviorDb)
+{
+    var behaviorDbSettings = new Npgsql.NpgsqlConnectionStringBuilder(behaviorDb);
+    if (behaviorDbSettings.Host != "127.0.0.1" || behaviorDbSettings.Database != "hokmnameh_ci")
+        throw new InvalidOperationException("Behavior fixture requires isolated loopback CI database");
+    var behaviorConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>
+        { ["ConnectionStrings:Postgres"] = behaviorDb }).Build();
+    var behaviorAuth = new AuthService(behaviorConfig);
+    var reviewOwner = (await behaviorAuth.CreateGuestAsync(CancellationToken.None)).AccountId;
+    var reviewOther = (await behaviorAuth.CreateGuestAsync(CancellationToken.None)).AccountId;
+    var reviewService = new BehaviorReview(behaviorDb);
+    await using var reviewConnection = new Npgsql.NpgsqlConnection(behaviorDb);
+    await reviewConnection.OpenAsync(CancellationToken.None);
+    async Task<Guid> ReviewFixture(string mode, int days, params string[] eventKinds)
+    {
+        var reviewFixtureId = Guid.NewGuid();
+        await using var cmd = new Npgsql.NpgsqlCommand("""
+            INSERT INTO recorded_matches(id,ruleset_version,game_mode,started_at,audit_sequence)
+            VALUES(@match,@rules,@mode,now()-make_interval(days => @days),cardinality(@events));
+            INSERT INTO match_participants(match_id,account_id,seat)
+            VALUES(@match,@owner,0),(@match,@other,1);
+            INSERT INTO match_events_v1(match_id,sequence,action_id,actor_seat,ruleset_version,
+                happened_at,state_version,kind,public_value)
+            SELECT @match,seq,gen_random_uuid(),CASE WHEN kind='timeout-foreign' THEN 1 ELSE 0 END,
+                @rules,now()-make_interval(days => @days)-interval '10 minutes'+seq*interval '1 second',
+                seq,CASE WHEN kind='timeout-foreign' THEN 'card-auto-played' ELSE kind END,
+                CASE WHEN kind='seat-abandoned' AND seq=1 THEN 1
+                     WHEN kind='seat-reclaimed' THEN 2
+                     WHEN kind='seat-abandoned' THEN 3 ELSE 0 END
+            FROM unnest(@events) WITH ORDINALITY AS fixture_event(kind,seq)
+            """, reviewConnection);
+        cmd.Parameters.AddWithValue("match",reviewFixtureId);
+        cmd.Parameters.AddWithValue("rules",ClassicRules.ImmutableId);
+        cmd.Parameters.AddWithValue("mode",mode);
+        cmd.Parameters.AddWithValue("days",days);
+        cmd.Parameters.AddWithValue("events",eventKinds);
+        cmd.Parameters.AddWithValue("owner",reviewOwner);
+        cmd.Parameters.AddWithValue("other",reviewOther);
+        await cmd.ExecuteNonQueryAsync(CancellationToken.None);
+        return reviewFixtureId;
+    }
+    var neutralReview = await reviewService.ReadAsync(reviewOwner,CancellationToken.None);
+    Assert(neutralReview.ExplicitLeaveMatches == 0 && neutralReview.ReviewTier == "none" &&
+        neutralReview.Incidents.Length == 0, "behavior no-evidence account has no review tier");
+    var neutralFixture = await ReviewFixture("free",0,"card-auto-played");
+    var practiceFixture = await ReviewFixture("practice",0,"seat-abandoned");
+    var oldFixture = await ReviewFixture("free",31,"seat-abandoned");
+    neutralReview = await reviewService.ReadAsync(reviewOwner,CancellationToken.None);
+    Assert(neutralReview.ExplicitLeaveMatches == 0 && neutralReview.ReviewTier == "none" &&
+        neutralReview.Incidents.Length == 1 && neutralReview.Incidents[0].ControlContext == "automatic-unclassified",
+        "behavior ignores practice and expired evidence; automatic timeout does not raise review tier");
+    var reviewMatch = await ReviewFixture("free",0,"seat-abandoned","card-auto-played","seat-reclaimed",
+        "seat-abandoned","timeout-foreign");
+    var firstReview = await reviewService.ReadAsync(reviewOwner,CancellationToken.None);
+    Assert(firstReview.ExplicitLeaveMatches == 1 && firstReview.ReviewTier == "notice" &&
+        firstReview.Incidents.Single(i => i.MatchId == reviewMatch && i.EventSequence == 2).ControlContext == "replacement-bot" &&
+        firstReview.Incidents.Single(i => i.MatchId == reviewMatch && i.EventSequence == 1).ReclaimedAt.HasValue,
+        "behavior counts each match once, proves replacement context and records reclaim");
+    var otherReview = await reviewService.ReadAsync(reviewOther,CancellationToken.None);
+    Assert(otherReview.ExplicitLeaveMatches == 0 && otherReview.ReviewTier == "none" &&
+        otherReview.Incidents.Length == 1 && otherReview.Incidents[0].EventSequence == 5 &&
+        otherReview.Incidents[0].ControlContext == "automatic-unclassified",
+        "behavior evidence is account-scoped; a different seat timeout is not explicit departure");
+    Assert(!await reviewService.AppealAsync(reviewOther,reviewMatch,1,"connection",CancellationToken.None) &&
+        !await reviewService.AppealAsync(reviewOwner,neutralFixture,1,"connection",CancellationToken.None) &&
+        !await reviewService.AppealAsync(reviewOwner,practiceFixture,1,"connection",CancellationToken.None) &&
+        !await reviewService.AppealAsync(reviewOwner,oldFixture,1,"connection",CancellationToken.None) &&
+        !await reviewService.AppealAsync(reviewOwner,reviewMatch,1,"invalid",CancellationToken.None),
+        "behavior appeals reject foreign, automatic, practice, expired and invalid requests");
+    Assert(await reviewService.AppealAsync(reviewOwner,reviewMatch,1,"connection",CancellationToken.None) &&
+        await reviewService.AppealAsync(reviewOwner,reviewMatch,1,"other",CancellationToken.None),
+        "behavior own appeal is idempotent");
+    var appealed = (await reviewService.ReadAsync(reviewOwner,CancellationToken.None)).Incidents
+        .Single(i => i.MatchId == reviewMatch && i.EventSequence == 1);
+    Assert(appealed.AppealRequested && appealed.AppealReason == "connection" &&
+        appealed.AppealRequestedAt.HasValue, "behavior appeal retains the original reason and timestamp");
+    await ReviewFixture("free",0,"seat-abandoned");
+    Assert((await reviewService.ReadAsync(reviewOwner,CancellationToken.None)).ReviewTier == "review",
+        "behavior second distinct explicit departure escalates to review");
+    await ReviewFixture("free",0,"seat-abandoned");
+    await ReviewFixture("free",0,"seat-abandoned");
+    await ReviewFixture("free",0,Enumerable.Repeat("card-auto-played",105).ToArray());
+    var highReview = await reviewService.ReadAsync(reviewOwner,CancellationToken.None);
+    Assert(highReview.ExplicitLeaveMatches == 4 && highReview.ReviewTier == "priority-review" &&
+        highReview.Incidents.Length == 100,
+        "behavior priority tier uses distinct full-window evidence rather than the 100-incident presentation limit");
+}
+
 try { DevPhoneAuth.Normalize("12345"); throw new Exception("FAILED: invalid phone accepted"); }
 catch (DevPhoneException e) when (e.Code == "invalid_phone")
 { Console.WriteLine("PASS: invalid phone rejected"); }
@@ -302,6 +589,9 @@ Assert(StarterAvatarId.ParseOrDefault("avatar-08") == 8 &&
     StarterAvatarId.ParseOrDefault(null!) == 1 &&
     StarterAvatarId.ParseOrDefault("avatar-99") == 1,
     "Unity profile avatar falls back safely for malformed or missing IDs");
+LobbyAccountSmoke.Run(Assert);
+PresentationAssetSmoke.Run(Assert);
+TablePresentationSmoke.Run(Assert);
 Assert(ProfileHudText.Nickname(null!,true) == "مهمان" &&
     ProfileHudText.Nickname("آزمایش حکم",true) == "آزمایش حکم" &&
     ProfileHudText.Level(4,true) == "سطح ۴" &&
@@ -340,6 +630,23 @@ foreach (var screen in new[] { (w:1080f,h:2400f,x:0f,y:80f,sw:1080f,sh:2240f),
         (frame.Y+frame.Height)*frame.Scale <= screen.h-screen.y,
         $"HUD stays inside portrait/landscape safe area {screen.w}x{screen.h}");
 }
+// S03-W03-T01: the actual Unity starter picker delegates to this pure logic.
+var avatarOptions = StarterAvatarId.Bundled;
+Assert(avatarOptions.SequenceEqual(Enumerable.Range(1,8)) &&
+    avatarOptions.Select(StarterAvatarId.Id).SequenceEqual(Enumerable.Range(1,8).Select(i => $"avatar-{i:00}")),
+    "starter avatar selector exposes exactly eight bundled IDs");
+var avatarSubset = new[] { 2, 5, 8 };
+Assert(StarterAvatarId.Move(avatarSubset,8,true) == 2 &&
+    StarterAvatarId.Move(avatarSubset,2,false) == 8 &&
+    StarterAvatarId.Move(avatarSubset,3,true) == 2 &&
+    StarterAvatarId.Move(avatarSubset,3,false) == 8 &&
+    StarterAvatarId.Includes(avatarSubset,5) && !StarterAvatarId.Includes(avatarSubset,1),
+    "starter selector wraps within the published subset and replaces unavailable selection");
+Assert(StarterAvatarId.Move(Array.Empty<int>(),4,true) == 4 &&
+    !StarterAvatarId.Includes(Array.Empty<int>(),4),
+    "empty catalog does not invent a selectable avatar");
+try { StarterAvatarId.Id(9); throw new Exception("FAILED: unbundled ID accepted"); }
+catch (ArgumentOutOfRangeException) { Console.WriteLine("PASS: starter selector rejects unbundled avatar ID"); }
 var onboarding=new OnboardingFlow();
 var readyCallbacks=0;
 Assert(onboarding.RequestGuest(() => { readyCallbacks++; onboarding.BeginPractice(); }),
@@ -484,6 +791,24 @@ foreach (int level in new[] { HokmBot.Beginner, HokmBot.Intermediate, HokmBot.Ha
         trainingStore.Checkpoints.Last().PracticeDifficulty == level,
         "practice bot level is immutable room/checkpoint metadata " + level);
 }
+RoyalPresentationSmoke.Run(Assert);
+SocialLeaderboardSmoke.Run(Assert);
+await RoyalAcceptanceScenarios.RunAsync();
+await LanDiscoverySmoke.RunAsync();
+await LanAuthoritySmoke.RunAsync();
+await LanAuthoritySmoke.RunSessionAsync();
+SeededBotPolicySmoke.Run();
+BotObservationIsolationSmoke.Run();
+PracticeDifficultyPresentationSmoke.Run();
+RankedPresentationSmoke.Run(Assert);
+Assert(RankedMm01Scenarios.Run() == 25, "25 synthetic MM-01 scenarios (candidate policies, not live matchmaking)");
+RankedRecoverySmoke.Run(Assert);
+RankedQueuePolicySmoke.Run(Assert);
+RankedSkillShadowSmoke.Run(Assert);
+RankedPolicyRegistrySmoke.Run(Assert);
+await LanHostLossSmoke.RunAsync();
+await LanFullMatchSmoke.RunAsync();
+await E04AcceptanceScenarios.RunLanParityAsync();
 var lanGame = new HokmGame();
 lanGame.StartRound(0);
 var lanSeatView = lanGame.Snapshot(1);
@@ -622,6 +947,9 @@ Assert(HokmBot.ChooseCard(botDiscardControl, HokmBot.Hard) == 37 &&
     ClassicRules.LegalCards(botDiscardControl.hand, botDiscardControl.ledSuit)
         .Contains(HokmBot.ChooseCard(botDiscardControl, HokmBot.Hard)),
     "hard bot preserves a controlled non-trump when partner is ahead");
+
+RankedSeasonPolicySmoke.Run(Assert);
+RankedMm01Scenarios.RunQueueSimulation();
 
 // S07-W02-T02: complete result-history idempotence plus transaction-locked ladder guards.
 {
@@ -1025,6 +1353,156 @@ await Task.WhenAll(Task.Run(() => guardedRoom.Play(guardedPlayers[0],
 Assert(rejectedSeats == 1 && guardedStore.Events.Count(e => e.Kind == "card-played") == 1 &&
     guardedStore.Events.Count == beforeMove + 1,
     "different seats with one state version cannot commit two card moves");
+// S04-W03-T01: control transfer, network interruption and replay evidence.
+// A removed transport is not an explicit leave, and a replacement bot cannot
+// accept a manual command from the old controller.
+{
+    var controlClock = new ManualTimeProvider(DateTimeOffset.Parse("2026-01-03T00:00:00Z"));
+    var controlPlayers = Enumerable.Range(0, 4).Select(_ => Guid.NewGuid()).ToArray();
+    var controlStore = new CapturingCutStore();
+    var controlMatch = Guid.NewGuid();
+    var controlRoom = new GameRoom(controlMatch, controlMatch.ToString("N")[..8].ToUpperInvariant(),
+        "free", controlPlayers[0], 30, ClassicRules.ImmutableId, controlClock, controlStore);
+    for (int seat = 1; seat < 4; seat++) controlRoom.Join(controlPlayers[seat]);
+    JsonElement ControlState(int seat)
+    {
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(controlRoom.State(controlPlayers[seat]), JsonOptions.Default));
+        return doc.RootElement.Clone();
+    }
+    ReplayBundleV1 Evidence() => new ReplayBundleV1(controlMatch, ClassicRules.ImmutableId,
+        controlStore.Events.Count, controlStore.Events.ToArray(), controlStore.Proofs.Select(p =>
+            new ReplayRoundSecretV1(p.Round, (byte[])p.Seed.Clone(), (byte[])p.Nonce.Clone(),
+                p.Commitment, p.Cut, p.Algorithm)).ToArray());
+
+    controlRoom.ChooseTrump(controlPlayers[0], new VersionedTrumpRequest(0, Guid.NewGuid(), controlStore.Events.Count));
+    var initial = ControlState(0);
+    var beforeLeave = initial.GetProperty("stateVersion").GetInt64();
+    var leave = new SeatControlRequest(0, Guid.NewGuid());
+    AssertCutError(() => controlRoom.Leave(Guid.NewGuid(), leave), "command_not_member", 403);
+    controlRoom.Leave(controlPlayers[0], leave);
+    controlRoom.Leave(controlPlayers[0], leave);
+    var abandoned = ControlState(0);
+    Assert(abandoned.GetProperty("yourControl").GetString() == "replacement-bot" &&
+        abandoned.GetProperty("controlEpoch").GetInt32() == 1 &&
+        !abandoned.GetProperty("isYourTurn").GetBoolean() &&
+        abandoned.GetProperty("stateVersion").GetInt64() == beforeLeave + 1 &&
+        controlStore.Events.Count(e => e.Kind == "seat-abandoned") == 1 &&
+        controlStore.Events[^1].ActionId == leave.ActionId,
+        "explicit leave transfers control exactly once to a replacement bot");
+    AssertCutError(() => controlRoom.Play(controlPlayers[0], new VersionedPlayRequest(
+        initial.GetProperty("game").GetProperty("hand")[0].GetInt32(), Guid.NewGuid(), beforeLeave + 1)),
+        "seat_controlled_by_bot", 409);
+    int[] replacementLegal;
+    using (var evidence = Evidence()) replacementLegal = MatchReplay.Rebuild(evidence).Game.LegalCards(0);
+    Assert(replacementLegal.Length > 0 && controlRoom.Tick() &&
+        controlStore.Events[^1].Kind == "card-auto-played" && controlStore.Events[^1].ActorSeat == 0 &&
+        replacementLegal.Contains(controlStore.Events[^1].PublicValue ?? -1) &&
+        controlStore.Checkpoints[^1].StateVersion == controlStore.Events.Count,
+        "replacement bot takes a legal turn immediately and commits the checkpoint");
+
+    // Simulate socket loss without a leave command. Only the deadline can
+    // trigger automatic play for this still-human seat.
+    var socketId = Guid.NewGuid();
+    using var interruptedSocket = new CapturingSocket();
+    controlRoom.RegisterSocket(socketId, interruptedSocket, controlPlayers[1]);
+    controlRoom.RemoveSocket(socketId);
+    var interrupted = ControlState(1);
+    Assert(interrupted.GetProperty("yourControl").GetString() == "human" &&
+        interrupted.GetProperty("controlEpoch").GetInt32() == 0 &&
+        interrupted.GetProperty("isYourTurn").GetBoolean() && !controlRoom.Tick(),
+        "network interruption does not abandon the seat or play before the deadline");
+    int[] timeoutLegal;
+    using (var evidence = Evidence()) timeoutLegal = MatchReplay.Rebuild(evidence).Game.LegalCards(1);
+    controlClock.Advance(TimeSpan.FromSeconds(30));
+    Assert(timeoutLegal.Length > 0 && controlRoom.Tick() &&
+        controlStore.Events[^1].Kind == "card-auto-played" && controlStore.Events[^1].ActorSeat == 1 &&
+        timeoutLegal.Contains(controlStore.Events[^1].PublicValue ?? -1) &&
+        ControlState(1).GetProperty("yourControl").GetString() == "human" &&
+        controlStore.Events.Count(e => e.Kind == "seat-abandoned") == 1,
+        "expired human turn is automatic play, not evidence of explicit abandonment");
+
+    // Restore the room with the replacement bot still controlling seat zero.
+    using (var evidence = Evidence())
+        controlRoom = GameRoom.Restore(controlStore.Checkpoints[^1], evidence, controlStore, 30, controlClock);
+    Assert(ControlState(0).GetProperty("yourControl").GetString() == "replacement-bot" &&
+        ControlState(0).GetProperty("controlEpoch").GetInt32() == 1 &&
+        ControlState(1).GetProperty("yourControl").GetString() == "human",
+        "replay restores replacement control without turning a timeout into abandonment");
+    AssertCutError(() => controlRoom.Reclaim(controlPlayers[0], new SeatControlRequest(0, Guid.NewGuid())),
+        "stale_control_epoch", 409);
+    var reclaim = new SeatControlRequest(1, Guid.NewGuid());
+    controlRoom.Reclaim(controlPlayers[0], reclaim);
+    controlRoom.Reclaim(controlPlayers[0], reclaim);
+    var reclaimed = ControlState(0);
+    Assert(reclaimed.GetProperty("yourControl").GetString() == "human" &&
+        reclaimed.GetProperty("controlEpoch").GetInt32() == 2 &&
+        reclaimed.GetProperty("stateVersion").GetInt64() == controlStore.Checkpoints[^1].StateVersion &&
+        controlStore.Events.Count(e => e.Kind == "seat-reclaimed") == 1 &&
+        controlStore.Events[^1].ActionId == reclaim.ActionId,
+        "reclaim is versioned, idempotent and retains the original account seat");
+    AssertCutError(() => controlRoom.Play(controlPlayers[0], initial.GetProperty("game").GetProperty("hand")[0].GetInt32()),
+        "versioned_command_required", 409);
+    AssertCutError(() => controlRoom.Play(controlPlayers[0], new VersionedPlayRequest(
+        initial.GetProperty("game").GetProperty("hand")[0].GetInt32(), Guid.NewGuid(), beforeLeave)),
+        "stale_state", 409);
+    // Continue the same match with three authentic human seats and one
+    // replacement bot. The deterministic test driver never advances clocks
+    // for human moves; it uses only that seat's current public/private view.
+    controlRoom.Leave(controlPlayers[0], new SeatControlRequest(2, Guid.NewGuid()));
+    int automatedMoves = 0;
+    for (int step = 0; step < 1000 && controlRoom.View().Phase != (int)GamePhase.Finished; step++)
+    {
+        var view = ControlState(0).GetProperty("game");
+        var phase = (GamePhase)view.GetProperty("phase").GetInt32();
+        if (phase == GamePhase.Waiting)
+        {
+            Assert(controlRoom.Tick(), "seat-control match starts its next round");
+            continue;
+        }
+        int actor = view.GetProperty(phase == GamePhase.ChoosingTrump ? "hakem" : "turn").GetInt32();
+        var actorView = ControlState(actor);
+        var actorGame = actorView.GetProperty("game");
+        var version = actorView.GetProperty("stateVersion").GetInt64();
+        if (phase == GamePhase.ChoosingTrump)
+        {
+            if (actor == 0) Assert(controlRoom.Tick(), "replacement bot selects trump");
+            else controlRoom.ChooseTrump(controlPlayers[actor], new VersionedTrumpRequest(0, Guid.NewGuid(), version));
+            continue;
+        }
+        Assert(phase == GamePhase.Playing, "match remains in legal playing phase");
+        int[] legal = ClassicRules.LegalCards(actorGame.GetProperty("hand").EnumerateArray().Select(x => x.GetInt32()).ToArray(),
+            actorGame.GetProperty("ledSuit").GetInt32());
+        if (actor == 0)
+        {
+            int before = controlStore.Events.Count;
+            Assert(controlRoom.Tick(), "replacement bot continues the match");
+            var move = controlStore.Events[before];
+            Assert(move.Kind == "card-auto-played" && move.ActorSeat == 0 &&
+                legal.Contains(move.PublicValue ?? -1), "replacement bot plays a legal continuation card");
+            automatedMoves++;
+        }
+        else controlRoom.Play(controlPlayers[actor], new VersionedPlayRequest(legal[0], Guid.NewGuid(), version));
+    }
+    Assert(controlRoom.View().Phase == (int)GamePhase.Finished && automatedMoves > 0 &&
+        controlStore.Events[^1].Kind == "round-closed" &&
+        controlStore.Checkpoints[^1].StateVersion == controlStore.Events.Count,
+        "three humans and replacement bot complete a full match with durable closing audit");
+    using (var evidence = Evidence())
+    {
+        var replay = MatchReplay.Rebuild(evidence);
+        var finalView = ControlState(1).GetProperty("game");
+        Assert(replay.Game.Phase == GamePhase.Finished &&
+            replay.Game.WinnerTeam == finalView.GetProperty("winnerTeam").GetInt32() &&
+            replay.Game.Score.SequenceEqual(finalView.GetProperty("matchPoints").EnumerateArray().Select(x => x.GetInt32())) &&
+            replay.StateVersion == controlStore.Events.Count,
+            "full seat-control match replay preserves result and exact audit version");
+    }
+    Assert(controlStore.Outcomes.Count == controlStore.Events.Count(e => e.Kind == "round-closed") &&
+        controlStore.Outcomes.All(x => (x.EligibleSeats & 1) == 0),
+        "round outcome never credits the abandoned seat");
+    foreach (var proof in controlStore.Proofs) proof.Dispose();
+}
+
 var failRoom = new GameRoom(Guid.NewGuid(), "FAILSTOP", "free", failPlayers[0], 30,
     ClassicRules.ImmutableId, eventStore: new ThrowOnTrumpStore());
 for (int seat = 1; seat < 4; seat++) failRoom.Join(failPlayers[seat]);
@@ -1324,7 +1802,8 @@ using (var randomSecond = E04Shuffle.CreateRandom(fixtureMatch, 2, ClassicRules.
     Assert(mailbox.Epoch == 0 && !mailbox.TryRead(out _, out _) && mailbox.TakeAck(0) == -1,
         "realtime mailbox starts empty and disconnected");
     long epoch1 = mailbox.Begin();
-    for (var i = 1; i <= 400; ++i) mailbox.Publish(epoch1, "state-" + i);
+    for (var i = 1; i <= 400; ++i) mailbox.Publish(epoch1, "state-" + i, i);
+    mailbox.Publish(epoch1, "out-of-order", 399);
     Assert(mailbox.TryRead(out var latest, out var gotEpoch) && latest == "state-400" &&
         gotEpoch == epoch1 && !mailbox.TryRead(out _, out _),
         "realtime mailbox retains exactly one newest snapshot under burst");
@@ -1339,7 +1818,7 @@ using (var randomSecond = E04Shuffle.CreateRandom(fixtureMatch, 2, ClassicRules.
     mailbox.Acknowledge(epoch1, 400);
     Assert(mailbox.TakeAck(epoch1) == -1,
         "realtime duplicate acknowledgement cannot requeue an already sent version");
-    mailbox.Publish(epoch1, "old-pending");
+    mailbox.Publish(epoch1, "old-pending", 401);
     mailbox.Acknowledge(epoch1, 401);
     mailbox.End(epoch1);
     Assert(mailbox.Epoch == -epoch1 && !mailbox.TryRead(out _, out _) && mailbox.TakeAck(epoch1) == -1,
@@ -1347,8 +1826,8 @@ using (var randomSecond = E04Shuffle.CreateRandom(fixtureMatch, 2, ClassicRules.
     long epoch2 = mailbox.Begin();
     Assert(epoch2 > epoch1 && !mailbox.TryRead(out _, out _) && mailbox.TakeAck(epoch2) == -1,
         "realtime reconnect exposes a distinct empty transport epoch");
-    mailbox.Publish(epoch2, "fresh");
-    mailbox.Publish(epoch1, "stale-after-reconnect");
+    mailbox.Publish(epoch2, "fresh", 5);
+    mailbox.Publish(epoch1, "stale-after-reconnect", 1000);
     mailbox.Acknowledge(epoch1, 1000);
     mailbox.End(epoch1);
     Assert(mailbox.TryRead(out var fresh, out var freshEpoch) && fresh == "fresh" &&
@@ -1995,10 +2474,12 @@ sealed class CapturingCutStore : IMatchEventStore, IMatchCheckpointStore
     public List<MatchEventV1> Events { get; } = new();
     public List<ReplayRoundSecretV1> Proofs { get; } = new();
     public List<RoomCheckpointV1> Checkpoints { get; } = new();
+    public List<RoundOutcomeV1> Outcomes { get; } = new();
     public void SaveCheckpoint(RoomCheckpointV1 checkpoint) => Checkpoints.Add(checkpoint);
     public void Append(Guid roomId, CommandV1 command, int? publicValue, E04Round? preparedRound,
         RoundOutcomeV1? outcome)
     {
+        if (outcome != null) Outcomes.Add(outcome);
         Events.Add(new MatchEventV1(command.Sequence, command.ActionId, command.ActorSeat,
             command.RulesetVersion, command.Timestamp, command.Sequence, command.Kind, publicValue));
         if (preparedRound != null)

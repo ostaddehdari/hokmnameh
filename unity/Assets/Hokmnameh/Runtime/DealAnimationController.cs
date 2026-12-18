@@ -19,7 +19,7 @@ namespace Hokmnameh.Unity
             get
             {
                 if (_speed < 0)
-                    _speed = Mathf.Clamp(PlayerPrefs.GetInt(Preference, 2), 0, DealAnimationTimeline.SpeedCount - 1);
+                    _speed = DealAnimationTimeline.NormalizeSpeed(PlayerPrefs.GetInt(Preference, 2));
                 return _speed;
             }
         }
@@ -41,7 +41,7 @@ namespace Hokmnameh.Unity
         public void Observe(int round, int seat, int cursor, int cutIndex, GamePhase phase,
             bool publicPlayStarted, bool offlinePractice, double now) =>
             _timeline.Observe(round, seat, cursor, cutIndex, phase, publicPlayStarted,
-                offlinePractice, now, Time.frameCount, _speed);
+                offlinePractice, now, Time.frameCount, Speed);
 
         public void Draw(Rect table, int hakem, int ownSeat, double now, bool persian, System.Action<Rect, string, bool> label, CardBackPalette back)
         {

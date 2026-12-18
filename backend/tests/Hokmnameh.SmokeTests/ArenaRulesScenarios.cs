@@ -4,6 +4,7 @@ using System.Linq;
 using Hokmnameh.Api;
 using Hokmnameh.Core;
 using Hokmnameh.Core.Arena;
+using Hokmnameh.Unity;
 using Microsoft.Extensions.Configuration;
 
 // Opt-in, deterministic and entirely local. Fixtures use synthetic decks and
@@ -20,6 +21,7 @@ internal static class ArenaRulesScenarios
         VerifyDeadlineAndReplay();
         VerifySeatLegalProjection();
         VerifyTimeoutLiveness();
+        VerifyPresentation();
         Console.WriteLine("PASS: Arena authority isolation, precedence, deadlines, retries, ownership and terminal liveness");
     }
 
@@ -162,14 +164,126 @@ internal static class ArenaRulesScenarios
             "separate own-seat projection for follow and break options");
         Need(other.LegalCards.Length == 0 && other.BreakSuitCards.Length == 0 &&
             other.AvailableActions.Length == 0, "other seat cannot inspect acting seat's choices");
+        Need(ArenaPresentationPolicy.TryConfirmationCard(own,1,own.Revision,ArenaActionKind.PlayCard,1,out int ordinary)&&ordinary==1&&
+            ArenaPresentationPolicy.TryConfirmationCard(own,1,own.Revision,ArenaActionKind.BreakSuit,13,out int breaking)&&breaking==13&&
+            !ArenaPresentationPolicy.TryConfirmationCard(own,2,own.Revision,ArenaActionKind.BreakSuit,13,out var hidden)&&hidden==-1&&
+            !ArenaPresentationPolicy.TryConfirmationCard(own,1,own.Revision,ArenaActionKind.PlayCard,13,out _)&&
+            !ArenaPresentationPolicy.TryConfirmationCard(own,1,own.Revision-1,ArenaActionKind.BreakSuit,13,out _),
+            "confirmation preview carries only valid exact selected own card; no foreign, off-suit or stale preview");
+        var breakDraft=new ArenaBreakDraft();
+        Need(!breakDraft.TryArm(other,1)&&breakDraft.TryArm(own,1)&&breakDraft.Active(own,1),
+            "explicit Break opt-in requires current own legal Break card");
+        Need(!breakDraft.Active(round.Snapshot(1,round.TurnDeadlineMs),1)&&!breakDraft.Active(own,1),
+            "expired same-revision Break mode cannot reappear on retained projection");
+        Need(breakDraft.TryArm(own,1)&&!breakDraft.Active(other,1)&&!breakDraft.Active(own,1),
+            "foreign seat observation consumes opt-in even when revision matches");
+        Need(breakDraft.TryArm(own,1),"another explicit current opt-in is allowed");
         Need(Take(round, 1, 105, ArenaActionKind.PlayCard, 13).Status == ArenaActionStatus.NotAllowed &&
             Take(round, 1, 106, ArenaActionKind.BreakSuit, 1).Status == ArenaActionStatus.NotAllowed &&
             round.Snapshot(1, Start).YourCharges == 2, "ordinary off-suit and same-suit Break are both refused");
         RequireAccepted(Take(round, 1, 107, ArenaActionKind.BreakSuit, 13), "Break plays one own off-suit card");
         var after = round.Snapshot(1, Start);
+        Need(!breakDraft.Active(after,1)&&!breakDraft.Active(own,1)&&!breakDraft.TryArm(after,1),
+            "observed turn revision/charge change clears Break mode before selecting another card");
+        Console.WriteLine("PASS: S14-W02-T01/T03 BreakSuit opt-in expires on revision, seat or deadline; synthetic only");
         Need(after.YourCharges == 0 && !after.Hand.Contains(13) && after.Trick.Length == 2 &&
             after.Trick[1].Seat == 1 && after.Trick[1].Card == 13 && round.ActiveSeat == 2,
             "Break spends both charges exactly once and grants no extra turn");
+    }
+
+    private static void VerifyPresentation()
+    {
+        var round=Practice();
+        var view=round.Snapshot(0,Start);
+        Need(ArenaPresentationPolicy.CanConfirm(view,0,view.Revision,ArenaActionKind.DelegateTrump,-1)&&
+            ArenaPresentationPolicy.CanConfirm(view,0,view.Revision,ArenaActionKind.ChooseTrump,0)&&
+            !ArenaPresentationPolicy.CanConfirm(view,1,view.Revision,ArenaActionKind.ChooseTrump,0)&&
+            !ArenaPresentationPolicy.CanConfirm(view,0,view.Revision,ArenaActionKind.ChooseTrump,4)&&
+            !ArenaPresentationPolicy.CanConfirm(view,0,view.Revision,ArenaActionKind.DelegateTrump,0),
+            "Arena own-seat exact tactical selection and valid value");
+        Need(ArenaPresentationPolicy.SecondsRemaining(view)==12&&
+            !ArenaPresentationPolicy.CanConfirm(round.Snapshot(0,round.TurnDeadlineMs),0,view.Revision,ArenaActionKind.ChooseTrump,0),
+            "exclusive deadline blocks tactical confirmation");
+        RequireAccepted(Take(round,0,90,ArenaActionKind.DelegateTrump),"explicit delegate move");
+        var next=round.Snapshot(0,Start);
+        Need(!ArenaPresentationPolicy.CanConfirm(next,0,view.Revision,ArenaActionKind.DelegateTrump,-1)&&
+            ArenaPresentationPolicy.CanConfirm(round.Snapshot(2,Start),2,next.Revision,ArenaActionKind.ChooseTrump,1),
+            "stale selection closed on revision and correct delegated seat");
+        var cue=new ArenaPowerCue();cue.Observe(view.Revision,view.LastAction,Start);
+        cue.Observe(next.Revision,next.LastAction,Start);
+        var lateCue=new ArenaPowerCue();
+        lateCue.Observe(next.Revision,next.LastAction,Start);
+        Need(!lateCue.Highlight(next.Revision,next.LastAction,Start,true,false),"initial retained action never replays");
+        foreach(int seat in Enumerable.Range(0,4))
+        {
+            var own=round.Snapshot(seat,Start);
+            var seatCue=new ArenaPowerCue();seatCue.Observe(view.Revision,view.LastAction,Start);
+            seatCue.Observe(own.Revision,own.LastAction,Start);
+            Need(seatCue.Highlight(own.Revision,own.LastAction,Start,true,false)&&
+                !seatCue.Highlight(own.Revision,own.LastAction,Start,false,false)&&
+                !seatCue.Highlight(own.Revision,own.LastAction,Start,true,false),
+                "public power effect same for four private projections, optional and reduced motion off");
+        }
+        var reducedCue=new ArenaPowerCue();reducedCue.Observe(view.Revision,view.LastAction,Start);
+        reducedCue.Observe(next.Revision,next.LastAction,Start);
+        Need(!reducedCue.Highlight(next.Revision,next.LastAction,Start,true,true)&&
+            !reducedCue.Highlight(next.Revision,next.LastAction,Start,true,false),"reduced-motion receipt cannot replay on toggle");
+        Console.WriteLine("PASS: S14-W02-T02 disabled and reduced-motion public power receipts never replay on re-enable");
+        var identityCue=new ArenaPowerCue();
+        identityCue.Observe(view.Revision,view.LastAction,Start);
+        identityCue.Observe(next.Revision,next.LastAction,Start);
+        var original=next.LastAction!.Value;
+        var wrongActor=new ArenaActionReceipt(original.Kind,(original.Seat+1)%4,-1,original.Revision,false);
+        Need(!identityCue.Highlight(next.Revision,wrongActor,Start,true,false)&&
+            !identityCue.Highlight(next.Revision,next.LastAction,Start,true,false),
+            "mismatched public actor cannot highlight or replay old cue");
+        var missingCue=new ArenaPowerCue();
+        missingCue.Observe(view.Revision,view.LastAction,Start);
+        missingCue.Observe(next.Revision,next.LastAction,Start);
+        missingCue.Observe(next.Revision,null,Start+1);
+        Need(!missingCue.Highlight(next.Revision,next.LastAction,Start+2,true,false),
+            "same revision missing public receipt permanently consumes cue");
+        foreach(bool eligible in new[]{false,true})
+        foreach(bool foreground in new[]{false,true})
+        foreach(bool interactive in new[]{false,true})
+            Need(ArenaPresentationPolicy.CanInteractLocalLesson(eligible,foreground,interactive)==(eligible&&foreground&&interactive),
+                "offline Arena lesson requires eligible foreground AND touch viewport before local action and timed bot tick");
+        Need(SafeAreaLayout.TryCreateInteractive(360,800,0,0,360,800,160,out _)&&
+            !SafeAreaLayout.TryCreateInteractive(360,800,0,0,30,800,160,out _)&&
+            !SafeAreaLayout.TryCreateInteractive(360,800,0,0,100,800,640,out _),
+            "Arena shared viewport suppresses impossible touch or density-change frames");
+        Console.WriteLine("PASS: S14-W02-T01/T02/T03 eligible foreground and usable touch viewport required for offline lesson");
+        Console.WriteLine("PASS: S14-W02-T01/T02/T03 foreground interaction and exact public actor receipt continuity");
+        Need(!cue.Highlight(next.Revision,next.LastAction,Start+500,true,false)&&
+            !cue.Highlight(next.Revision,next.LastAction,Start+1,true,false),"expired cue cannot replay on clock rollback");
+        // Skip over genuine public authority revisions, then observe the next
+        // contiguous action: only the latter may have an animated highlight.
+        RequireAccepted(Take(round,2,91,ArenaActionKind.ChooseTrump,1),"delegated proposal");
+        RequireAccepted(Take(round,1,92,ArenaActionKind.VetoTrump),"opponent veto after proposal");
+        var skipped=round.Snapshot(0,Start);
+        lateCue.Observe(skipped.Revision,skipped.LastAction,Start);
+        Need(!lateCue.Highlight(skipped.Revision,skipped.LastAction,Start,true,false),"power after skipped revision is baseline, not replay");
+        RequireAccepted(Take(round,2,93,ArenaActionKind.ChooseTrump,2),"alternative trump");
+        var observed=round.Snapshot(0,Start);
+        lateCue.Observe(observed.Revision,observed.LastAction,Start);
+        RequireAccepted(Take(round,0,94,ArenaActionKind.TransferLead),"subsequent exact lead transfer");
+        var transferred=round.Snapshot(0,Start);
+        lateCue.Observe(transferred.Revision,transferred.LastAction,Start);
+        Need(lateCue.Highlight(transferred.Revision,transferred.LastAction,Start,true,false),"new contiguous public power appears");
+        int sandboxCases=0;
+        foreach(bool editor in new[]{false,true})
+        foreach(bool androidDevelopment in new[]{false,true})
+        foreach(bool diagnostics in new[]{false,true})
+        foreach(bool staging in new[]{false,true})
+        {
+            Need(ArenaPresentationPolicy.CanOpenLocalLesson(editor,androidDevelopment,diagnostics,staging)==
+                (editor||(androidDevelopment&&diagnostics&&staging)),"offline tutorial restricted to editor or diagnostic staging Android");
+            sandboxCases++;
+        }
+        Need(sandboxCases==16,"all local tutorial profile combinations");
+        Console.WriteLine("PASS: S14-W02-T01 offline lesson gated to editor or diagnostic staging Android, never production");
+        Console.WriteLine("PASS: S14-W02-T01/T02/T03 exact private card confirmation and no replay of retained or skipped public power cues");
+        Console.WriteLine("PASS: S14-W02-T01/T02/T03 tactical selection exact revision/seat/deadline, public-only optional cue and reduced motion; synthetic");
     }
 
     private static void VerifyTimeoutLiveness()

@@ -14,7 +14,7 @@ namespace Hokmnameh.Unity
     }
     internal sealed class NameBadge
     {
-        private GUIStyle _rtlStyle, _ltrStyle;
+        private GUIStyle _rtlStyle, _ltrStyle, _persianRtlStyle, _persianLtrStyle;
 
         public void Draw(Rect frame, string value, bool rtl, MatchStatusFa labels)
         {
@@ -23,10 +23,35 @@ namespace Hokmnameh.Unity
                 labels.TryDraw(frame, GUI.skin.label.normal.textColor, "guest")) return;
             _rtlStyle ??= CreateStyle(TextAnchor.MiddleRight);
             _ltrStyle ??= CreateStyle(TextAnchor.MiddleLeft);
-            // Nicknames are user data, not translated or reversed in the HUD.
+            // A nickname is logical user data. The visual adapter is limited
+            // to supported single-line Persian words; never truncate a visual
+            // glyph run into another apparent name.
             var style = rtl ? _rtlStyle : _ltrStyle;
             var full = ProfileHudText.Nickname(value, rtl);
-            var display = ProfileHudText.FitNickname(value, rtl,
+            if(!DisplayLabelPolicy.IsSafe(full,64))full=LobbyPresentationPolicy.UnknownValue;
+            if(LegacyPersianVisual.NeedsFont(full))
+            {
+                if(!LegacyPersianFont.TryVisual(full,out var visual,out var font,64))
+                {
+                    GUI.Label(frame,new GUIContent(LobbyPresentationPolicy.UnknownValue,full),style);
+                    return;
+                }
+                _persianRtlStyle ??= CreateStyle(TextAnchor.MiddleRight);
+                _persianLtrStyle ??= CreateStyle(TextAnchor.MiddleLeft);
+                var shaped=rtl?_persianRtlStyle:_persianLtrStyle;
+                shaped.font=font;
+                var content=new GUIContent(visual,full);
+                for(int size=17;size>=10;size--)
+                {
+                    shaped.fontSize=size;
+                    var measured=shaped.CalcSize(content);
+                    if(measured.x<=frame.width&&measured.y<=frame.height)
+                    {GUI.Label(frame,content,shaped);return;}
+                }
+                GUI.Label(frame,new GUIContent("…",full),style);
+                return;
+            }
+            var display = ProfileHudText.FitNickname(full, rtl,
                 text => style.CalcSize(new GUIContent(text)).x <= frame.width);
             GUI.Label(frame, new GUIContent(display, full), style);
         }
@@ -87,6 +112,12 @@ namespace Hokmnameh.Unity
 
         private bool DrawFitted(Rect frame, string text, string full, int largest, int smallest)
         {
+            _style.font=GUI.skin.label.font;
+            if(LegacyPersianVisual.NeedsFont(text))
+            {
+                if(!LegacyPersianFont.TryVisual(text,out var visual,out var font))return false;
+                text=visual;_style.font=font;
+            }
             var content = new GUIContent(text, full);
             for (int size = largest; size >= smallest; size--)
             {

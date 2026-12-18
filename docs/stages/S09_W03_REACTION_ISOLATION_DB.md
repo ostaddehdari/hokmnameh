@@ -1,0 +1,6 @@
+# S09-W03 controlled post-result table reactions
+
+- Approved policy remains opt-in and version-bound, free mode only. The trusted host must approve real release; no public activation in this change.
+- The disposable loopback PostgreSQL smoke fixture exercises existing storage/service methods, synthetic terminal windows in three phases, allowlisted exact IDs, original seat restrictions (including disabled sender), concurrent immutable choices, nonparticipant and restricted account denial, fixed release batch ordering, private mute and reporting, expiry, and unchanged gameplay event stream.
+- The synthetic windows are seeded directly to avoid a flaky wall-clock wait. They do **not** establish that a live encrypted replay produced a terminal event, do not exercise HTTP authentication, and do not simulate client click timing or prove real-world side-channel resistance. Existing production window creation still requires verified finished free-game replay; default policy stays disabled.
+- Residual risks: cross-service timing observation and collusion outside the game, production moderation integration, real-device Unity layout, real round completion / replay / authenticated endpoint integration. Independent release review is still required. No real players, content, records or secrets used.

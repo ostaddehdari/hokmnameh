@@ -1,0 +1,7 @@
+# S06-W06-T05 — private Hall player pilot
+
+The server maps the own-account Hall read/attempt only in Development with both Focus and Hall flags, plus independently injected `RoyalHallPuzzleStore` and `IRoyalHallPlayerAuthority`. No default publication, answer or review authority is installed. Every eligible view/attempt uses the exact approved immutable puzzle revision and approval receipt under the existing account lock, effective four collection completions, three trusted clues and current release approval. No client account/ownership/clue claim is accepted. The returned symbols have canonical enum order, never solution order. Only approved public bilingual hint text is exposed, only after eligibility. Historical Solved shows the completion at unlock (not present ownership) and durable cosmetic Pending/Claimed; no answer, private evidence, approval ID or entitlement internals leave the store.
+
+An incorrect valid guess is a free result, writes no wallet, piece, completion, outbox or achievement. Concurrent correct attempts use the existing one-account achievement/outbox transaction and replay. The separate settlement worker still checks effective ownership and release/review. Read and response are private no-store; no configuration flag alone can turn on publication.
+
+Acceptance uses disposable PostgreSQL approved synthetic content, authenticated HTTP, wrong/duplicate/stale guesses and peer isolation. Real puzzle/hint owner approval, trusted live adapters, Unity/device and release acceptance are external gates.

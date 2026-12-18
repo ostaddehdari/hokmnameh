@@ -7,68 +7,6 @@ using UnityEngine.Networking;
 
 namespace Hokmnameh.Unity
 {
-    [Serializable] internal sealed class ResultReactionItem
-    {
-        public int seat;
-        public string presetId;
-    }
-
-    [Serializable] internal sealed class ResultReactionView
-    {
-        public string revision;
-        public int phase, ownSeat, remainingMilliseconds;
-        public bool canChoose;
-        public string ownChoice;
-        public int[] mutedSeats, reportedSeats;
-        public ResultReactionItem[] items;
-
-        internal const int Choosing = 0, Released = 1, Closed = 2;
-        internal static bool KnownPreset(string value) =>
-            value is "gg" or "thanks" or "congrats" or "applause" or "handshake";
-
-        internal bool IsValidFor(int seat)
-        {
-            if (revision != "table-reactions-v1" || ownSeat != seat || seat is < 0 or > 3 ||
-                phase is < Choosing or > Closed || items == null || items.Length > 4 ||
-                !ValidSeatList(mutedSeats, seat) || !ValidSeatList(reportedSeats, seat) ||
-                (!string.IsNullOrEmpty(ownChoice) && !KnownPreset(ownChoice)) ||
-                (canChoose && (phase != Choosing || !string.IsNullOrEmpty(ownChoice))))
-                return false;
-            if (phase == Closed)
-                return remainingMilliseconds == 0 && items.Length == 0 && string.IsNullOrEmpty(ownChoice) &&
-                    mutedSeats.Length == 0 && reportedSeats.Length == 0;
-            if (remainingMilliseconds < 1 || remainingMilliseconds > (phase == Choosing ? 30000 : 120000))
-                return false;
-            if (phase == Choosing) return items.Length == 0 && reportedSeats.Length == 0;
-
-            var lastSeat = -1;
-            var hasOwnItem = false;
-            foreach (var item in items)
-            {
-                if (item == null || item.seat <= lastSeat || item.seat > 3 || !KnownPreset(item.presetId) ||
-                    Array.IndexOf(mutedSeats, item.seat) >= 0)
-                    return false;
-                lastSeat = item.seat;
-                if (item.seat != seat) continue;
-                if (item.presetId != ownChoice) return false;
-                hasOwnItem = true;
-            }
-            return hasOwnItem == !string.IsNullOrEmpty(ownChoice);
-        }
-
-        private static bool ValidSeatList(int[] seats, int ownSeat)
-        {
-            if (seats == null || seats.Length > 3) return false;
-            var last = -1;
-            foreach (var seat in seats)
-            {
-                if (seat <= last || seat > 3 || seat == ownSeat) return false;
-                last = seat;
-            }
-            return true;
-        }
-    }
-
     public sealed partial class OnlineClient
     {
         [Serializable] private sealed class ReactionChoiceBody { public string presetId; }
@@ -76,18 +14,27 @@ namespace Hokmnameh.Unity
         [Serializable] private sealed class ReactionReportBody { public string reason; }
 
         private string _reactionCatalogRoom;
-        private int _reactionScope = -1, _reactionRequestGeneration;
+        private int _reactionScope = -1;
+        private readonly ReactionAuthorityFence _reactionFence = new ReactionAuthorityFence();
+        internal long ReactionPanelGeneration => _reactionFence.Generation;
         private bool _reactionOpen, _reactionPending, _reactionUnavailable;
-        private double _reactionRefreshAt, _reactionDeadline;
+        private double _reactionRefreshAt;
+        private readonly ReactionWindowFence _reactionWindow = new ReactionWindowFence();
         private ResultReactionView _reactionView;
 
-        internal bool ResultReactionsOpen => IsCurrentReactionRoom(_reactionScope) && _reactionOpen;
+        internal bool ResultReactionsOpen => ReactionDeliveryEnabled && IsCurrentReactionRoom(_reactionScope) && _reactionOpen;
         internal bool ResultReactionsPending => ResultReactionsOpen && _reactionPending;
         internal bool ResultReactionsUnavailable => ResultReactionsOpen && _reactionUnavailable;
-        internal ResultReactionView ResultReactions =>
-            ResultReactionsOpen && _reactionView != null &&
-            (_reactionView.phase == ResultReactionView.Closed || Time.realtimeSinceStartupAsDouble < _reactionDeadline)
-                ? _reactionView : null;
+        internal ResultReactionView ResultReactions
+        {
+            get
+            {
+                if(!ResultReactionsOpen||_reactionView==null)return null;
+                if(_reactionWindow.Visible(_reactionView.phase,Time.realtimeSinceStartupAsDouble))return _reactionView;
+                if(_reactionWindow.ClockFault){_reactionView=null;_reactionUnavailable=true;}
+                return null;
+            }
+        }
 
         internal void DiscoverResultReactions()
         {
@@ -101,11 +48,24 @@ namespace Hokmnameh.Unity
             if (!ReactionDeliveryEnabled || !IsCurrentReactionRoom(_roomGeneration)) return;
             bool open = !ResultReactionsOpen;
             _reactionScope = _roomGeneration;
-            _reactionRequestGeneration++;
+            _reactionFence.Invalidate();
             _reactionOpen = open;
             _reactionPending = _reactionUnavailable = false;
             _reactionView = null;
             _reactionRefreshAt = 0;
+            _reactionWindow.Reset();
+        }
+
+        private void InvalidateReactionAuthority()
+        {
+            if (!_reactionPending && _reactionView == null && !_reactionUnavailable && _reactionRefreshAt == 0) return;
+            _reactionFence.Invalidate();
+            _reactionPending = _reactionUnavailable = false;
+            _reactionView = null;
+            _reactionRefreshAt = 0;
+            _reactionWindow.Reset();
+            // Preserve explicit open intent in this room only. Upon a fresh
+            // authoritative snapshot, perform GET; never auto-repeat a write.
         }
 
         internal void TickResultReactions()
@@ -125,64 +85,71 @@ namespace Hokmnameh.Unity
 
         internal void ChooseResultReaction(string presetId)
         {
-            if (ResultReactions is { phase: ResultReactionView.Choosing, canChoose: true } &&
-                ResultReactionView.KnownPreset(presetId))
+            if (ResultReactionPanelPolicy.Choose(ResultReactions,presetId))
                 StartReactionRequest("POST", "/choice", JsonUtility.ToJson(new ReactionChoiceBody { presetId = presetId }));
         }
 
         internal void MuteResultReaction(int seat, bool muted)
         {
-            if (ResultReactions is { phase: ResultReactionView.Released } view &&
-                seat is >= 0 and <= 3 && seat != view.ownSeat)
+            if (ResultReactionPanelPolicy.Mute(ResultReactions,seat))
                 StartReactionRequest("PUT", "/mutes/" + seat, JsonUtility.ToJson(new ReactionMuteBody { muted = muted }));
         }
 
         internal void ReportResultReaction(int seat, string reason)
         {
-            if (ResultReactions is not { phase: ResultReactionView.Released } view || seat == view.ownSeat ||
-                Array.IndexOf(view.reportedSeats, seat) >= 0 || !Array.Exists(view.items, item => item.seat == seat) ||
-                reason is not ("harassment" or "suspected-signaling" or "other-policy"))
+            if (!ResultReactionPanelPolicy.Report(ResultReactions,seat,reason))
                 return;
             StartReactionRequest("POST", "/reports/" + seat, JsonUtility.ToJson(new ReactionReportBody { reason = reason }));
         }
 
         private bool IsCurrentReactionRoom(int generation) =>
-            !_stopped && generation == _roomGeneration && !string.IsNullOrEmpty(_token) &&
-            !AwaitingRoomState && State?.room is { mode: "free", phase: (int)GamePhase.Finished } room &&
+            !_stopped && !SessionRejected && generation == _roomGeneration && !string.IsNullOrEmpty(_token) &&
+            State?.room is { started:true } room && State.game is { } game &&
+            _roomSeat>=0&&_roomSeat<=3&&game.yourSeat==_roomSeat&&State.stateVersion>=1&&State.stateVersion==_lastAcceptedRoomVersion&&
             string.Equals(room.id, _roomId, StringComparison.OrdinalIgnoreCase) &&
-            State.game?.phase == (int)GamePhase.Finished;
+            ResultReactionPanelPolicy.FinishedFree(room.mode,room.phase,game.phase,AwaitingRoomState);
 
         private void StartReactionRequest(string method, string suffix, string json)
         {
             if (!ResultReactionsOpen || _reactionPending || !ReactionDeliveryEnabled ||
                 !Guid.TryParse(_roomId, out var match) || match == Guid.Empty ||
                 !Uri.TryCreate(_baseUrl, UriKind.Absolute, out var uri) ||
+                !string.IsNullOrEmpty(uri.UserInfo)||!string.IsNullOrEmpty(uri.Query)||!string.IsNullOrEmpty(uri.Fragment)||
                 (uri.Scheme != Uri.UriSchemeHttps && !DevPhoneEndpointGuard.IsLocalDevelopmentUrl(_baseUrl)))
                 return;
             _reactionPending = true;
             _runner.StartCoroutine(ReadOrWriteReaction(method,
                 "/api/v1/rooms/" + match.ToString("D") + "/result-reactions" + suffix, json,
-                _reactionRequestGeneration, _hudRefresh.CaptureIdentity()));
+                _reactionFence.Generation, _hudRefresh.CaptureIdentity()));
         }
 
-        private IEnumerator ReadOrWriteReaction(string method, string path, string json, int ticket, long identity)
+        private IEnumerator ReadOrWriteReaction(string method, string path, string json, long ticket, long identity)
         {
             var sentAt = Time.realtimeSinceStartupAsDouble;
             using (var request = new UnityWebRequest(_baseUrl + path, method))
             {
-                request.downloadHandler = new DownloadHandlerBuffer();
+                var download=new BoundedReactionDownload();request.downloadHandler=download;
                 if (json != null)
                 {
                     request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
                     request.SetRequestHeader("Content-Type", "application/json");
                 }
                 request.SetRequestHeader("Authorization", "Bearer " + _token);
+                request.SetRequestHeader("Accept","application/json");
                 request.redirectLimit = 0;
                 request.timeout = 6;
-                yield return request.SendWebRequest();
-                if (_stopped || ticket != _reactionRequestGeneration || !_hudRefresh.IsCurrentIdentity(identity)) yield break;
+                var transfer=request.SendWebRequest();
+                while(!transfer.isDone)
+                {
+                    if(!_reactionFence.Accept(ticket,ResultReactionsOpen)||!_hudRefresh.IsCurrentIdentity(identity))
+                    {request.Abort();if(_reactionFence.Accept(ticket,true))InvalidateReactionAuthority();yield break;}
+                    yield return null;
+                }
+                if (_stopped || !_reactionFence.Accept(ticket, true) || !_hudRefresh.IsCurrentIdentity(identity)) yield break;
                 _reactionPending = false;
-                if (!ResultReactionsOpen) yield break;
+                if (!_reactionFence.Accept(ticket, ResultReactionsOpen))
+                { InvalidateReactionAuthority(); yield break; }
+                if(request.responseCode==401){RejectRoomSession();yield break;}
                 if (method != "GET" && request.responseCode is 204 or 409)
                 {
                     _reactionView = null;
@@ -190,24 +157,21 @@ namespace Hokmnameh.Unity
                     yield break;
                 }
                 ResultReactionView incoming = null;
-                if (method == "GET" && request.responseCode == 200 && request.downloadedBytes <= 4096)
-                {
-                    try { incoming = JsonUtility.FromJson<ResultReactionView>(request.downloadHandler.text); }
-                    catch (ArgumentException) { }
-                }
-                if (incoming == null || !incoming.IsValidFor(_roomSeat))
+                if (method == "GET" && request.responseCode == 200 && request.result == UnityWebRequest.Result.Success)
+                    incoming=download.Decode();
+                var now = Time.realtimeSinceStartupAsDouble;
+                if (incoming == null || !incoming.IsValidFor(_roomSeat) || !_reactionWindow.Accept(incoming,sentAt,now))
                 {
                     _reactionView = null;
                     _reactionUnavailable = true;
                     yield break;
                 }
                 _reactionView = incoming;
-                _reactionDeadline = sentAt + incoming.remainingMilliseconds / 1000d;
-                var now = Time.realtimeSinceStartupAsDouble;
                 _reactionRefreshAt = incoming.phase == ResultReactionView.Choosing
-                    ? Math.Max(now + .75d, _reactionDeadline)
-                    : Math.Max(now + .75d, Math.Min(_reactionDeadline, now + 5d));
+                    ? Math.Max(now + .75d, _reactionWindow.Deadline)
+                    : Math.Max(now + .75d, Math.Min(_reactionWindow.Deadline, now + 5d));
             }
         }
     }
 }
+

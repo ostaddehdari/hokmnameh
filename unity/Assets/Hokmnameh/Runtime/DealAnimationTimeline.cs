@@ -27,6 +27,9 @@ namespace Hokmnameh.Unity
         private static readonly float[] CutSeconds = { 0f, .14f, .28f, .42f };
         private static readonly float[] ShuffleSeconds = { 0f, .18f, .34f, .52f };
         internal static int SpeedCount => Seconds.Length;
+        // All four UI modes share this exclusive range. Unknown persisted
+        // preferences reduce motion rather than clamp to the fastest/longest mode.
+        internal static int NormalizeSpeed(int value)=>value>=0&&value<SpeedCount?value:0;
 
         private double _shuffleStart, _shuffleEnd, _cutStart, _cutEnd;
         private bool _cutPendingSeen, _awaitingBaseline;
@@ -34,6 +37,8 @@ namespace Hokmnameh.Unity
         private readonly double[] _start = new double[3];
         private readonly double[] _end = new double[3];
         private int _round, _seat = -1, _lastStage = -1;
+        private double _lastClock = -1d;
+        private int _lastFrame = -1;
 
         internal void Reset()
         {
@@ -41,6 +46,8 @@ namespace Hokmnameh.Unity
             _seat = -1;
             _lastStage = -1;
             _awaitingBaseline = false;
+            _lastClock = -1d;
+            _lastFrame = -1;
             SuppressMotion();
         }
 
@@ -59,8 +66,9 @@ namespace Hokmnameh.Unity
         internal void NotePendingCut()
         {
             ClearTimeline();
-            _awaitingBaseline = false;
-            _cutPendingSeen = true;
+            // The same pending cut can still be visible on reconnect or
+            // resume; it cannot cancel an outstanding baseline fence.
+            _cutPendingSeen = !_awaitingBaseline;
         }
 
         internal void SuppressMotion()
@@ -82,6 +90,11 @@ namespace Hokmnameh.Unity
         internal void Observe(int round, int seat, int cursor, int cutIndex, GamePhase phase,
             bool publicPlayStarted, bool offlinePractice, double now, int frame, int speed)
         {
+            if (!AcceptClock(now) || frame<0 || frame<_lastFrame)
+            {RequireFreshBaseline();return;}
+            _lastFrame=frame;
+            speed=NormalizeSpeed(speed);
+            if(speed==0)SuppressMotion();
             // A pending marker can survive a waiting projection. It is consumed
             // only by a usable public deal snapshot.
             if (phase == GamePhase.Waiting)
@@ -99,7 +112,17 @@ namespace Hokmnameh.Unity
                 cursor == E04DealPlan.Cursor(1) ? 1 : cursor == E04DealPlan.Cursor(2) ? 2 : -1;
             if (stage < 0 || (stage == 0 && phase != GamePhase.ChoosingTrump && phase != GamePhase.DealingSecond) ||
                 (stage == 1 && phase != GamePhase.DealingFinal) || (stage == 2 && phase != GamePhase.Playing))
+            {
+                // An unusable authority projection must not keep old motion
+                // visible or replay queued cards when a coherent baseline returns.
+                RequireFreshBaseline();
                 return;
+            }
+
+            // Delayed same-seat projections never rewind a live renderer.
+            // Room/session transitions call Reset before a new stream.
+            if (seat==_seat&&_round>0&&(round<_round||round==_round&&stage<_lastStage))
+            {SuppressMotion();return;}
 
             if (_awaitingBaseline)
             {
@@ -118,6 +141,8 @@ namespace Hokmnameh.Unity
             if (newRound)
             {
                 Reset();
+                _lastClock=now;
+                _lastFrame=frame;
                 _round = round;
                 _seat = seat;
                 if (stage > 0 || phase != GamePhase.ChoosingTrump)
@@ -160,8 +185,18 @@ namespace Hokmnameh.Unity
             _lastStage = stage;
         }
 
+        // Both observation and drawing share one monotone clock watermark. A
+        // delayed draw, frame rollback or invalid clock cannot resurrect a cue.
+        private bool AcceptClock(double now)
+        {
+            if(double.IsNaN(now)||double.IsInfinity(now)||now<0||now<_lastClock)return false;
+            _lastClock=now;
+            return true;
+        }
+
         internal DealMotionFrame At(double now)
         {
+            if(!AcceptClock(now)){RequireFreshBaseline();return default;}
             if (now >= _shuffleStart && now < _shuffleEnd)
                 return new DealMotionFrame(DealMotionCue.Shuffle, -1, (now - _shuffleStart) / (_shuffleEnd - _shuffleStart));
             if (now >= _cutStart && now < _cutEnd)

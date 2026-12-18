@@ -20,6 +20,7 @@ internal static class E04AcceptanceScenarios
 
     internal static void Run()
     {
+        E04AttemptAuditSmoke.Run();
         using var store = new FixtureStore();
         var clock = new FixtureClock();
         var seats = Enumerable.Range(1, 4).Select(seat => new Guid(seat, 0, 0, new byte[8])).ToArray();
@@ -280,12 +281,68 @@ internal static class E04AcceptanceScenarios
                 ExpectSame(final[seat], replay.Snapshot(seat));
             }
 
+            foreach(int speed in Enumerable.Range(0,DealAnimationTimeline.SpeedCount))
+            {
+                var jitter=new DealAnimationTimeline();
+                double now=10;
+                jitter.NotePendingCut();
+                // All four seat clocks run the identical pure runtime timeline,
+                // but include missed frames, stale packets and clock rollback.
+                jitter.Observe(initial[seat].round,seat,initial[seat].dealCursor,initial[seat].cutIndex,
+                    (GamePhase)initial[seat].phase,false,false,now,1,speed);
+                var first=jitter.At(now);
+                Need(speed==0?first.Cue==DealMotionCue.None:first.Cue==DealMotionCue.Shuffle,"speed setting uses public cue only");
+                int fps=rates[seat];
+                for(int frame=2;frame<=fps;frame++)
+                {
+                    double step=(frame%7==0?3d:1d)/fps;
+                    now+=step;
+                    jitter.Observe(initial[seat].round,seat,initial[seat].dealCursor,initial[seat].cutIndex,
+                        (GamePhase)initial[seat].phase,false,false,now,frame,speed);
+                    var cue=jitter.At(now);
+                    Need(cue.Progress is >=0 and <=1,"jitter frame bounded");
+                }
+                Need(jitter.At(now-0.01).Cue==DealMotionCue.None,"clock rollback must not replay motion");
+                now+=1d/fps;
+                jitter.Observe(final[seat].round,seat,final[seat].dealCursor,final[seat].cutIndex,
+                    (GamePhase)final[seat].phase,false,false,now,fps+1,speed);
+                Need(jitter.At(now).Cue==DealMotionCue.None,"coherent post-rollback baseline must not replay packets");
+                jitter.Observe(initial[seat].round,seat,initial[seat].dealCursor,initial[seat].cutIndex,
+                    (GamePhase)initial[seat].phase,false,false,now+.01,fps,speed);
+                Need(jitter.At(now+.01).Cue==DealMotionCue.None,"out-of-order frame must not rewind renderer");
+                now+=.02;
+                jitter.Observe(final[seat].round,seat,final[seat].dealCursor,final[seat].cutIndex,
+                    (GamePhase)final[seat].phase,false,false,now,fps+2,speed);
+                Need(jitter.At(now).Cue==DealMotionCue.None,"fresh authority baseline after stale frame");
+                jitter.RequireFreshBaseline();
+                jitter.Observe(final[seat].round,seat,final[seat].dealCursor,final[seat].cutIndex,
+                    (GamePhase)final[seat].phase,false,false,now+.02,fps+3,speed);
+                Need(jitter.At(now+.02).Cue==DealMotionCue.None,"authority loss cannot replay intervening deal steps");
+                ExpectSame(final[seat],replay.Snapshot(seat));
+            }
+
             var resumed = new DealAnimationTimeline();
             resumed.RequireFreshBaseline();
             Observe(resumed, final[seat], 5, 1);
             Need(resumed.At(5).Cue == DealMotionCue.None, "Reconnect uses current baseline without replaying deals");
+
+            var resumedCut = new DealAnimationTimeline();
+            resumedCut.RequireFreshBaseline();
+            resumedCut.NotePendingCut();
+            resumedCut.Observe(initial[seat].round,seat,0,0,GamePhase.Waiting,false,false,20,1,2);
+            resumedCut.NotePendingCut();
+            Observe(resumedCut,initial[seat],20.1,2);
+            Need(resumedCut.At(20.1).Cue==DealMotionCue.None,
+                "retained waiting cut cannot cancel resume baseline");
+            resumedCut.NotePendingCut();
+            resumedCut.Observe(initial[seat].round+1,seat,initial[seat].dealCursor,initial[seat].cutIndex,
+                (GamePhase)initial[seat].phase,false,false,21,3,2);
+            Need(resumedCut.At(21).Cue==DealMotionCue.Shuffle,
+                "a later new-round cut after coherent baseline still shows legitimate motion");
         }
+        Console.WriteLine("PASS: S12-W04-T04 retained pending cut cannot override fresh baseline on four synthetic seats");
         Console.WriteLine("E04 presentation timeline checked at synthetic 15/30/60/120 FPS, with and without Skip.");
+        Console.WriteLine("PASS: S12-W04-T04 same four seat replay states, all motion speeds, frame gaps, stale frame, backward clock and authority-loss baselines; synthetic");
     }
 
     private static void Observe(DealAnimationTimeline timeline, GameSnapshot snapshot, double time, int frame) =>
@@ -327,6 +384,76 @@ internal static class E04AcceptanceScenarios
             left.dealCursor == right.dealCursor && left.cutIndex == right.cutIndex &&
             left.shuffleCommitment == right.shuffleCommitment && left.hand.SequenceEqual(right.hand),
             "Presentation and exact authority replay retain the same commitment, turn and hand");
+    }
+
+
+    internal static async Task RunLanParityAsync()
+    {
+        using var store = new FixtureStore();
+        var clock = new FixtureClock();
+        Guid id = new("e0400000-0000-4000-8000-000000000321");
+        Guid[] seats = Enumerable.Range(1,4).Select(seat => new Guid(seat, 0, 0, new byte[8])).ToArray();
+        var backend = OpenRoom(id, seats, clock, store);
+        backend.Cut(seats[3], new CutCardRequest(17, Guid.NewGuid(), Cursor(State(backend,seats[3]))));
+        var proof = store.Proofs.Single();
+        // Only the fixture supplies the backend's synthetic proof to the LAN
+        // authority. Production hosts continue creating random private deals.
+        using var host = new LanHost(id, (match, round, rule) => E04Shuffle.Create(match, round, rule, proof.Seed, proof.Nonce));
+        int port = host.Start(System.Net.IPAddress.Loopback, 0);
+        using var g1 = new LanClient();
+        using var g2 = new LanClient();
+        using var g3 = new LanClient();
+        LanClient[] guests = { g1, g2, g3 };
+        var transports = guests.Select((g,i) => g.ConnectAsync("127.0.0.1",host.GetJoinCode(i+1),port)).ToArray();
+        async Task Until(Func<bool> condition, string label)
+        {
+            long started = System.Diagnostics.Stopwatch.GetTimestamp();
+            while (!condition() && System.Diagnostics.Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(5))
+            {
+                host.Pump();
+                foreach (var guest in guests) guest.Pump();
+                await Task.Delay(5);
+            }
+            Need(condition(), "LAN parity: " + label);
+        }
+        static string Encode(GameSnapshot value) => JsonSerializer.Serialize(value,JsonOptions.Default);
+        int snapshots = 0;
+        async Task Compare(bool waitForGuests)
+        {
+            var expected = seats.Select(account => Snapshot(State(backend,account))).ToArray();
+            bool HostMatches() => Enumerable.Range(0,4).All(seat => Encode(host.Game.Snapshot(seat)) == Encode(expected[seat]));
+            bool GuestsMatch() => guests.Select((g,i) => g.Snapshot is { } snap && Encode(snap) == Encode(expected[i+1])).All(x => x);
+            await Until(() => HostMatches() && (!waitForGuests || GuestsMatch()), "exact per-seat snapshot");
+            snapshots += waitForGuests ? 7 : 4;
+        }
+        await Until(() => guests.All(g => g.CutSeat == 3 && g.CutCommitment == proof.Commitment), "same pre-cut commitment");
+        g3.SelectCut(17);
+        await Compare(true);
+        backend.ChooseTrump(seats[0], new VersionedTrumpRequest(0,Guid.NewGuid(),Cursor(State(backend,seats[0]))));
+        host.LocalChooseTrump(0);
+        await Compare(true);
+        int plays = 0;
+        while (backend.View().Phase == (int)GamePhase.Playing && plays < 52)
+        {
+            var view = Snapshot(State(backend,seats[0]));
+            int seat = view.turn;
+            var own = State(backend,seats[seat]);
+            var hand = Snapshot(own);
+            int card = ClassicRules.LegalCards(hand.hand,hand.ledSuit)[0];
+            backend.Play(seats[seat], new VersionedPlayRequest(card,Guid.NewGuid(),Cursor(own)));
+            if (seat == 0) host.LocalPlay(card);
+            else guests[seat-1].Play(card);
+            // LAN immediately announces the next cut after the round closes.
+            // The final core state remains available for exact comparison, while
+            // guest presentations intentionally stop showing the previous hand.
+            await Compare(backend.View().Phase == (int)GamePhase.Playing);
+            plays++;
+        }
+        Need(plays >= 28 && plays <= 52 && backend.View().Phase != (int)GamePhase.Playing,
+            "LAN parity completes round under shared rules");
+        host.Dispose();
+        await Task.WhenAll(transports).WaitAsync(TimeSpan.FromSeconds(5));
+        Console.WriteLine($"PASS: S05-W04-T01 real backend and LAN authority same E04 proof, {plays} identical legal plays, {snapshots} exact seat snapshots");
     }
 
     private static GameRoom OpenRoom(Guid matchId, Guid[] seats, FixtureClock clock, FixtureStore store)

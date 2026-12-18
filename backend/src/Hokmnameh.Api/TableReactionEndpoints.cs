@@ -1,6 +1,10 @@
 using System.Security.Cryptography;
 using Hokmnameh.Core;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Configuration;
 using Npgsql;
 
 namespace Hokmnameh.Api;
@@ -71,7 +75,7 @@ internal static class TableReactionEndpoints
     private static async Task<IResult> WithActor(HttpContext context, AuthService auth, CancellationToken ct,
         Func<Guid, IResult> handle)
     {
-        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers.CacheControl = "private, no-store";
         try
         {
             var identity = await auth.ValidateAsync(context.Request, ct);
@@ -92,3 +96,4 @@ internal static class TableReactionEndpoints
         _ => Results.NotFound()
     };
 }
+

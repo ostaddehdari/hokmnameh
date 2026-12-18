@@ -70,6 +70,14 @@ deadline disables the response affordance while the view waits for the server.
 The projection needs no opponent identity, account ID, ticket or MMR. It does not
 wire the public lobby, add endpoints, show any mixed lineup, or enable Ranked.
 
+In Unity Editor Play Mode, the Ranked tile opens a Solo or Duo rehearsal. A
+local controller supplies queue samples, invitation responses and all four
+independent Ready decisions to the projection. Queue age and Ready deadlines
+use the Editor's monotonic clock. Cutoff, cancellation, connection loss, and
+the return of an eligible whole ticket can be rehearsed with synthetic seats.
+Mixed lineups and live admission depend on the approved UI policy and the
+server queue and allocation integration.
+
 ## Internal ranked Ready transition (S07-W06-T02/T03)
 
 The immutable Ready model freezes the admitted ticket/seat mapping and takes a server-provided
@@ -148,6 +156,13 @@ of Forgotten Kings. This overlay is distinct from the dashboard, blocks backgrou
 input and returns focus to the entry button. It is story-only: no fabricated piece
 counts, rank, balances or claim actions. Live content, progress, reward claims and
 the official ranked result integration remain separate work.
+
+The Royal Legacy preview also opens an explicitly labeled Editor rehearsal
+with local sample records. It covers Focus, all four collections, a sample
+win, skippable restoration, a pending and resolved cosmetic claim, showcase
+visibility, two read-only sample seasons, and the secret-room symbol puzzle.
+The rehearsal supports Persian and English, logical focus order and Unity
+accessibility nodes. Screen reader and low-end device acceptance are pending.
 
 ## Academy Classic rules reference (S06-W03-T03)
 
@@ -988,6 +1003,15 @@ requires fresh authorized state before enabling commands. Authoritative
 401 stops the session, and missing/foreign room stops the retry loop;
 ordinary network interruptions remain retryable. No separate long-lived
 resume secret, external storage, or client-selected seat is introduced.
+
+When a player returns to the main menu and opens the online view again,
+the launcher can resume its most recent unfinished room. Its runtime
+session memory holds the room ID, expected seat and highest accepted
+cursor under the remembered API and account. A fresh bearer-authorized
+HTTP snapshot must succeed before the replacement WebSocket starts.
+Account changes, definitive access rejection and a finished match clear
+the corresponding resume point. The entry is scoped to the lifetime of
+the launcher and is never written to disk.
 
 ## Own-account behavior evidence context (S04-W03-T02)
 

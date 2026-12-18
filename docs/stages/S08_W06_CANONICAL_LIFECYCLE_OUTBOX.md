@@ -1,0 +1,3 @@
+# S08-W06 — audited lifecycle and outbox reconciliation
+
+Publication initializes the existing audited lifecycle as paused, no activation by publication. Focus and victory share that canonical availability; prior parallel v1 rehearsal availability is retained but not consulted. Administrator evidence/CAS atomically appends audit and notification. Historical definition, focus-at-start and ownership remain readable. Disposable PostgreSQL proof covers activation, pause/replay/stale version, one notification, archive, completion before award outbox ack, missing resolver and exact replay. Live admin auth, worker scheduling, actual notification delivery, production approvals and staging remain gated.

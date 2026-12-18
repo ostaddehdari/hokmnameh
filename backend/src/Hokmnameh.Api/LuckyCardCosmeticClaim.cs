@@ -6,7 +6,7 @@ internal readonly record struct LuckyCardCosmeticPool(Guid PoolId, DateTimeOffse
 internal readonly record struct LuckyCardCosmeticGrant(Guid AccountId, Guid CycleId, Guid PoolId,
     string CosmeticId, DateTimeOffset ClaimedAt, DateTimeOffset ExpiresBefore);
 
-internal enum LuckyCardClaimDecision { Proposed, Replay, Closed, Exhausted, Conflict }
+internal enum LuckyCardClaimDecision { Proposed, Replay, Closed, Exhausted, Conflict, Applied }
 
 internal readonly record struct LuckyCardClaimPlan(LuckyCardClaimDecision Decision,
     LuckyCardCosmeticGrant? Grant = null);

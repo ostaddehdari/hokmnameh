@@ -18,7 +18,13 @@ internal struct PairedWinChanges
 
     internal DecisionInterval Interval(int samples, int comparisons, bool nonNegative)
     {
-        if (comparisons == 0) return new(0, 0, 0);
+        if (samples <= 0 || comparisons < 0 || Math.Abs((long)_netWins) > samples)
+            throw new ArgumentOutOfRangeException(nameof(samples));
+        if (comparisons == 0)
+        {
+            if (_netWins != 0) throw new ArgumentException("No comparisons cannot contain paired changes.");
+            return new(0, 0, 0); // structural: exactly one legal option, not a confidence estimate
+        }
         double estimate = (double)_netWins / samples;
         double width = Math.Sqrt(2 * Math.Log(2 * comparisons / 0.05) / samples);
         return new(estimate, Math.Max(nonNegative ? 0 : -1, estimate - width), Math.Min(1, estimate + width));
@@ -26,6 +32,8 @@ internal struct PairedWinChanges
 
     internal static DecisionPolicyEvidence Evidence(int wins, int samples, PairedWinChanges own, PairedWinChanges partner)
     {
+        if (samples <= 0 || wins < 0 || wins > samples)
+            throw new ArgumentOutOfRangeException(nameof(wins));
         var (p, lower, upper) = BaselineRound.WinInterval(wins, samples);
         // The modeled chance that two independent synthetic deals yield
         // different outcomes with the same action and continuation policy.

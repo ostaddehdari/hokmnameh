@@ -31,6 +31,7 @@ jobs:
           python3 -m json.tool docs/e04_decision_set_v1.json >/dev/null
           python3 -m json.tool docs/e04_test_vector_v1.json >/dev/null
           node docs/verify-e04-decision-v1.mjs
+          node tools/test-entropy-assessment.mjs
           node tools/verify-replay-fixture.mjs
           node 0000/change-control/verify-change-control.mjs --self-test
           python3 -m json.tool docs/planning/backlog.json >/dev/null
@@ -43,6 +44,7 @@ jobs:
           python3 -m json.tool deploy/operations-contract.json >/dev/null
           node tools/verify-s01-operations.mjs
           node tools/test-health-monitor.mjs
+          node tools/test-release-evidence.mjs
           git diff --check
       - name: Confirm no tracked local env file
         run: |
@@ -103,6 +105,8 @@ jobs:
           HOKM_SMOKE_OTP_DB='Host=127.0.0.1;Port=15432;Database=hokmnameh_ci;Username=hokm_ci;Password=disposable-ci-only' \
           HOKM_SMOKE_OTP_KEY="$(openssl rand -base64 32)" \
             dotnet run --project backend/tests/Hokmnameh.SmokeTests/Hokmnameh.SmokeTests.csproj -c Release
+          HOKM_SMOKE_OTP_DB='Host=127.0.0.1;Port=15432;Database=hokmnameh_ci;Username=hokm_ci;Password=disposable-ci-only' \
+            dotnet run --project backend/tests/Hokmnameh.SmokeTests/Hokmnameh.SmokeTests.csproj --no-build -c Release -- --s12-mm01-db-load
           export ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://127.0.0.1:5081
           dotnet run --project backend/src/Hokmnameh.Api/Hokmnameh.Api.csproj -c Release \
             --no-launch-profile >"$RUNNER_TEMP/dev-phone-api.log" 2>&1 &
@@ -279,6 +283,12 @@ jobs:
           docker compose restart api
           ./deploy/scripts/check.sh
           node tools/test-match-audit.mjs
+      - name: Exercise actual disposable database and loopback proxy loss
+        run: |
+          set -euo pipefail
+          docker compose restart api
+          ./deploy/scripts/check.sh
+          node tools/test-isolated-chaos.mjs
       - name: Verify health alert delivery
         run: node tools/test-health-monitor.mjs
       - name: Clean up operations drill
@@ -290,3 +300,188 @@ jobs:
 
 # Deployment is deliberately NOT triggered by push or pull_request.
 # Production requires a separately authorized operator, backup, and verified VPS access.
+
+  network-synthetic-acceptance:
+    name: S12 actual local HTTP 100-4000 client identities
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: hokmnameh_ci
+          POSTGRES_USER: hokm_ci
+          POSTGRES_PASSWORD: disposable-ci-only
+        ports:
+          - 15432:5432
+        options: >-
+          --health-cmd "pg_isready -U hokm_ci -d hokmnameh_ci"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Apply migrations to disposable PostgreSQL
+        run: |
+          set -euo pipefail
+          for migration in backend/db/migrations/[0-9]*.sql; do
+            docker run --rm --network host -e PGPASSWORD=disposable-ci-only \
+              -v "$PWD:/src:ro" postgres:18-alpine \
+              psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 15432 -U hokm_ci -d hokmnameh_ci \
+              -f "/src/$migration" >/dev/null
+          done
+      - name: Build actual API host
+        run: dotnet build backend/src/Hokmnameh.Api/Hokmnameh.Api.csproj -c Release -warnaserror
+      - name: Measure four real HTTP load and reconnect tiers
+        env:
+          ASPNETCORE_ENVIRONMENT: Development
+          ASPNETCORE_URLS: http://127.0.0.1:5084
+          ConnectionStrings__Postgres: Host=127.0.0.1;Port=15432;Database=hokmnameh_ci;Username=hokm_ci;Password=disposable-ci-only;Application Name=hokmnameh-load-fixture;Maximum Pool Size=32;Timeout=10;Command Timeout=15
+          Hokm__TurnSeconds: '120'
+          HOKM_CI_LOAD: 'true'
+          HOKM_CI_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          export Hokm__AuditKeyBase64="$(openssl rand -base64 32)"
+          dotnet backend/src/Hokmnameh.Api/bin/Release/net10.0/Hokmnameh.Api.dll >"$RUNNER_TEMP/s12-load-api.log" 2>&1 &
+          export HOKM_CI_API_PID=$!
+          trap 'kill "$HOKM_CI_API_PID" 2>/dev/null || true; rm -f "$RUNNER_TEMP/s12-load-api.log"' EXIT
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:5084/hokmnameh/health/ready >/dev/null; then break; fi
+            kill -0 "$HOKM_CI_API_PID"
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:5084/hokmnameh/health/ready >/dev/null
+          node tools/test-s12-network-load.mjs
+
+  local-synthetic-acceptance:
+    name: S12 local 100-4000 synthetic seats
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Build local scenario harness
+        run: dotnet build backend/tests/Hokmnameh.SmokeTests/Hokmnameh.SmokeTests.csproj -c Release -warnaserror
+      - name: Measure all four process-local tiers
+        shell: bash
+        run: |
+          set -euo pipefail
+          for tier in 100 500 1000 4000; do
+            dotnet run --project backend/tests/Hokmnameh.SmokeTests --no-build -c Release -- --s12-local-scenarios "$tier"
+          done
+
+  domain-synthetic-acceptance:
+    name: S12 E04, ranked and Royal synthetic acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Build domain acceptance harness
+        run: dotnet build backend/tests/Hokmnameh.SmokeTests/Hokmnameh.SmokeTests.csproj -c Release -warnaserror
+      - name: E04 rules, independent vector and timeline
+        run: |
+          set -euo pipefail
+          node docs/verify-e04-decision-v1.mjs
+          dotnet run --project backend/tests/Hokmnameh.SmokeTests --no-build -c Release -- --s12-e04
+      - name: Ranked deterministic cases and bounded local scenarios
+        run: |
+          set -euo pipefail
+          dotnet run --project backend/tests/Hokmnameh.SmokeTests --no-build -c Release -- --s12-mm01
+          dotnet run --project backend/tests/Hokmnameh.SmokeTests --no-build -c Release -- --s12-mm01-load
+      - name: Royal award and claim cases
+        run: dotnet run --project backend/tests/Hokmnameh.SmokeTests --no-build -c Release -- --s12-rl01
+
+  beta-synthetic-acceptance:
+    name: S13 local QA and synthetic device evidence checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Automated headless beta regression
+        run: dotnet run --project backend/tests/Hokmnameh.SmokeTests -c Release -- --s13-qa
+      - name: Synthetic four-receipt shape validation and rejection
+        run: node tools/test-s13-device-cohort.mjs
+      - name: Synthetic S06 UI profile sidecar binding and rejection
+        run: node tools/test-s06-ui-profile.mjs
+      - name: Synthetic S06 package inventory binding and rejection
+        run: node tools/test-s06-package-inventory.mjs
+      - name: S06 local bundle build exact-byte fixture and rejection
+        run: node tools/test-s06-local-bundle-build.mjs
+
+  arena-synthetic-acceptance:
+    name: S14 Arena rules and isolated pilot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Build Arena scenario harness
+        run: dotnet build backend/tests/Hokmnameh.SmokeTests/Hokmnameh.SmokeTests.csproj -c Release -warnaserror
+      - name: Deterministic rules and Development pilot
+        run: |
+          set -euo pipefail
+          dotnet run --project backend/tests/Hokmnameh.SmokeTests --no-build -c Release -- --s14-arena-rules
+          dotnet run --project backend/tests/Hokmnameh.SmokeTests --no-build -c Release -- --s14-arena-pilot
+
+  valkey-hints-isolated:
+    name: Isolated Valkey TTL and service-loss fallback
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Exercise ephemeral real Valkey and recovery
+        run: |
+          set -euo pipefail
+          instance="hkm-ci-valkey-$GITHUB_RUN_ID"
+          docker run -d --rm --name "$instance" -p 127.0.0.1::6379 valkey/valkey:8.1.3-alpine --save "" --appendonly no
+          trap 'docker rm -f "$instance" >/dev/null 2>&1 || true' EXIT
+          for n in $(seq 1 30); do
+            if docker exec "$instance" valkey-cli ping | grep -qx PONG; then break; fi
+            sleep 1
+          done
+          port="$(docker port "$instance" 6379/tcp | cut -d: -f2)"
+          proj=backend/tests/Hokmnameh.SmokeTests/Hokmnameh.SmokeTests.csproj
+          dotnet build "$proj" -c Release -warnaserror
+          dotnet run --project "$proj" -c Release --no-build -- --s12-valkey-real "$port"
+          presence='hkm:ci-smoke:actors:v1:worker:00112233-4455-6677-8899-aabbccddeeff'
+          wake='hkm:ci-smoke:actors:v1:wake'
+          p="$(docker exec "$instance" valkey-cli PTTL "$presence")"
+          w="$(docker exec "$instance" valkey-cli PTTL "$wake")"
+          test "$p" -gt 0 && test "$p" -le 10000
+          test "$w" -gt 0 && test "$w" -le 20000
+          echo 'PASS: actual Valkey presence and wake TTLs bounded'
+          sleep 21
+          test "$(docker exec "$instance" valkey-cli EXISTS "$presence" "$wake")" = 0
+          echo 'PASS: both ephemeral keys expire without refresh'
+          docker stop "$instance" >/dev/null
+          dotnet run --project "$proj" -c Release --no-build -- --s12-valkey-down "$port"
+          docker run -d --rm --name "$instance" -p "127.0.0.1:$port:6379" valkey/valkey:8.1.3-alpine --save "" --appendonly no
+          for n in $(seq 1 30); do
+            if docker exec "$instance" valkey-cli ping | grep -qx PONG; then break; fi
+            sleep 1
+          done
+          dotnet run --project "$proj" -c Release --no-build -- --s12-valkey-probe "$port"

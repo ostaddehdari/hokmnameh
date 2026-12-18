@@ -14,7 +14,14 @@ internal sealed record DecisionQualityEntry(long BeforeSequence, int Round, Deci
     DecisionInterval Headroom, DecisionPolicyEvidence Sensitivity,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DecisionCoachChoice? Coach = null);
 internal sealed record DecisionQualityMatchReport(string Model, long FinalSequence,
-    int Observed, int Inspected, IReadOnlyList<DecisionQualityEntry> Decisions);
+    int Observed, int Inspected, IReadOnlyList<DecisionQualityEntry> Decisions)
+{
+    // Stable interpretation metadata survives report cache/deserialization.
+    // No interval is a calibrated probability of a player's actual skill.
+    public string UncertaintyScope => "simulation-sampling-only";
+    public string SensitivityMeaning => "separate-model-perturbations-not-causal-attribution";
+    public bool UsesFinalOutcomeAsDecisionEvidence => false;
+}
 
 // For the finished-match worker, after its account/seat and pinned-replay
 // checks. Only estimates and local option ordinals cross this boundary by

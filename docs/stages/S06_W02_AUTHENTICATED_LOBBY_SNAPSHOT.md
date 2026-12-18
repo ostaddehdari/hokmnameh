@@ -1,0 +1,7 @@
+# S06-W02 authenticated lobby and profile strip
+
+- Local Development pilot only, opt-in `Hokm:LobbySnapshot:Enabled`; route `GET /api/v1/lobby/me` resolves the bearer and ignores account query parameters. Single PostgreSQL statement; no ledger, league, XP, mission or account mutations. No production rollout.
+- Five separate FA/EN home widgets use current-quarter cups, persisted league ID, independent soft/hard currency balances; absent rows show a dash, real zero is displayed. Mission data has no authoritative contract and its independent widget remains unknown. No gameplay/XP proxy or automatic reward.
+- Dashboard retains modal focus/back/navigation, now adds distinct nickname, bundled avatar, level and reputation widgets. Missing avatar remains unknown; no substitute account identity. Static Persian labels use bundled atlases; dynamic nickname shaping and device visual QA remain outstanding.
+- Runtime-only remembered session for exact local endpoint; no automatic guest creation, no redirects, no network call for anonymous/offline/remote/hidden lobby. Clear on identity changes, stale response or hidden lobby. Refresh bounded to 30 seconds and no private disk cache.
+- Smoke tests exercise HTTP+PostgreSQL on CI, pure projection and exact Unity request glue with headless shim. Actual Unity Editor/device rendering not claimed. No currency purchases, live deployment, mission rules or payments.

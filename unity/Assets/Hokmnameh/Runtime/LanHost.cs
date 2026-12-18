@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -19,9 +20,11 @@ namespace Hokmnameh.Unity
         public const int Port = 37991;
         private sealed class Peer
         {
-            public TcpClient Client;
-            public LanSecureChannel Channel;
-            public int Seat;
+            public readonly TcpClient Client;
+            public readonly LanSecureChannel Channel;
+            public readonly int Seat;
+            public Peer(TcpClient client, LanSecureChannel channel, int seat)
+            { Client = client; Channel = channel; Seat = seat; }
             public int PendingCommands;
             public readonly BlockingCollection<string> Outbox = new BlockingCollection<string>(16);
             private int _closed;
@@ -42,17 +45,26 @@ namespace Hokmnameh.Unity
         private readonly ConcurrentDictionary<TcpClient, byte> _connections = new ConcurrentDictionary<TcpClient, byte>();
         private readonly Dictionary<int, Peer> _peers = new Dictionary<int, Peer>();
         private readonly HashSet<int> _lostSeats = new HashSet<int>();
-        private readonly byte[][] _seatSecrets = { null, LanSecureChannel.NewSecret(), LanSecureChannel.NewSecret(), LanSecureChannel.NewSecret() };
-        private TcpListener _listener;
+        private readonly byte[][] _seatSecrets = { Array.Empty<byte>(), LanSecureChannel.NewSecret(), LanSecureChannel.NewSecret(), LanSecureChannel.NewSecret() };
+        private TcpListener? _listener;
         private volatile bool _disposed;
         private readonly Stopwatch _clock = Stopwatch.StartNew();
         private TimeSpan _deadline, _nextHeartbeat;
         private long _version;
-        private readonly Guid _matchId = Guid.NewGuid();
-        private E04Round _pendingCut;
+        private readonly Guid _matchId;
+        private readonly Func<Guid, ulong, string, E04Round> _createCut;
+        private E04Round? _pendingCut;
         private int _pendingHakem;
         public HokmGame Game { get; }
-        public LanHost() { Game = new HokmGame(_matchId); }
+        public LanHost() : this(Guid.NewGuid(), E04Shuffle.CreateRandom) { }
+        // Production uses the random factory; deterministic acceptance can
+        // supply the same committed seed/nonce as a backend authority.
+        internal LanHost(Guid matchId, Func<Guid, ulong, string, E04Round> createCut)
+        {
+            _matchId = matchId;
+            _createCut = createCut ?? throw new ArgumentNullException(nameof(createCut));
+            Game = new HokmGame(_matchId);
+        }
         public int CutSeat => _pendingCut == null ? -1 : (_pendingHakem + 3) % 4;
         public string CutCommitment => _pendingCut?.CommitmentHex ?? "";
         public bool CanCut => CutSeat == 0 && _clock.Elapsed < _deadline;
@@ -75,27 +87,33 @@ namespace Hokmnameh.Unity
         internal bool IsGuestSeatReclaimable(int seat) => seat is >= 1 and <= 3 &&
             _lostSeats.Contains(seat) && !_peers.ContainsKey(seat);
 
-        public void Start()
+        public void Start() { Start(IPAddress.Any, Port); }
+
+        // The same listener and authority are exercised on an isolated ephemeral
+        // loopback port in the headless smoke test, without exposing test listeners.
+        internal int Start(IPAddress address, int port)
         {
             if (_disposed || _listener != null) throw new InvalidOperationException("Host already started or closed");
-            _listener = new TcpListener(IPAddress.Any, Port);
-            _listener.Start(8);
-            Task.Run(AcceptLoop);
+            var listener = new TcpListener(address, port);
+            listener.Start(8);
+            _listener = listener;
+            _ = Task.Run(() => AcceptLoop(listener));
+            return ((IPEndPoint)listener.LocalEndpoint).Port;
         }
 
-        private async Task AcceptLoop()
+        private async Task AcceptLoop(TcpListener listener)
         {
             while (!_disposed)
             {
                 try
                 {
-                    var c = await _listener.AcceptTcpClientAsync();
+                    var c = await listener.AcceptTcpClientAsync();
                     var remote = c.Client.RemoteEndPoint as IPEndPoint;
                     if (_disposed || remote == null || !LanWire.IsLocalAddress(remote.Address) || _connections.Count >= 8)
                     { c.Close(); continue; }
                     if (!_connections.TryAdd(c, 0)) { c.Close(); continue; }
                     if (_disposed) { c.Close(); _connections.TryRemove(c, out _); return; }
-                    Task.Run(() => Pair(c));
+                    _ = Task.Run(() => Pair(c));
                 }
                 catch (ObjectDisposedException) { return; }
                 catch (SocketException) { return; }
@@ -114,7 +132,7 @@ namespace Hokmnameh.Unity
                 using (var timer = new Timer(_ => c.Close(), null, 8000, Timeout.Infinite))
                     channel = LanSecureChannel.Accept(c.GetStream(), _seatSecrets, out seat);
                 c.ReceiveTimeout = 25000;
-                var peer = new Peer { Client = c, Channel = channel, Seat = seat };
+                var peer = new Peer(c, channel, seat);
                 if (_disposed) return;
                 _mainThread.Enqueue(() => Register(peer));
                 handedOff = true;
@@ -143,7 +161,7 @@ namespace Hokmnameh.Unity
                 // the new control mask before the next timer decision.
                 _version++;
             }
-            peer.Send(new LanPacket { type = "welcome", seat = peer.Seat, version = _version, message = "Paired LAN seat" });
+            SendNotice(peer,"welcome","Paired LAN seat");
             Task.Run(() => WriteLoop(peer));
             Task.Run(() => ReadLoop(peer));
             Status = reclaim ? "Seat " + peer.Seat + " returned" : "Players: " + ConnectedPlayers + "/4";
@@ -182,8 +200,7 @@ namespace Hokmnameh.Unity
         private void Disconnect(Peer peer)
         {
             _connections.TryRemove(peer.Client, out _);
-            Peer existing;
-            if (_peers.TryGetValue(peer.Seat, out existing) && ReferenceEquals(existing, peer))
+            if (_peers.TryGetValue(peer.Seat, out var existing) && ReferenceEquals(existing, peer))
             {
                 _peers.Remove(peer.Seat);
                 if (Game.Round > 0 || _pendingCut != null)
@@ -201,6 +218,7 @@ namespace Hokmnameh.Unity
         private void Receive(Peer peer, string json)
         {
             if (_disposed || peer.Closed || !_peers.TryGetValue(peer.Seat, out var active) || !ReferenceEquals(active, peer)) return;
+            if(!RealtimeEnvelope.TryLanPacketJson(json)) { peer.Close(); return; }
             LanPacket packet;
             try { packet = JsonUtility.FromJson<LanPacket>(json); }
             catch (ArgumentException) { peer.Close(); return; }
@@ -215,7 +233,7 @@ namespace Hokmnameh.Unity
                     FinishCut(packet.cutIndex);
                 else
                 {
-                    peer.Send(new LanPacket { type = "error", message = "Cut unavailable; synchronizing" });
+                    SendNotice(peer,"error","Cut unavailable; synchronizing");
                     if (Game.Round > 0 || _pendingCut != null) SendState(peer);
                 }
                 return;
@@ -223,7 +241,7 @@ namespace Hokmnameh.Unity
             if (_pendingCut != null || Game.Round == 0 || Game.Phase == GamePhase.Finished || _lostSeats.Contains(peer.Seat) ||
                 packet.version != _version || _clock.Elapsed >= _deadline)
             {
-                peer.Send(new LanPacket { type = "error", message = "Move expired; synchronizing" });
+                SendNotice(peer,"error","Move expired; synchronizing");
                 if (Game.Round > 0 || _pendingCut != null) SendState(peer);
                 return;
             }
@@ -235,7 +253,7 @@ namespace Hokmnameh.Unity
             }
             catch (GameRuleException)
             {
-                peer.Send(new LanPacket { type = "error", message = "Illegal move" });
+                SendNotice(peer,"error","Illegal move");
                 SendState(peer);
             }
         }
@@ -246,7 +264,7 @@ namespace Hokmnameh.Unity
         }
         private void BeginCut(int hakem)
         {
-            _pendingCut = E04Shuffle.CreateRandom(_matchId, (ulong)(Game.Round + 1), ClassicRules.ImmutableId);
+            _pendingCut = _createCut(_matchId, (ulong)(Game.Round + 1), ClassicRules.ImmutableId);
             _pendingHakem = hakem;
             _version++;
             _deadline = _clock.Elapsed + TimeSpan.FromSeconds(8);
@@ -254,7 +272,7 @@ namespace Hokmnameh.Unity
         }
         private void FinishCut(int index)
         {
-            var pending = _pendingCut;
+            var pending = _pendingCut ?? throw new InvalidOperationException("No pending cut");
             _pendingCut = null;
             using (pending)
             using (var selected = E04Shuffle.WithCut(pending, index))
@@ -287,7 +305,7 @@ namespace Hokmnameh.Unity
             if (_clock.Elapsed >= _nextHeartbeat)
             {
                 _nextHeartbeat = _clock.Elapsed + TimeSpan.FromSeconds(5);
-                foreach (var peer in _peers.Values) peer.Send(new LanPacket { type = "heartbeat", message = Status });
+                foreach (var peer in _peers.Values) SendNotice(peer,"heartbeat",Status);
             }
             if (_pendingCut != null)
             {
@@ -304,9 +322,14 @@ namespace Hokmnameh.Unity
             if (_lostSeats.Contains(seat) || _clock.Elapsed >= _deadline)
             {
                 if (Game.Phase == GamePhase.ChoosingTrump) Game.ChooseTrump(seat, HokmBot.PickTrump(Game, seat));
-                else Game.Play(seat, HokmBot.ChooseCard(Game, seat));
+                else Game.Play(seat, HokmBot.ChooseCard(Game, seat, PracticeDifficultyPresentation.LanReplacementDifficulty));
                 Changed();
             }
+        }
+        private void SendNotice(Peer peer,string type,string message)
+        {
+            peer.Send(new LanPacket {type=type,seat=peer.Seat,version=_version,
+                replacementMask=ReplacementMask,message=message});
         }
         private void SendState(Peer peer)
         {

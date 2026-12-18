@@ -1,0 +1,3 @@
+# S08-W02-T01/T02 — trusted lucky-card charge and limited cosmetic claim
+
+Internal PostgreSQL rehearsal: canonical account/match receipts, immutable cycle threshold and explicit no-bot attestation, no carry-over from a claimed cycle. Approved catalog cosmetic only: one UTC daily pool, fixed disclosed capacity, deterministic eligibility rather than a paid random draw, 24-hour entitlement; insert entitlement, claim and close cycle in one transaction. No wallet or player-accessible grant endpoints. Disposable loopback fixtures cover retries, rejection, capacity and expiry. Production final-result evidence and bot-control history must be supplied by the trusted settlement coordinator; live wiring and Editor acceptance remain gated.

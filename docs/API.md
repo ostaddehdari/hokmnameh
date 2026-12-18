@@ -159,6 +159,12 @@ shape, marked no-store; a cursor ahead of the authority returns 409
 resume_cursor_ahead, and invalid cursor 400 invalid_resume_cursor.
 The bearer and server-side membership, not a requested seat or the cursor,
 determine access. Resume requests for another account's room return 403.
+Unity's online menu offers to resume the last unfinished room while the
+same launcher, endpoint and authorized account are available. It retains
+only room ID, expected seat and highest accepted cursor as room metadata.
+The client uses the bearer in the authorization header for a fresh
+snapshot before restarting its WebSocket. A finished, missing or
+inaccessible room clears the resume point.
 The existing behavior review response adds controlContext, reclaimedAt,
 appealReason and appealRequestedAt to an incident; these are own-account
 evidence only and do not cause sanctions.

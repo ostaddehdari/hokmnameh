@@ -119,6 +119,42 @@ internal static class DecisionGoldenScenarios
                     a.Observation.EarlierRoundPlays.SequenceEqual(b.Observation.EarlierRoundPlays));
             }
         });
+        Case("26 known synthetic perturbations, no false certainty", () =>
+        {
+            var own=new PairedWinChanges();var partner=new PairedWinChanges();
+            for(int i=0;i<128;i++)
+            {
+                own.Add(false,i<32);
+                partner.Add(true,i>=32);
+            }
+            var evidence=PairedWinChanges.Evidence(64,128,own,partner);
+            Require(evidence.HiddenDealVariation.Estimate==0.5&&evidence.HiddenDealVariation.Upper==0.5&&
+                evidence.HiddenDealVariation.Lower<0.5&&evidence.OwnContinuationDelta.Estimate==0.25&&
+                evidence.PartnerContinuationDelta.Estimate==-0.25&&
+                evidence.OwnContinuationDelta.Lower<0.25&&evidence.OwnContinuationDelta.Upper>0.25&&
+                evidence.PartnerContinuationDelta.Lower< -0.25&&evidence.PartnerContinuationDelta.Upper> -0.25);
+            var extremes=PairedWinChanges.Evidence(128,128,default,default);
+            Require(extremes.HiddenDealVariation.Estimate==0&&extremes.HiddenDealVariation.Upper>0&&
+                extremes.OwnContinuationDelta.Lower<0&&extremes.OwnContinuationDelta.Upper>0);
+            bool invalid=false;
+            try{_ = PairedWinChanges.Evidence(0,0,default,default);}catch(ArgumentOutOfRangeException){invalid=true;}
+            Require(invalid);
+        });
+        Case("27 ex-ante option invariance and explicit interpretation metadata", () =>
+        {
+            var first=DecisionQualityReport.Evaluate(follow)??throw new InvalidOperationException("missing fixture report");
+            var second=DecisionQualityReport.Evaluate(follow with {ChosenValue=1},includeCoach:true)
+                ??throw new InvalidOperationException("missing counterfactual choice report");
+            Require(first.Options.Select(o=>o.WinRate).SequenceEqual(second.Options.Select(o=>o.WinRate))&&
+                first.Options.Select(o=>o.Best).SequenceEqual(second.Options.Select(o=>o.Best)));
+            var match=new DecisionQualityMatchReport(DecisionQualityReport.Version,1,1,1,[first]);
+            var json=System.Text.Json.JsonSerializer.Serialize(match,new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+            using var document=System.Text.Json.JsonDocument.Parse(json);
+            var root=document.RootElement;
+            Require(root.GetProperty("uncertaintyScope").GetString()=="simulation-sampling-only"&&
+                root.GetProperty("sensitivityMeaning").GetString()=="separate-model-perturbations-not-causal-attribution"&&
+                !root.GetProperty("usesFinalOutcomeAsDecisionEvidence").GetBoolean());
+        });
         return scenarios;
     }
 
@@ -158,10 +194,10 @@ internal static class DecisionGoldenScenarios
         if (!condition) throw new InvalidOperationException("AI-01 golden invariant failed");
     }
 
-    private static ReplayBundleV1 Replay(bool terminal, List<ReviewedDecisionV2> expected)
+    internal static ReplayBundleV1 Replay(bool terminal, List<ReviewedDecisionV2> expected, Guid? fixtureMatch = null, DateTimeOffset? fixtureAt = null)
     {
-        var id = Guid.Parse("51100100-0000-0000-0000-000000000001");
-        var at = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var id = fixtureMatch ?? Guid.Parse("51100100-0000-0000-0000-000000000001");
+        var at = fixtureAt ?? new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
         var game = new HokmGame(id);
         var events = new List<MatchEventV1>();
         var proofs = new List<ReplayRoundSecretV1>();
