@@ -85,3 +85,40 @@ The reviewed bundle set still matches resolved catalog paths exactly, but also r
 
 ## Follow-up: named metadata snapshot integrity
 The structural CLI requires ordinary project, Packages and ProjectSettings directories and regular manifest, lock, editor-version and inventory receipt files; terminal symbolic aliases are rejected. The known embedded Core folder is also checked when its metadata is required. Each bounded file read compares the path and descriptor identities before and after reading, uses no-follow where available, and rechecks the full named file set and directory identities before reporting. This is a conservative consistency check, not an atomic filesystem snapshot, signed evidence, installed package content attestation or Unity import. Real disposable filesystem symlink fixtures demonstrate rejection; no active package manifest, Editor lock or provider is changed.
+
+## Follow-up: independent reviewed local build byte preflight
+
+After the real Editor has built a reviewed local-only candidate, an operator
+can check its **exported desktop** `StreamingAssets/aa` directory before
+attempting a load. Use a separate independently reviewed JSON inventory
+outside that directory; do not generate or approve a ledger from the build
+under test. Schema `hokmnameh-s06-local-bundle-build-v1` has exactly
+`schemaVersion`, `sourceCommit` (40-char candidate Git SHA), and `files`.
+Each file has exactly `path` (case-exact relative portable name), `role`
+(`bundle`: .bundle; `catalog`: .json/.bin; `metadata`: .json/.hash),
+`sizeBytes` and lowercase `sha256`. Include all files in the exported
+directory, at least one catalog and one bundle; no source .meta files,
+extra empty directories, links, or unreviewed content. A separate reviewer
+supplies the exact digest of the approved inventory and the candidate SHA.
+
+```bash
+node tools/verify-s06-local-bundle-build.mjs /reviewed/export/StreamingAssets/aa \
+  /reviewed/independent-inventory.json "$REVIEWED_INVENTORY_SHA256" "$CANDIDATE_COMMIT"
+```
+
+The read-only tool enforces bounded sizes (256 files, 256 MiB/file,
+512 MiB total), a complete exact directory set including portable
+case/prefix consistency, no symbolic/hard-linked path aliases, SHA-256
+of each file through its regular descriptor, and a second whole-tree
+read/recheck of named identities and byte hashes. The actual manifest
+digest and claimed source SHA must match the independent inputs; this
+is not a signature, build provenance, package compatibility, verified
+catalog semantics, provider identity, atomic snapshot or runtime load
+guarantee. Direct canonical paths are required; Android APK/jar
+contents and runtime provider transformations are explicitly outside
+this desktop preflight. There is no package installation, active
+manifest or live provider change. `LOCAL_BUNDLE_BUILD_BYTES_MATCH`
+only reports exact bytes of the inspected export; real Editor build,
+independent approval, local-only catalog/dependency resolution and
+continuous runtime assurance still required. CI runs real disposable
+filesystem fixtures with opaque synthetic contents, not Unity bundles.
