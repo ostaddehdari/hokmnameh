@@ -1,7 +1,8 @@
 // S13-W01: offline shape and cross-artifact checks only. An independent
 // reviewer owns attestation and any approved performance or battery limits.
 import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { createReadStream, constants } from 'node:fs';
+import { parseUniqueEvidenceJson } from './strict-evidence-json.mjs';
 import { open, stat } from 'node:fs/promises';
 
 const aliases = new Set(['device-a', 'device-b', 'device-c', 'device-d']);
@@ -38,7 +39,8 @@ function validStamp(stamp) {
 }
 
 async function readCapture(path) {
-  const handle = await open(path, 'r');
+  requireCondition((await stat(path)).isFile(), 'capture-file');
+  const handle = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   try {
     const limit = 32 * 1024;
     const info = await handle.stat();
@@ -50,9 +52,13 @@ async function readCapture(path) {
       if (bytesRead === 0) break;
       used += bytesRead;
     }
-    requireCondition(used === info.size && used <= limit, 'capture-file');
+    const after=await handle.stat();
+    requireCondition(used === info.size && used <= limit && after.size===info.size &&
+      after.mtimeMs===info.mtimeMs && after.ctimeMs===info.ctimeMs, 'capture-file');
     const bytes = data.subarray(0, used);
-    const json = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    let json;
+    try { json=parseUniqueEvidenceJson(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
+    catch { throw new Error('capture-json'); }
     return { json, sha256: digest(bytes) };
   } finally {
     await handle.close();
@@ -60,17 +66,19 @@ async function readCapture(path) {
 }
 
 async function hashArtifact(path) {
-  const info = await stat(path);
-  requireCondition(info.isFile() && info.size > 0 && info.size <= 2 * 1024 * 1024 * 1024, 'artifact-file');
-  const hash = createHash('sha256');
-  let size = 0;
-  for await (const bytes of createReadStream(path)) {
-    size += bytes.length;
-    requireCondition(size <= info.size, 'artifact-file');
-    hash.update(bytes);
-  }
-  requireCondition(size === info.size, 'artifact-file');
-  return hash.digest('hex');
+  requireCondition((await stat(path)).isFile(), 'artifact-file');
+  const handle=await open(path,constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  try {
+    const info=await handle.stat();
+    requireCondition(info.isFile() && info.size>0 && info.size<=2*1024*1024*1024,'artifact-file');
+    const hash=createHash('sha256');let size=0;
+    for await(const bytes of createReadStream(path,{fd:handle.fd,autoClose:false})){
+      size+=bytes.length;requireCondition(size<=info.size,'artifact-file');hash.update(bytes);
+    }
+    const after=await handle.stat();
+    requireCondition(size===info.size&&after.size===info.size&&after.mtimeMs===info.mtimeMs&&after.ctimeMs===info.ctimeMs,'artifact-file');
+    return hash.digest('hex');
+  } finally { await handle.close(); }
 }
 
 function verifiedCapture({ json, sha256 }, expectedCommit, artifactSha256) {
@@ -89,6 +97,9 @@ function verifiedCapture({ json, sha256 }, expectedCommit, artifactSha256) {
       finiteRange(item.measuredSeconds, 30, 120) && finiteRange(item.p95FrameMs, 0.01, 10000),
     'frame-window');
   }
+  requireCondition(finiteRange(json.captureSeconds,62,1800)&&
+    json.captureSeconds>=2+json.windows.reduce((total,item)=>total+item.measuredSeconds,0),
+    'capture-duration');
   requireCondition(Array.isArray(json.reviewerChecks) && json.reviewerChecks.length === 4 &&
     json.reviewerChecks.every(result => result === true) &&
     Number.isInteger(json.pauseResumeCycles) && finiteRange(json.pauseResumeCycles, 1, 100) &&
@@ -108,7 +119,7 @@ function verifiedCapture({ json, sha256 }, expectedCommit, artifactSha256) {
 
 const fixedReasons = new Set([
   'usage', 'capture-file', 'artifact-file', 'capture-shape', 'capture-identity', 'physical-review',
-  'frame-windows', 'frame-window', 'scenario-review', 'battery-observation', 'cohort-distinct'
+  'frame-windows', 'frame-window', 'capture-duration', 'capture-json', 'scenario-review', 'battery-observation', 'cohort-distinct'
 ]);
 
 try {

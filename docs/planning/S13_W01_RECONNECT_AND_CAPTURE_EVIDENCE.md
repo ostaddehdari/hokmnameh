@@ -1,0 +1,3 @@
+# S13-W01-T01/T03 local QA evidence
+
+Every original member replaces its authority socket after an actual in-process bot handover/reclaim; a new mailbox rejects delayed frames and ACKs from the old epoch. All current private hands are disjoint and match authority. The QA-only Unity capture uses the exact pure monotonic foreground sampler, aborting on focus, lifecycle or clock loss and bounding measured windows after warmup. The offline cohort verifier rejects ambiguous JSON, changing files and durations shorter than both windows plus warmup. CI and local synthetic tests do not establish actual physical wireless, battery, GPU, installed APK, device or independent attestation.

@@ -17,14 +17,16 @@ try {
  ['battery-observation',d=>d[0].batteryEndStatus='Charging'],
  ['frame-window',d=>d[0].windows[0].measuredSeconds=29],
  ['scenario-review',d=>d[0].reviewerChecks[0]=false],
- ['capture-shape',d=>d[0].unexpectedField='fixture']
+ ['capture-shape',d=>d[0].unexpectedField='fixture'],
+ ['capture-duration',d=>d[0].windows[1].measuredSeconds=90],
+ ['capture-json',d=>d[0]=JSON.stringify(d[0]).replace('"measuredFrames":900','"measuredFrames":1,"measuredFrames":900')]
  ];
  for(const [reason,edit] of cases){
-  const d=structuredClone(devices);if(edit)edit(d);await Promise.all(files.map((f,i)=>writeFile(f,JSON.stringify(d[i]))));
+  const d=structuredClone(devices);if(edit)edit(d);await Promise.all(files.map((f,i)=>writeFile(f,typeof d[i]==='string'?d[i]:JSON.stringify(d[i]))));
   const r=spawnSync(process.execPath,['tools/verify-s13-device-cohort.mjs',commit,artifact,...files],{encoding:'utf8'});
   const ok=edit?(r.status===1&&r.stderr.trim()==='BLOCKED '+reason):(r.status===0&&JSON.parse(r.stdout).result===reason);
   if(!ok) throw Error('Synthetic device verifier unexpected result: '+reason);
   console.log('PASS: synthetic device capture shape '+reason);
  }
- console.log('PASS: synthetic device verifier only; no APK, physical device or independent attestation');
+ console.log('PASS: S13-W01-T03 synthetic device verifier duration, unique JSON keys and file bounds; no APK, physical device or independent attestation');
 }finally {await rm(work,{recursive:true,force:true});}

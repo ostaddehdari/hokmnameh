@@ -1,6 +1,5 @@
 #if UNITY_EDITOR || (DEVELOPMENT_BUILD && HOKM_QA_DEVICE_CAPTURE)
 using System;
-using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using UnityEngine;
@@ -12,23 +11,12 @@ namespace Hokmnameh.Unity
     public sealed class DeviceQaCapture : MonoBehaviour
     {
         private const string Schema = "hokmnameh-s13-device-capture-v1";
-        private const double WindowSeconds = 30;
-        private const int SampleLimit = 18000;
         private static readonly string[] Aliases = { "device-a", "device-b", "device-c", "device-d" };
         private static readonly string[] Checks =
         {
             "Persian labels and layout inspected", "English labels and layout inspected",
             "Foreground resume preserves the same seat", "Reconnect preserves the same seat and turn"
         };
-
-        [Serializable]
-        private sealed class FrameWindow
-        {
-            public int targetFps;
-            public int measuredFrames;
-            public double measuredSeconds;
-            public double p95FrameMs;
-        }
 
         [Serializable]
         private sealed class Capture
@@ -41,7 +29,7 @@ namespace Hokmnameh.Unity
             public string unityVersion;
             public string platform;
             public bool physicalConfirmedByReviewer;
-            public FrameWindow[] windows;
+            public QaFrameMeasurement[] windows;
             public float batteryStartPercent;
             public float batteryEndPercent;
             public string batteryStartStatus;
@@ -52,15 +40,15 @@ namespace Hokmnameh.Unity
             public bool[] reviewerChecks;
         }
 
-        private readonly List<double> frames = new List<double>(4096);
+        private readonly QaFrameSampler sampler = new QaFrameSampler();
         private readonly bool[] reviewed = new bool[4];
-        private readonly FrameWindow[] windows = new FrameWindow[2];
+        private readonly QaFrameMeasurement[] windows = new QaFrameMeasurement[2];
         private string candidateCommit = "";
         private string apkSha256 = "";
         private string status = "Enter the evidence identifiers, then start a cohort sample.";
         private int aliasIndex, originalTarget, activeTarget, pauseCycles, reachabilityChanges;
         private bool physical, paused, seenPause, started, show = true, restoreFrameRate;
-        private double captureStarted, windowStarted;
+        private double captureStarted;
         private float batteryStart;
         private string batteryStatusStart;
         private NetworkReachability lastReachability;
@@ -70,7 +58,7 @@ namespace Hokmnameh.Unity
 
         private void StartWindow(int target)
         {
-            if (paused || !IsHex(candidateCommit, 40) || !IsHex(apkSha256, 64))
+            if (paused || !Application.isFocused || !IsHex(candidateCommit, 40) || !IsHex(apkSha256, 64))
             {
                 status = "The foreground capture requires the 40-character commit and 64-character artifact hashes.";
                 return;
@@ -89,9 +77,9 @@ namespace Hokmnameh.Unity
             restoreFrameRate = true;
             Application.targetFrameRate = target;
             activeTarget = target;
-            frames.Clear();
             windows[target == 30 ? 0 : 1] = null;
-            windowStarted = Time.realtimeSinceStartupAsDouble;
+            if (!sampler.Begin(target,Time.realtimeSinceStartupAsDouble))
+            { AbortWindow("The frame clock was unavailable."); return; }
             show = false; // Do not render the overlay during a frame sample.
             status = "Measuring frames";
         }
@@ -105,35 +93,24 @@ namespace Hokmnameh.Unity
                 reachabilityChanges++;
                 lastReachability = reachability;
             }
-            if (activeTarget == 0 || paused) return;
-            double elapsed = Time.realtimeSinceStartupAsDouble - windowStarted;
-            // Skip the first second after switching the frame target.
-            if (elapsed >= 1 && frames.Count < SampleLimit)
-            {
-                double value = Time.unscaledDeltaTime * 1000.0;
-                if (value > 0 && !double.IsInfinity(value)) frames.Add(value);
-            }
-            if (elapsed < 1 + WindowSeconds && frames.Count < SampleLimit) return;
-            show = true;
-            if (elapsed < 1 + WindowSeconds || frames.Count == 0)
-            {
-                activeTarget = 0;
-                RestoreFrameRate();
-                status = "The bounded window was incomplete.";
-                return;
-            }
-
-            frames.Sort();
-            windows[activeTarget == 30 ? 0 : 1] = new FrameWindow
-            {
-                targetFps = activeTarget,
-                measuredFrames = frames.Count,
-                measuredSeconds = elapsed - 1,
-                p95FrameMs = frames[(int)Math.Ceiling(frames.Count * 0.95) - 1]
-            };
-            activeTarget = 0;
+            if (activeTarget == 0) return;
+            var result=sampler.Tick(Time.realtimeSinceStartupAsDouble,!paused&&Application.isFocused,out var measured);
+            if(result==QaFrameSampleStatus.Pending)return;
+            if(result==QaFrameSampleStatus.Invalid){AbortWindow("The foreground measurement was interrupted.");return;}
+            windows[activeTarget==30?0:1]=measured;
+            activeTarget=0;
             RestoreFrameRate();
-            status = "Window captured. Review lifecycle and network separately.";
+            show=true;
+            status="Window captured. Review lifecycle and network separately.";
+        }
+
+        private void AbortWindow(string reason)
+        {
+            sampler.Cancel();
+            activeTarget=0;
+            RestoreFrameRate();
+            show=true;
+            status=reason;
         }
 
         private void OnApplicationPause(bool value)
@@ -146,11 +123,7 @@ namespace Hokmnameh.Unity
                 seenPause = true;
                 if (activeTarget != 0)
                 {
-                    activeTarget = 0;
-                    frames.Clear();
-                    RestoreFrameRate();
-                    show = true;
-                    status = "A pause interrupted the window. Capture it again in the foreground.";
+                    AbortWindow("A pause interrupted the window. Capture it again in the foreground.");
                 }
             }
             else if (seenPause)
@@ -161,7 +134,15 @@ namespace Hokmnameh.Unity
             }
         }
 
-        private void OnDisable() => RestoreFrameRate();
+        private void OnApplicationFocus(bool focused)
+        {
+            if(!focused&&activeTarget!=0)AbortWindow("Focus changed; capture the foreground window again.");
+        }
+        private void OnDisable()
+        {
+            if(activeTarget!=0)AbortWindow("Capture disabled; start the window again.");
+            else RestoreFrameRate();
+        }
 
         private void RestoreFrameRate()
         {
@@ -213,6 +194,7 @@ namespace Hokmnameh.Unity
 
         private void Export()
         {
+            if(paused||!Application.isFocused||activeTarget!=0||windows[0]==null||windows[1]==null)return;
             var evidence = new Capture
             {
                 alias = Aliases[aliasIndex],
@@ -262,7 +244,7 @@ namespace Hokmnameh.Unity
             return sample >= 0f && sample <= 1f ? sample * 100f : -1f;
         }
 
-        private static string Describe(FrameWindow window) => window == null ? "pending" :
+        private static string Describe(QaFrameMeasurement window) => window == null ? "pending" :
             window.p95FrameMs.ToString("F1", CultureInfo.InvariantCulture) + " ms p95";
     }
 }
