@@ -5,6 +5,13 @@ internal static class SocialLeaderboardSmoke
 {
     internal static void Run(Action<bool,string> assert)
     {
+        for(int mask=0;mask<64;mask++)
+        {
+            bool B(int bit)=>(mask&(1<<bit))!=0;
+            assert(Hokmnameh.Unity.LobbyPresentationPolicy.CanInvokeSocialControl(B(0),B(1),B(2),B(3),B(4),B(5))==(mask==63),
+                "social control exact render scope, query, data and enabled state "+mask);
+        }
+        Console.WriteLine("PASS: S09-W01-T03 social input exact render fence (64 cases)");
         var season=RankedSeasonPolicy.WindowContaining(new DateTimeOffset(2030,4,1,0,0,0,TimeSpan.Zero));
         var viewer=Guid.NewGuid();
         var profileRegion=new SocialRegionPath("fixture-country","fixture-province","fixture-city");
