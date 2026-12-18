@@ -131,3 +131,19 @@ unacceptable input. CI uses ephemeral keys and synthetic bytes solely to test
 the contract. Real approved policy, actual Android artifacts, four-device
 results, measured stability and independent release authorization remain
 S13-W01 and S13-W02 acceptance work, not passed by synthetic CI.
+
+## Named input-set consistency follow-up
+
+Both invocation modes require ordinary, direct canonical local file paths
+for the policy, public trust key, signatures, evidence, APK and optional
+AAB/binding. Symbolic/hard-linked aliases and reused local input identity
+are rejected rather than silently following a changed target. All inspected
+files are captured by descriptor and named identity, hashed again as one
+input set before the decision, followed by final named metadata checks.
+Freshness is checked after the final byte pass. This adds read I/O (including
+a second complete hash of large APK/AAB files) but no writes, signing or
+network. If a previously inspected input is replaced even by the same
+bytes or changes during verification, the gate rejects it. This is a
+conservative consistency check, not an atomic filesystem snapshot or
+guarantee that paths will remain unchanged afterwards; the operator must
+retain/review the exact approved artifacts and actual signatures.

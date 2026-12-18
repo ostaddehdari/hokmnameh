@@ -1,11 +1,11 @@
 import {createHash} from 'node:crypto';
-import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,rm,symlink,realpath} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 
 const sha=b=>createHash('sha256').update(b).digest('hex');
-const work=await mkdtemp(join(tmpdir(),'hokm-s06-ui-profile-fixture-'));
+const work=await mkdtemp(join(await realpath(tmpdir()),'hokm-s06-ui-profile-fixture-'));
 try{
   const commit='a'.repeat(40),apk=join(work,'synthetic.bin'),bytes=Buffer.from('SYNTHETIC SHAPE TEST NOT APK');
   await writeFile(apk,bytes);const apkSha256=sha(bytes),unityVersion='6000.3.0f1';
@@ -87,4 +87,16 @@ try{
   const changed=spawnSync(process.execPath,['tools/verify-s06-ui-profile.mjs',commit,apk,...cpaths,...ppaths],{encoding:'utf8'});
   if(changed.status!==1||changed.stderr.trim()!=='BLOCKED profile-identity')throw Error('Receipt byte binding failed');
   console.log('PASS: S06 exact receipt hash, four aliases and three reviewer tiers; synthetic only, no APK/device/GPU evidence');
+  await writeFile(cpaths[0],raws[0]);
+  function rejectPaths(c,p,reason){
+    const r=spawnSync(process.execPath,['tools/verify-s06-ui-profile.mjs',commit,apk,...c,...p],{encoding:'utf8'});
+    if(r.status!==1||r.stderr.trim()!=='BLOCKED '+reason)throw Error('Synthetic shared cohort path fence '+reason+' '+r.stderr);
+  }
+  rejectPaths(cpaths,[cpaths[0],...ppaths.slice(1)],'profile-file');
+  rejectPaths([cpaths[0],cpaths[0],...cpaths.slice(2)],ppaths,'base-cohort');
+  if(process.platform!=='win32'){
+    const alias=join(work,'sidecar-alias');await symlink(ppaths[0],alias);
+    rejectPaths(cpaths,[alias,...ppaths.slice(1)],'profile-file');
+  }
+  console.log('PASS: S06-W01-T03/S13-W01-T03 one named APK, cohort and UI sidecar snapshot; synthetic only');
 }finally{await rm(work,{recursive:true,force:true});}

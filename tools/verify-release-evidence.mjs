@@ -1,5 +1,5 @@
 import { createHash, createPublicKey, verify } from 'node:crypto';
-import { createReadStream, openSync, closeSync, readSync, fstatSync, statSync, constants } from 'node:fs';
+import { EvidenceInputSet } from './local-evidence-input-set.mjs';
 
 import { parseUniqueEvidenceJson } from './strict-evidence-json.mjs';
 
@@ -23,27 +23,12 @@ const sha256 = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value
 const integer = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
 const hashBytes = bytes => createHash('sha256').update(bytes).digest('hex');
 
+const inputs=new EvidenceInputSet();
+
 function readBounded(path, maxLength) {
-  // Read only regular, bounded files. O_NONBLOCK avoids waiting on a changed
-  // target such as a FIFO after the operator supplied the input path.
-  require(statSync(path).isFile(), 'input_not_regular_file');
-  const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-  try {
-    const meta = fstatSync(fd);
-    require(meta.isFile() && meta.size > 0 && meta.size <= maxLength, 'input_size');
-    const data = Buffer.alloc(maxLength + 1);
-    let count = 0;
-    while (count < data.length) {
-      const chunk = readSync(fd, data, count, data.length - count, null);
-      if (chunk === 0) break;
-      count += chunk;
-    }
-    const after = fstatSync(fd);
-    require(count === meta.size && count <= maxLength && after.size === meta.size &&
-      after.mtimeMs === meta.mtimeMs && after.ctimeMs === meta.ctimeMs, 'input_changed');
-    return data.subarray(0, count);
-  } finally {
-    closeSync(fd);
+  try{return inputs.capture(path,maxLength,true).bytes;}
+  catch(error){
+    throw new GateError(error?.code==='size'?'input_size':error?.code==='changed'?'input_changed':'input_not_regular_file');
   }
 }
 
@@ -112,25 +97,9 @@ function readPolicy(policy, rootKey, now) {
 }
 
 async function hashArtifact(path) {
-  require(statSync(path).isFile(), 'artifact_size');
-  const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-  try {
-    const meta = fstatSync(fd);
-    require(meta.isFile() && meta.size > 0 && meta.size <= MAX_ANDROID_ARTIFACT_BYTES, 'artifact_size');
-    let size = 0;
-    const hash = createHash('sha256');
-    const input = createReadStream(path, { fd, autoClose: false });
-    for await (const chunk of input) {
-      size += chunk.length;
-      require(size <= MAX_ANDROID_ARTIFACT_BYTES, 'artifact_size');
-      hash.update(chunk);
-    }
-    const after = fstatSync(fd);
-    require(size === meta.size && after.size === meta.size && after.mtimeMs === meta.mtimeMs &&
-      after.ctimeMs === meta.ctimeMs, 'artifact_changed_during_read');
-    return hash.digest('hex');
-  } finally {
-    closeSync(fd);
+  try{return inputs.capture(path,MAX_ANDROID_ARTIFACT_BYTES).sha256;}
+  catch(error){
+    throw new GateError(error?.code==='changed'?'artifact_changed_during_read':'artifact_size');
   }
 }
 
@@ -275,6 +244,9 @@ async function main(args) {
     digest: await hashArtifact(bundlePath),
     binding: verifyDocument(bindingPath, bindingSignature, interval.evidenceKey, 'bundle_binding', 16 * 1024)
   } : null;
+  // Bind the receipt to the exact named local set, not just descriptors
+  // which may now refer to renamed/superseded files. Check time afterwards.
+  try{inputs.recheck();}catch{throw new GateError('input_set_changed');}
   const now = Date.now();
   require(now < interval.end, 'policy_inactive');
   const accepted = validateEvidence(evidence.document, candidate, policy.document, interval, policy.digest, apkDigest, now);

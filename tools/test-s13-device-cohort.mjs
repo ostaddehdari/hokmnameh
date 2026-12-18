@@ -1,9 +1,9 @@
 import {createHash} from 'node:crypto';
-import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,rm,symlink,link,realpath} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
-const work=await mkdtemp(join(tmpdir(),'hokm-s13-shape-fixture-'));
+const work=await mkdtemp(join(await realpath(tmpdir()),'hokm-s13-shape-fixture-'));
 try {
  const commit='a'.repeat(40),artifact=join(work,'opaque-synthetic-fixture.bin'),data=Buffer.from('SYNTHETIC SHAPE TEST NOT APK');
  await writeFile(artifact,data);const hash=createHash('sha256').update(data).digest('hex');
@@ -36,4 +36,21 @@ try {
  console.log('PASS: S13-W01-T03 synthetic device verifier duration, unique JSON keys and file bounds; no APK, physical device or independent attestation');
  console.log('PASS: S13-W01-T03 installed artifact match assertion and future capture fence; synthetic only');
  console.log('PASS: S13-W01-T03 mathematically impossible frame percentile-duration receipts rejected; synthetic only');
+ await Promise.all(files.map((f,i)=>writeFile(f,JSON.stringify(devices[i]))));
+ function rejectInputs(checkArtifact,checkCaptures,reason){
+  const r=spawnSync(process.execPath,['tools/verify-s13-device-cohort.mjs',commit,checkArtifact,...checkCaptures],{encoding:'utf8'});
+  if(r.status!==1||r.stderr.trim()!=='BLOCKED '+reason)throw Error('Synthetic cohort input identity: '+reason);
+ }
+ rejectInputs(artifact,[files[0],files[0],files[2],files[3]],'capture-file');
+ const hard=join(work,'hardlinked-capture');
+ await link(files[0],hard);
+ rejectInputs(artifact,files,'capture-file');
+ await rm(hard);
+ if(process.platform!=='win32'){
+  const artifactAlias=join(work,'artifact-alias'),captureAlias=join(work,'capture-alias');
+  await symlink(artifact,artifactAlias);await symlink(files[0],captureAlias);
+  rejectInputs(artifactAlias,files,'artifact-file');
+  rejectInputs(artifact,[captureAlias,...files.slice(1)],'capture-file');
+ }
+ console.log('PASS: S13-W01-T03 complete named APK/cohort input set and real filesystem aliases; synthetic only');
 }finally {await rm(work,{recursive:true,force:true});}

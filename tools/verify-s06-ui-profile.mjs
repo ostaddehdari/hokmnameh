@@ -1,11 +1,8 @@
 // S06-W01-T03: a local-only UI profile sidecar is bound to the exact
 // validated S13 receipt and APK. Shape validity is not device or GPU acceptance.
-import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { parseUniqueEvidenceJson } from './strict-evidence-json.mjs';
+import { EvidenceInputSet } from './local-evidence-input-set.mjs';
+import { readDeviceCohort } from './device-cohort-evidence.mjs';
 
 const schema = 'hokmnameh-s06-ui-profile-v1';
 const keys = ['schemaVersion','alias','candidateCommit','apkSha256','captureSha256','unityVersion','tier',
@@ -19,24 +16,13 @@ const whole = (n,lo,hi) => Number.isSafeInteger(n)&&finite(n,lo,hi);
 const shape = (item,fields) => item!==null&&typeof item==='object'&&!Array.isArray(item)&&
   Object.keys(item).length===fields.length&&fields.every(k=>Object.hasOwn(item,k));
 
-async function readProfile(path) {
-  const handle=await open(path,constants.O_RDONLY|(constants.O_NONBLOCK??0));
-  try {
-    const before=await handle.stat(),limit=32*1024;
-    require(before.isFile()&&before.size>0&&before.size<=limit,'profile-file');
-    const data=Buffer.alloc(limit+1);let used=0;
-    while(used<data.length){
-      const {bytesRead}=await handle.read(data,used,data.length-used,used);
-      if(!bytesRead)break;used+=bytesRead;
-    }
-    const after=await handle.stat();
-    require(used===before.size&&used<=limit&&after.size===before.size&&after.mtimeMs===before.mtimeMs&&
-      after.ctimeMs===before.ctimeMs,'profile-file');
-    const bytes=data.subarray(0,used);
-    try{return {profile:parseUniqueEvidenceJson(new TextDecoder('utf-8',{fatal:true}).decode(bytes)),
-      sha256:createHash('sha256').update(bytes).digest('hex')};}
-    catch{throw Error('profile-json');}
-  }finally{await handle.close();}
+async function readProfile(path,inputs) {
+  let read;
+  try{read=inputs.capture(path,32*1024,true);}
+  catch{throw Error('profile-file');}
+  try{return {profile:parseUniqueEvidenceJson(new TextDecoder('utf-8',{fatal:true}).decode(read.bytes)),
+    sha256:read.sha256};}
+  catch{throw Error('profile-json');}
 }
 
 // Match the existing single-target necessary geometry guard in
@@ -103,25 +89,27 @@ function verifyProfile({profile:p,sha256},receipt,cohort) {
 }
 
 const reasons=new Set(['usage','base-cohort','profile-file','profile-json','profile-shape','profile-identity',
-  'profile-tier','profile-memory','profile-review','profile-windows','profile-geometry','profile-touch-geometry','profile-cohort']);
+  'profile-tier','profile-memory','profile-review','profile-windows','profile-geometry','profile-touch-geometry','profile-cohort','input-set-changed']);
 try {
   const [commit,apk,...paths]=process.argv.slice(2);
   require(/^[0-9a-f]{40}$/.test(commit??'')&&typeof apk==='string'&&paths.length===8,'usage');
-  const child=spawnSync(process.execPath,[fileURLToPath(new URL('./verify-s13-device-cohort.mjs',import.meta.url)),
-    commit,apk,...paths.slice(0,4)],{encoding:'utf8',maxBuffer:128*1024});
-  require(child.status===0,'base-cohort');
+  // One snapshot set spans the base cohort and its sidecars; do not
+  // trust a subprocess result after its local input names may have changed.
+  const inputs=new EvidenceInputSet();
   let cohort;
-  try {cohort=JSON.parse(child.stdout);}catch {throw Error('base-cohort');}
+  try{cohort=await readDeviceCohort(commit,apk,paths.slice(0,4),inputs);}
+  catch{throw Error('base-cohort');}
   require(cohort.result==='CAPTURE_SHAPE_VALID'&&cohort.candidateCommit===commit&&
     Array.isArray(cohort.devices)&&cohort.devices.length===4,'base-cohort');
   const verified=[];
   for(const path of paths.slice(4)){
-    const loaded=await readProfile(path);
+    const loaded=await readProfile(path,inputs);
     const receipt=cohort.devices.find(d=>d.alias===loaded.profile?.alias);
     verified.push(verifyProfile(loaded,receipt,cohort));
   }
   require(new Set(verified.map(p=>p.alias)).size===4&&new Set(verified.map(p=>p.profileSha256)).size===4&&
     new Set(verified.map(p=>p.tier)).size===3,'profile-cohort');
+  try{inputs.recheck();}catch{throw Error('input-set-changed');}
   verified.sort((a,b)=>a.alias.localeCompare(b.alias));
   process.stdout.write(JSON.stringify({result:'UI_PROFILE_SHAPE_VALID',schemaVersion:'hokmnameh-s06-ui-cohort-v1',
     candidateCommit:commit,apkSha256:cohort.apkSha256,requiresIndependentAcceptance:true,

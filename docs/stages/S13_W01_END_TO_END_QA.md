@@ -77,3 +77,17 @@ for this work.
 
 ## Follow-up: observed battery continuity
 Physical Android capture now requires an available discharging battery at start, samples status/level on a one-second monotonic cadence during active foreground processing and rechecks at measurement, focus, pause/resume and export boundaries. Any observed charging/unknown status, unavailable level or invalid clock permanently invalidates that in-memory sample; disabling the QA component also invalidates it. A new explicit sample is required, and no existing export is deleted. This retains v2 capture/sidecar shape and avoids presenting an intervening known charge as a valid unplugged sample. The portable synthetic fixture tests the sticky guard. Polling cannot establish continuous battery status between samples or while the OS suspends execution, device or actual performance acceptance; independent reviewer still confirms the physical drill.
+
+## Follow-up: shared named APK, receipt and profile input set
+
+The offline cohort CLI and UI profile CLI share the same bounded cohort
+reader. For S06 profiles the actual APK, four base receipts and four
+sidecars are read into one direct named file snapshot before shape-valid
+output; there is no separate subprocess result whose input can silently
+change while the sidecars are checked. Symbolic/hard-linked aliases and
+reused input identities are rejected, every file's byte digest and named
+metadata are rechecked at the end. Use ordinary canonical local paths.
+This adds a second byte pass, not an atomic snapshot, actual physical
+review, continuous device measurement or release attestation. Synthetic
+fixtures use disposable real files, including same-byte replacement,
+modified bytes, repeated paths and file aliases.
