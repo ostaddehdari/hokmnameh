@@ -40,7 +40,7 @@ if (args is ["--sponsor-skin-parity"])
 }
 if (args is ["--decision-goldens"])
 {
-    Assert(DecisionGoldenScenarios.Run() == 27, "25 AI-01 golden scenarios");
+    Assert(DecisionGoldenScenarios.Run() == 27, "27 AI-01 golden scenarios");
     return;
 }
 if (args is ["--s12-local-scenarios", var tier])
@@ -58,6 +58,12 @@ if (args is ["--s12-e04"])
 if (args is ["--s12-mm01"])
 {
     Assert(RankedMm01Scenarios.Run() == 25, "25 MM-01 acceptance scenarios");
+    return;
+}
+if (args is ["--s12-mm01-db-load"])
+{
+    await RankedDatabaseLoadSmoke.RunAsync(Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB")
+        ??throw new InvalidOperationException("Isolated PostgreSQL fixture configuration required."),Assert);
     return;
 }
 if (args is ["--s12-mm01-load"])

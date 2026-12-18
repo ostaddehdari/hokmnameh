@@ -415,3 +415,54 @@ internal sealed class RankedSessionAllocator
             ruleset, deadline, state, returnReason, seats.AsReadOnly()), fingerprint, queueReceipt);
     }
 }
+
+// Bounded restart-safe reconciliation of definitive PRE-START returns only.
+// This worker is intentionally not auto-started or registered in Production.
+// It consumes durable pending rows, never fabricates a failed worker verdict.
+// Stable receipts allow concurrent workers and lost acknowledgements to replay
+// the exact same return without releasing claims before ticket restoration.
+internal sealed class RankedQueueReturnReconciler(RankedSessionAllocator allocator,
+    PostgresRankedReadyStore ready,TimeProvider clock)
+{
+    internal static Guid Receipt(RankedAllocation allocation)
+    {
+        var hash=SHA256.HashData(Encoding.UTF8.GetBytes(FormattableString.Invariant(
+            $"ranked-return-v1|{allocation.CandidateId:N}|{allocation.ReservationId:N}|{allocation.MatchId:N}")));
+        return new Guid(hash.AsSpan(0,16));
+    }
+
+    internal async Task<RankedAllocation?> ReconcileAsync(RankedAllocation pending,CancellationToken ct=default)
+    {
+        if(pending.State!="return_pending"||pending.CandidateId==Guid.Empty||
+            pending.ReservationId==Guid.Empty||pending.MatchId==Guid.Empty)return null;
+        ct.ThrowIfCancellationRequested();
+        var utc=clock.GetUtcNow().ToUniversalTime();
+        var now=new DateTimeOffset(utc.Ticks-utc.Ticks%10,TimeSpan.Zero);
+        var journal=await ready.ReadInternalAsync(pending.ReservationId,ct);
+        if(journal is null)return null;
+        // A failed pre-start request can be early, but the committed Ready
+        // deadline is not bypassed. Pending rows remain discoverable on restart.
+        if(journal.Status!=RankedReadyStatus.Expired)
+        {
+            if(journal.Status!=RankedReadyStatus.AllReady||now<journal.Deadline)return null;
+            journal=await ready.ExpireAsync(journal.ReservationId,journal.Fence,journal.Revision,now,ct)
+                ??await ready.ReadInternalAsync(pending.ReservationId,ct);
+        }
+        if(journal?.Status!=RankedReadyStatus.Expired)return null;
+        ct.ThrowIfCancellationRequested();
+        // ConfirmQueueReturn rechecks original tickets/current allocation under lock.
+        return allocator.ConfirmQueueReturn(pending.CandidateId,pending.MatchId,Receipt(pending));
+    }
+
+    internal async Task<int> RunBatchAsync(int limit=64,CancellationToken ct=default)
+    {
+        var pending=allocator.PendingQueueReturns(Math.Clamp(limit,1,256));
+        int completed=0;
+        foreach(var row in pending)
+        {
+            ct.ThrowIfCancellationRequested();
+            if(await ReconcileAsync(row,ct) is {State:"returned"})completed++;
+        }
+        return completed;
+    }
+}
