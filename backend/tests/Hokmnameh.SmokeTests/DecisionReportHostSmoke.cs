@@ -44,9 +44,9 @@ internal static class DecisionReportHostSmoke
         {
             // The replay fixture seeds account IDs directly. The real auth
             // contract additionally joins a profile, so supply a synthetic one.
-            using(var profile=new NpgsqlCommand("INSERT INTO profiles(account_id,nickname) VALUES(@a,'CI report fixture') ON CONFLICT(account_id) DO NOTHING",db))
-            {profile.Parameters.AddWithValue("a",account);await profile.ExecuteNonQueryAsync(ct);}
-            var bearer=Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+            using(var profile=new NpgsqlCommand("INSERT INTO profiles(account_id,nickname,nickname_normalized) VALUES(@a,@n,@nn) ON CONFLICT(account_id) DO NOTHING",db))
+            {var nickname="Guest-"+account.ToString("N")[..8];profile.Parameters.AddWithValue("a",account);profile.Parameters.AddWithValue("n",nickname);profile.Parameters.AddWithValue("nn",nickname.ToLowerInvariant());await profile.ExecuteNonQueryAsync(ct);}
+            var bearer=Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+','-').Replace('/','_');
             using var cmd=new NpgsqlCommand("INSERT INTO auth_sessions(account_id,token_hash,expires_at) VALUES(@a,@hash,now()+interval '1 hour')",db);
             cmd.Parameters.AddWithValue("a",account);cmd.Parameters.AddWithValue("hash",SHA256.HashData(Encoding.UTF8.GetBytes(bearer)));
             await cmd.ExecuteNonQueryAsync(ct);return bearer;
