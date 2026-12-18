@@ -29,11 +29,8 @@ namespace Hokmnameh.Unity
             ContentKind kind, bool rtl, out Artwork artwork)
         {
             artwork = default;
-            if (!currentAuthorizedView || string.IsNullOrWhiteSpace(title) || title.Length > 160 ||
+            if (!currentAuthorizedView || !DisplayLabelPolicy.IsSafe(title,160) ||
                 !ValidAssetKey(assetKey)) return false;
-            foreach (char character in title)
-                // Preserve Persian joiners but reject hidden direction overrides/isolates.
-                if (char.IsControl(character) || IsDirectionControl(character)) return false;
 
             string classification;
             switch (kind)
@@ -51,11 +48,6 @@ namespace Hokmnameh.Unity
             artwork = new Artwork(title, assetKey, classification);
             return true;
         }
-
-        private static bool IsDirectionControl(char character) =>
-            character == '\u061c' || character == '\u200e' || character == '\u200f' ||
-            (character >= '\u202a' && character <= '\u202e') ||
-            (character >= '\u2066' && character <= '\u2069');
 
         private static bool ValidAssetKey(string key)
         {
