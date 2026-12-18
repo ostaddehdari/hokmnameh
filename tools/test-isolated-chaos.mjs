@@ -96,7 +96,10 @@ if (process.argv[2] === '--proxy') {
     // Negative API tests use synthetic identities and invalid values, never
     // real credentials or another match's confidential content.
     assert.equal((await status(via,path,'GET')).status,401,'no anonymous room read');
-    assert.equal((await status(via,path,'GET',b.accessToken)).status,403,'foreign seat cannot read room');
+    const denied=await status(via,path,'GET',b.accessToken);
+    assert.equal(denied.status,400,'foreign seat cannot read room');
+    assert.equal((await denied.json()).error,'Not a room member','generic denial, no private payload');
+    assert.equal((await status(via,path+'?afterStateVersion=0','GET',b.accessToken)).status,403,'foreign seat cannot resume room');
     assert.equal((await status(via,path+'?afterStateVersion='+encodeURIComponent("0 OR 1=1"),'GET',a.accessToken)).status,400,
       'non-numeric cursor rejected without executing a command');
     const proxyPort=proxy.port;
