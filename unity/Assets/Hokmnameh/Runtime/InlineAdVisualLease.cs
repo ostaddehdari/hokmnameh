@@ -43,8 +43,11 @@ namespace Hokmnameh.Unity
     {
         private Guid scope,epoch,pendingTicket,pendingRoute;
         private bool persian;
-        private double last=-1;
-        internal void Reset(){scope=epoch=Guid.Empty;last=-1;CancelTicket();}
+        private double last=-1,lastSample=-1;
+        internal void Reset(){scope=epoch=Guid.Empty;last=lastSample=-1;CancelTicket();}
+        // Off-frame requests and responses sample the same monotonic clock as
+        // navigation. A rollback between two frames can otherwise appear fresh.
+        private bool ClockValid(double now)=>Finite(now)&&now>=0&&now>=lastSample;
         internal static bool Fits(double width,double height) =>
             Finite(width)&&Finite(height)&&width>=144&&height>=72;
         internal static bool FitsViewport(float screenWidth,float screenHeight,float x,float y,float width,float height)
@@ -54,14 +57,17 @@ namespace Hokmnameh.Unity
         }
         internal Guid Observe(Guid accountSession,bool safe,bool fa,double now)
         {
-            if(accountSession==Guid.Empty||!safe||!Finite(now)||now<0||
-                (last>=0&&now<last)){Reset();return Guid.Empty;}
+            if(accountSession==Guid.Empty||!safe||!ClockValid(now)){Reset();return Guid.Empty;}
             if(epoch==Guid.Empty||scope!=accountSession||persian!=fa||
                 last<0||now-last>.25d){epoch=Guid.NewGuid();CancelTicket();}
-            scope=accountSession;persian=fa;last=now;return epoch;
+            scope=accountSession;persian=fa;last=lastSample=now;return epoch;
         }
-        internal Guid Capture(double now) =>
-            epoch!=Guid.Empty&&Finite(now)&&now>=last&&now-last<=.25d?epoch:Guid.Empty;
+        internal Guid Capture(double now)
+        {
+            if(epoch==Guid.Empty||!ClockValid(now)||last<0||now-last>.25d)
+            {Reset();return Guid.Empty;}
+            lastSample=now;return epoch;
+        }
         internal bool Allows(Guid expected,double now) =>
             expected!=Guid.Empty&&expected==Capture(now);
         // A route epoch alone does not distinguish two requests on the
