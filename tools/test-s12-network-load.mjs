@@ -19,6 +19,25 @@ const exec=promisify(execFile),hz=Number(execFileSync('getconf',['CLK_TCK'],{enc
 const tiers=[100,500,1000,4000],clients=[],concurrency=64;
 const p95=values=>values.slice().sort((a,b)=>a-b)[Math.ceil(values.length*.95)-1];
 const fixed=v=>Math.round(v*100)/100;
+function descriptiveP95Interval(values){
+  // Deterministic percentile bootstrap within this synthetic run; observations
+  // share a runner, so this is descriptive, not a production confidence claim.
+  let seed=(values.length*2654435761)>>>0;
+  const next=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+  const estimates=[];
+  for(let sample=0;sample<160;sample++){
+    const resample=Array.from({length:values.length},()=>values[Math.floor(next()*values.length)]);
+    estimates.push(p95(resample));
+  }
+  estimates.sort((a,b)=>a-b);
+  return [fixed(estimates[3]),fixed(estimates[156])];
+}
+function reconnectWilson95(success,total){
+  const p=success/total,z=1.959963984540054,den=1+z*z/total;
+  const mid=(p+z*z/(2*total))/den;
+  const half=z*Math.sqrt(p*(1-p)/total+z*z/(4*total*total))/den;
+  return [Number(Math.max(0,mid-half).toFixed(5)),Number(Math.min(1,mid+half).toFixed(5))];
+}
 const source=i=>'127.77.'+Math.floor((i+1)/254)+'.'+((i+1)%254+1);
 function request(client,path,method='GET',body){
   return new Promise((resolve,reject)=>{
@@ -118,11 +137,14 @@ for(const tier of tiers){
   const seconds=(performance.now()-start)/1000,cpu=proc().cpu-cpuStart.cpu;
   assert.ok(initial.length===tier&&resumed.length===tier&&reconnect===tier&&samples>0&&!sampleError&&peakDb>0&&peakDb<=32,'complete HTTP load and bounded DB pool');
   // Resource usage is measured; a monetary invoice is deliberately not fabricated.
+  const runnerSeconds=(performance.now()-beginning)/1000;
   console.log(JSON.stringify({work:'S12-W02-T01',status:'PASS',isolated:true,distinctClients:tier,
     requestConcurrency:concurrency,requestCount:tier*2,setupMs:fixed(setupMs),wallMs:fixed(seconds*1000),
     readP95Ms:fixed(p95(initial)),resumeP95Ms:fixed(p95(resumed)),reconnectSuccess:reconnect/tier,
+    descriptiveReadP95IntervalMs:descriptiveP95Interval(initial),descriptiveResumeP95IntervalMs:descriptiveP95Interval(resumed),reconnectWilson95:reconnectWilson95(reconnect,tier),
     apiCpuSeconds:fixed(cpu),apiAverageCores:fixed(cpu/seconds),runnerLogicalCpus:os.cpus().length,
     apiPeakRssMiB:fixed(peakRss/1024),dbPoolMax:32,dbObservedPeak:peakDb,dbActivePeak:peakActive,
-    dbSamples:samples,responseBytes:bytes,runnerSeconds:fixed((performance.now()-beginning)/1000),
+    dbSamples:samples,responseBytes:bytes,runnerSeconds:fixed(runnerSeconds),
+    syntheticRunnerMinuteCostUnits:fixed(runnerSeconds/60),apiCpuSecondsPer1000Requests:fixed(cpu*1000/(tier*2)),
     monetaryCost:null,scope:'single-runner distinct identities, bounded request concurrency, fresh TCP reconnect'}));
 }
