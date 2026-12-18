@@ -62,16 +62,28 @@ namespace Hokmnameh.Unity
     // missing snapshots; never carry it across authenticated session scopes.
     internal sealed class RoyalHallSolvedFence
     {
+        private const int MaximumSealedKeys=64;
         private Guid _scope;
         private string _owner,_puzzle,_revision;
-        private bool _sealed;
+        private readonly HashSet<(string Puzzle,string Revision)> _sealed=new HashSet<(string,string)>();
+        private bool _saturated;
         internal void SetScope(Guid scope)
         {
             if(scope==_scope)return;
             _scope=scope;ClearKey();
         }
         internal bool IsScope(Guid scope)=>scope!=Guid.Empty&&scope==_scope;
-        private void ClearKey(){_owner=_puzzle=_revision=null;_sealed=false;}
+        private void ClearKey(){_owner=_puzzle=_revision=null;_sealed.Clear();_saturated=false;}
+        private void Seal(string puzzle,string revision)
+        {
+            var key=(puzzle,revision);
+            if(_sealed.Contains(key))return;
+            // Do not evict an exact solved key and reopen a stale Available
+            // projection. Saturation is only a local unavailable fence until
+            // a new authenticated scope; never a new solved/entitled state.
+            if(_sealed.Count>=MaximumSealedKeys){_saturated=true;return;}
+            _sealed.Add(key);
+        }
         private bool Matches(string owner,RoyalHallSample hall)=>_scope!=Guid.Empty&&
             !string.IsNullOrEmpty(owner)&&_owner==owner&&hall?.Valid()==true&&
             hall.puzzleId==_puzzle&&hall.revision==_revision;
@@ -81,16 +93,17 @@ namespace Hokmnameh.Unity
             if(_owner!=owner){ClearKey();_owner=owner;}
             // Missing/malformed projections cannot reopen a solved attempt.
             if(hall?.Valid()!=true)return;
-            if(!Matches(owner,hall)){_puzzle=hall.puzzleId;_revision=hall.revision;_sealed=false;}
-            if(hall.status=="Solved")_sealed=true;
+            if(!Matches(owner,hall)){_puzzle=hall.puzzleId;_revision=hall.revision;}
+            if(hall.status=="Solved")Seal(hall.puzzleId,hall.revision);
         }
         internal bool Record(Guid scope,string owner,RoyalHallSample hall,RoyalHallAttemptSample receipt)
         {
             if(!IsScope(scope)||!Matches(owner,hall)||
                 receipt?.ValidFor(hall)!=true||receipt.status!="Solved")return false;
-            _sealed=true;return true;
+            Seal(hall.puzzleId,hall.revision);return true;
         }
-        internal bool Pending(string owner,RoyalHallSample hall)=>_sealed&&Matches(owner,hall)&&hall.status=="Available";
+        internal bool Pending(string owner,RoyalHallSample hall)=>Matches(owner,hall)&&hall.status=="Available"&&
+            (_saturated||_sealed.Contains((hall.puzzleId,hall.revision)));
     }
 
     // Native accessibility callbacks can arrive after the old modal was replaced,
