@@ -3,6 +3,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Security;
+using System.Diagnostics;
+using System.Threading.Tasks;
+using UnityDebug = UnityEngine.Debug;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
@@ -20,19 +23,20 @@ public static class HokmnamehAndroidCandidatePreflight
         IReadOnlyList<string> blockers = InspectInputs();
         if (blockers.Count == 0)
         {
-            Debug.Log("Hokmnameh candidate input preflight passed. No build or release authorization was issued.");
+            UnityDebug.Log("Hokmnameh candidate input preflight passed. No build or release authorization was issued.");
             return;
         }
 
         // Report identifiers only. Paths, endpoint values, signing credentials,
         // receipt values and filesystem exception text stay out of Editor logs.
-        Debug.LogWarning("Hokmnameh candidate input preflight blocked: " + string.Join(", ", blockers));
+        UnityDebug.LogWarning("Hokmnameh candidate input preflight blocked: " + string.Join(", ", blockers));
     }
 
     internal static IReadOnlyList<string> InspectInputs()
     {
         var blockers = new List<string>();
-        if (!TryBinding(out _)) blockers.Add("candidate-url-or-commit-not-bound-to-channel");
+        if (!TryBinding(out var binding)) blockers.Add("candidate-url-or-commit-not-bound-to-channel");
+        else if(!InspectSourceCheckout(binding.candidateCommit)) blockers.Add("candidate-source-checkout-mismatch");
 
         if (!IsReadableOutsideGit(Read("KEYSTORE_PATH"))) blockers.Add("keystore-not-secure-local-input");
         if (string.IsNullOrWhiteSpace(Read("KEYSTORE_PASSWORD")) ||
@@ -85,19 +89,83 @@ public static class HokmnamehAndroidCandidatePreflight
     [MenuItem("Hokmnameh/Release/Prepare Local Android Endpoint Binding")]
     public static void PrepareLocalBinding()
     {
-        if(!TryBinding(out var binding)){Debug.LogWarning("Hokmnameh candidate binding blocked: channel, URL or commit.");return;}
+        if(!TryBinding(out var binding)){UnityDebug.LogWarning("Hokmnameh candidate binding blocked: channel, URL or commit.");return;}
         // Only public channel, one URL and candidate SHA; never copy signing
         // inputs or policy references into Resources or project settings.
         try
         {
             string file=Path.GetFullPath(Path.Combine(Application.dataPath,"Hokmnameh/Resources/Hokmnameh/AndroidCandidateBinding.json"));
-            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            // Fixed generated resource must never follow a linked file or directory.
+            var parent=new DirectoryInfo(Path.GetDirectoryName(file));
+            if(!parent.Exists||!InspectDirectoryChain(parent,out bool inGit)||!inGit||
+                (File.Exists(file)&&(File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0))
+            {UnityDebug.LogWarning("Hokmnameh candidate binding blocked: local resource path.");return;}
             File.WriteAllText(file,JsonUtility.ToJson(binding,true));
             AssetDatabase.Refresh();
-            Debug.Log("Hokmnameh local Android endpoint binding prepared; no build or signing performed.");
+            UnityDebug.Log("Hokmnameh local Android endpoint binding prepared; no build or signing performed.");
         }
         catch(Exception error) when(error is IOException||error is UnauthorizedAccessException||error is ArgumentException||error is SecurityException)
-        {Debug.LogWarning("Hokmnameh candidate binding blocked: local asset write.");}
+        {UnityDebug.LogWarning("Hokmnameh candidate binding blocked: local asset write.");}
+    }
+
+    // Git is queried locally only. No remote fetch, status output, secret,
+    // path, command error or source listing is written to the Editor log.
+    private static bool InspectSourceCheckout(string expected)
+    {
+        try
+        {
+            if(!ReadGit(Application.dataPath,"rev-parse --show-toplevel",out var rootText))return false;
+            string root=Path.GetFullPath(rootText.TrimEnd('\r','\n'));
+            var comparison=Path.DirectorySeparatorChar=='\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if(!string.Equals(Path.GetFullPath(Application.dataPath),Path.GetFullPath(Path.Combine(root,"unity","Assets")),comparison))return false;
+            if(!ReadGit(root,"rev-parse --verify HEAD",out var first)||
+                !ReadGit(root,"status --porcelain=v1 -z --untracked-files=no --ignore-submodules=none",out var status)||
+                !ReadGit(root,"ls-files -v -z",out var flags)||
+                !ReadGit(root,"ls-files --others --exclude-standard -z -- unity/Assets unity/Packages unity/ProjectSettings",out var untracked)||
+                !ReadGit(root,"ls-files --others --ignored --exclude-standard -z -- unity/Assets unity/Packages unity/ProjectSettings",out var ignored)||
+                !ReadGit(root,"rev-parse --verify HEAD",out var last))return false;
+            return AndroidCandidateBuildPolicy.SourceMatches(expected,first.TrimEnd('\r','\n'),last.TrimEnd('\r','\n'),
+                status,flags,untracked,ignored);
+        }
+        catch(Exception error) when(error is IOException||error is ArgumentException||
+            error is UnauthorizedAccessException||error is NotSupportedException||error is SecurityException)
+        {return false;}
+    }
+
+    private static bool ReadGit(string directory,string arguments,out string output)
+    {
+        output="";
+        try
+        {
+            var info=new ProcessStartInfo
+            {
+                FileName="git",Arguments="-c core.fsmonitor=false -c core.untrackedCache=false "+arguments,
+                WorkingDirectory=directory,UseShellExecute=false,CreateNoWindow=true,
+                RedirectStandardOutput=true,RedirectStandardError=true
+            };
+            // Prevent inherited Git overrides redirecting inspection to a
+            // different checkout/index. Do not inspect or display their values.
+            var remove=new List<string>();
+            foreach(string key in info.EnvironmentVariables.Keys)
+                if(key.StartsWith("GIT_",StringComparison.OrdinalIgnoreCase))remove.Add(key);
+            foreach(string key in remove)info.EnvironmentVariables.Remove(key);
+            info.EnvironmentVariables["GIT_TERMINAL_PROMPT"]="0";
+            info.EnvironmentVariables["GIT_OPTIONAL_LOCKS"]="0";
+            using(var process=Process.Start(info))
+            {
+                if(process==null)return false;
+                Task<string> read=process.StandardOutput.ReadToEndAsync(),error=process.StandardError.ReadToEndAsync();
+                if(!process.WaitForExit(8000))
+                {try{process.Kill();}catch(InvalidOperationException){}return false;}
+                if(!Task.WaitAll(new Task[]{read,error},1000)||process.ExitCode!=0||
+                    read.Result.Length>2*1024*1024||error.Result.Length>65536)return false;
+                output=read.Result;return true;
+            }
+        }
+        catch(Exception error) when(error is IOException||error is UnauthorizedAccessException||
+            error is ArgumentException||error is InvalidOperationException||error is NotSupportedException||
+            error is SecurityException||error is System.ComponentModel.Win32Exception||error is AggregateException)
+        {return false;}
     }
 
     private static bool IsReadableOutsideGit(string value)
