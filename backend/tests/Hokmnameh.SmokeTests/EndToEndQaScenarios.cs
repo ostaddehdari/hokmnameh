@@ -353,6 +353,23 @@ internal static class EndToEndQaScenarios
                 sample.Tick(199,true,out _)==QaFrameSampleStatus.Invalid,"backward clock aborts capture");
             Check(sample.Begin(target,300)&&sample.Tick(450,true,out _)==QaFrameSampleStatus.Invalid,"oversized gap fails capture shape");
         }
+        // Warmup can cross an entire long frame, e.g. a stalled editor or
+        // low-end initialization. Only intervals after the sampled boundary
+        // count toward a complete 30-second observation.
+        var stalled=new QaFrameSampler();
+        Check(stalled.Begin(30,0)&&stalled.Tick(29,true,out _)==QaFrameSampleStatus.Pending&&
+            stalled.Tick(31,true,out _)==QaFrameSampleStatus.Pending,"warmup crossing cannot fabricate a full observation");
+        QaFrameMeasurement? captured=null;
+        QaFrameSampleStatus complete=QaFrameSampleStatus.Pending;
+        for(int i=32;i<=59&&complete==QaFrameSampleStatus.Pending;i++)
+            complete=stalled.Tick(i,true,out captured);
+        Check(complete==QaFrameSampleStatus.Complete&&captured!=null&&
+            captured.measuredSeconds==30&&captured.measuredFrames==29&&captured.p95FrameMs==1000,
+            "reported measurement is exactly the included intervals, not time before first sampled frame");
+        Check(stalled.Begin(60,0)&&stalled.Tick(100,true,out _)==QaFrameSampleStatus.Pending&&
+            stalled.Tick(121,true,out _)==QaFrameSampleStatus.Pending&&
+            stalled.Tick(130,true,out _)==QaFrameSampleStatus.Invalid,"late warmup is not a reason to bypass maximum capture duration");
+        Console.WriteLine("PASS: S13-W01-T03 measured-duration fence excludes stalled warmup from 30-second foreground evidence");
         Console.WriteLine("PASS: S13-W01-T03 shared QA frame sampler 30/60 targets, bounded warmup, focus and clock interruption; synthetic");
     }
 

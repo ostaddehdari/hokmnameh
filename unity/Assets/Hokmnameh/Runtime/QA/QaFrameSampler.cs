@@ -14,7 +14,7 @@ namespace Hokmnameh.Unity
     internal sealed class QaFrameSampler
     {
         private readonly List<double> frames=new List<double>(4096);
-        private double start, last;
+        private double start, last, sampleStart=double.NaN;
         private int target;
         internal bool Begin(int fps,double now)
         {
@@ -22,20 +22,29 @@ namespace Hokmnameh.Unity
             if((fps!=30&&fps!=60)||!Finite(now)||now<0)return false;
             target=fps;start=last=now;return true;
         }
-        internal void Cancel(){target=0;frames.Clear();}
+        internal void Cancel(){target=0;sampleStart=double.NaN;frames.Clear();}
         internal QaFrameSampleStatus Tick(double now,bool foreground,out QaFrameMeasurement? result)
         {
             result=null;
             if(target==0||!foreground||!Finite(now)||now<=last||now-start>121)
             {Cancel();return QaFrameSampleStatus.Invalid;}
-            double elapsed=now-start;
-            if(last-start>=1d)frames.Add((now-last)*1000d);
+            // Start a measurement at the first actual frame boundary after
+            // warmup. A stalled frame crossing the cutoff is excluded in its
+            // entirety; never count unsampled warmup time as measured time.
+            if(double.IsNaN(sampleStart))
+            {
+                last=now;
+                if(now-start>=1d)sampleStart=now;
+                return QaFrameSampleStatus.Pending;
+            }
+            frames.Add((now-last)*1000d);
             last=now;
-            if(frames.Count>=18000&&elapsed<31d){Cancel();return QaFrameSampleStatus.Invalid;}
-            if(elapsed<31d)return QaFrameSampleStatus.Pending;
-            if(frames.Count==0){Cancel();return QaFrameSampleStatus.Invalid;}
+            double measured=now-sampleStart;
+            if(frames.Count>18000||(frames.Count==18000&&measured<30d))
+            {Cancel();return QaFrameSampleStatus.Invalid;}
+            if(measured<30d)return QaFrameSampleStatus.Pending;
             frames.Sort();
-            result=new QaFrameMeasurement{targetFps=target,measuredFrames=frames.Count,measuredSeconds=elapsed-1d,
+            result=new QaFrameMeasurement{targetFps=target,measuredFrames=frames.Count,measuredSeconds=measured,
                 p95FrameMs=frames[(int)Math.Ceiling(frames.Count*.95)-1]};
             Cancel();return QaFrameSampleStatus.Complete;
         }

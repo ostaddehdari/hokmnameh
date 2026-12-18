@@ -16,6 +16,8 @@ try {
  ['cohort-distinct',d=>d[1].alias=d[0].alias],
  ['battery-observation',d=>d[0].batteryEndStatus='Charging'],
  ['frame-window',d=>d[0].windows[0].measuredSeconds=29],
+ ['frame-window',d=>{d[0].windows[0].measuredFrames=1;d[0].windows[0].p95FrameMs=1;}],
+ ['frame-window',d=>{d[0].windows[1].measuredFrames=18000;d[0].windows[1].p95FrameMs=1000;}],
  ['scenario-review',d=>d[0].reviewerChecks[0]=false],
  ['capture-shape',d=>d[0].unexpectedField='fixture'],
  ['capture-duration',d=>d[0].windows[1].measuredSeconds=90],
@@ -29,4 +31,5 @@ try {
   console.log('PASS: synthetic device capture shape '+reason);
  }
  console.log('PASS: S13-W01-T03 synthetic device verifier duration, unique JSON keys and file bounds; no APK, physical device or independent attestation');
+ console.log('PASS: S13-W01-T03 mathematically impossible frame percentile-duration receipts rejected; synthetic only');
 }finally {await rm(work,{recursive:true,force:true});}

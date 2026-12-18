@@ -96,6 +96,13 @@ function verifiedCapture({ json, sha256 }, expectedCommit, artifactSha256) {
       Number.isInteger(item.measuredFrames) && finiteRange(item.measuredFrames, 1, 18000) &&
       finiteRange(item.measuredSeconds, 30, 120) && finiteRange(item.p95FrameMs, 0.01, 10000),
     'frame-window');
+    // Nearest-rank p95: at least n-k+1 observed intervals are as long
+    // as p95. If k==n, all n intervals are at most p95. Only enforce
+    // mathematical consistency, not unapproved performance thresholds.
+    const n=item.measuredFrames, k=Math.ceil(.95*n), ms=1000*item.measuredSeconds;
+    const toleranceMs=.05;
+    requireCondition(item.p95FrameMs*(n-k+1)<=ms+toleranceMs&&
+      (k!==n||ms<=item.p95FrameMs*n+toleranceMs),'frame-window');
   }
   requireCondition(finiteRange(json.captureSeconds,62,1800)&&
     json.captureSeconds>=2+json.windows.reduce((total,item)=>total+item.measuredSeconds,0),
