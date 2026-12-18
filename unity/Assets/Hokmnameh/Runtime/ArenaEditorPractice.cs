@@ -27,7 +27,8 @@ namespace Hokmnameh.Unity
         private long _botAfter;
         private readonly ArenaPowerCue _powerCue=new ArenaPowerCue();
         private ArenaActionKind? _pending;
-        private bool _usingBreak, _showTutorial = true, _denied, _suspendedNotice;
+        private readonly ArenaBreakDraft _breakDraft=new ArenaBreakDraft();
+        private bool _showTutorial = true, _denied, _suspendedNotice;
         private float _controlHeight=58f;
 #if !UNITY_EDITOR
         private bool? _localEligible;
@@ -95,7 +96,7 @@ namespace Hokmnameh.Unity
         {
             _pendingRevision = -1;
             _pending = null;
-            _usingBreak = false;
+            _breakDraft.Reset();
         }
 
         private void Start(bool opponentHakem)
@@ -124,6 +125,7 @@ namespace Hokmnameh.Unity
             long now = NowMs;
             _round.AdvanceTime(now);
             var player = _round.Snapshot(PlayerSeat, now);
+            _breakDraft.Active(player,PlayerSeat);
             _powerCue.Observe(player.Revision,player.LastAction,now);
             if (player.Phase == ArenaPhase.Finished) return;
             if (_botRevision != player.Revision)
@@ -182,6 +184,7 @@ namespace Hokmnameh.Unity
         {
             if(!CanInteract()||
                 !ArenaPresentationPolicy.CanConfirm(view,PlayerSeat,view.Revision,kind,value))return;
+            if(kind!=ArenaActionKind.BreakSuit)_breakDraft.Reset();
             _pending = kind;
             _pendingRevision = view.Revision;
             _pendingValue = value;
@@ -346,13 +349,13 @@ namespace Hokmnameh.Unity
             if (view.Hand.Length == 0) return;
             Line("your-hand", "Your hand", _copy, persian, 32);
             bool canBreak = Has(view, ArenaActionKind.BreakSuit);
-            if (!canBreak) _usingBreak = false;
-            if (canBreak && Button(_usingBreak ? "break-cancel" : "guide-break",
-                    _usingBreak ? "Cancel break suit" : "Break suit · 2 charges", persian))
+            bool usingBreak=_breakDraft.Active(view,PlayerSeat);
+            if (canBreak && Button(usingBreak ? "break-cancel" : "guide-break",
+                    usingBreak ? "Cancel break suit" : "Break suit · 2 charges", persian))
             {
-                bool next = !_usingBreak;
+                bool arm=!usingBreak;
                 ClearPending();
-                _usingBreak = next;
+                usingBreak=arm&&_breakDraft.TryArm(view,PlayerSeat);
             }
             for (int first = 0; first < view.Hand.Length; first += columns)
             {
@@ -362,14 +365,14 @@ namespace Hokmnameh.Unity
                 {
                     int card = view.Hand[first + (persian ? count - 1 - i : i)];
                     bool legal = ArenaPresentationPolicy.CanConfirm(view,PlayerSeat,view.Revision,
-                        _usingBreak?ArenaActionKind.BreakSuit:ArenaActionKind.PlayCard,card);
+                        usingBreak?ArenaActionKind.BreakSuit:ArenaActionKind.PlayCard,card);
                     bool selected = _pendingRevision == view.Revision && _pendingValue == card &&
                         (_pending == ArenaActionKind.PlayCard || _pending == ArenaActionKind.BreakSuit);
                     Rect area = GUILayoutUtility.GetRect(0, _controlHeight, GUILayout.ExpandWidth(true));
                     bool original = GUI.enabled;
                     GUI.enabled = original && legal;
                     if (GUI.Button(area, GUIContent.none))
-                        Choose(view, _usingBreak ? ArenaActionKind.BreakSuit : ArenaActionKind.PlayCard, card);
+                        Choose(view, usingBreak ? ArenaActionKind.BreakSuit : ArenaActionKind.PlayCard, card);
                     GUI.enabled = original;
                     DrawFace(area, card, selected, legal);
                 }

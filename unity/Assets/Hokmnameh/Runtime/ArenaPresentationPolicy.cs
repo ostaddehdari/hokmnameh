@@ -37,6 +37,35 @@ namespace Hokmnameh.Unity
             kind==ArenaActionKind.TransferLead||kind==ArenaActionKind.BreakSuit;
     }
 
+    // BreakSuit is a charge-spending mode, not a persistent preference.
+    // Even before a card has been selected, bind the explicit opt-in to a
+    // seat/revision with a legal own BreakSuit card. An invalid observation
+    // consumes the opt-in; returning to an old projection cannot revive it.
+    internal sealed class ArenaBreakDraft
+    {
+        private int seat=-1,revision=-1;
+        private static bool CanArm(ArenaSeatSnapshot view,int expectedSeat,int expectedRevision)
+        {
+            if(view==null||view.YourSeat!=expectedSeat||view.Revision!=expectedRevision||
+                view.BreakSuitCards==null)return false;
+            foreach(int card in view.BreakSuitCards)
+                if(ArenaPresentationPolicy.CanConfirm(view,expectedSeat,expectedRevision,ArenaActionKind.BreakSuit,card))return true;
+            return false;
+        }
+        internal bool TryArm(ArenaSeatSnapshot view,int expectedSeat)
+        {
+            Reset();
+            if(view==null||!CanArm(view,expectedSeat,view.Revision))return false;
+            seat=expectedSeat;revision=view.Revision;return true;
+        }
+        internal bool Active(ArenaSeatSnapshot view,int expectedSeat)
+        {
+            if(seat>=0&&seat==expectedSeat&&CanArm(view,seat,revision))return true;
+            Reset();return false;
+        }
+        internal void Reset(){seat=revision=-1;}
+    }
+
     // Only public action metadata, not the actor's hand, value, legal choices or
     // charges, may control a decorative highlight. No automatic replay after gap.
     internal sealed class ArenaPowerCue
