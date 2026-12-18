@@ -291,6 +291,15 @@ internal static class RoyalRegistryPostgresSmoke
             "stale consent and duplicate artwork rejected");
         var optIn=await showcase.ReplaceAsync(player,0,publicSettings.Privacy.Version,selection,ct);
         assert(optIn is {Version:1,Visible:true}&&optIn.Selected.SequenceEqual(selection),"explicit selective owner opt-in");
+        var ownLobby=await new LobbyAccountSnapshotStore(cs,true,false,showcase).ReadAsync(player,DateTimeOffset.UtcNow,ct);
+        var ownWire=System.Text.Json.JsonSerializer.Serialize(ownLobby,new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        var ownClient=UnityEngine.JsonUtility.FromJson<Hokmnameh.Unity.LobbyAccountSample>(ownWire);
+        var prefs=ownClient.royal.Showcase;
+        assert(prefs is {visible:true,version:1}&&prefs.selected.Length==3&&
+            prefs.Toggle(ownClient.royal.collections.Single(x=>x.collectionId==members[1].Id&&x.revision==members[1].Revision))?.Length==2,
+            "Royal own showcase wire selection explicit opt-in and one-item removal");
+        var noAuthority=await new LobbyAccountSnapshotStore(cs,true).ReadAsync(player,DateTimeOffset.UtcNow,ct);
+        assert(noAuthority?.Royal?.Showcase==null,"own showcase omitted without trusted adapter");
         var en=await showcase.ReadVisibleAsync(players[2],alias,false,ct);
         var fa=await showcase.ReadVisibleAsync(players[2],alias,true,ct);
         assert(en!=null&&en.PublicProfileId==alias&&en.Artwork.Select(x=>x.Title).SequenceEqual(
@@ -313,6 +322,12 @@ internal static class RoyalRegistryPostgresSmoke
         var restored=await social.ChangePrivacyAsync(player,friendsPrivacy.Privacy.Version,SocialVisibility.Public,true,false,
             SocialRegionDisclosure.None,ct)??throw new InvalidOperationException("fixture restored privacy");
         assert(await showcase.ReadVisibleAsync(players[2],alias,false,ct)==null,"restoring public does not restore stale consent");
+        var staleLobby=await new LobbyAccountSnapshotStore(cs,true,false,showcase).ReadAsync(player,DateTimeOffset.UtcNow,ct);
+        var staleWire=System.Text.Json.JsonSerializer.Serialize(staleLobby,new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        var staleClient=UnityEngine.JsonUtility.FromJson<Hokmnameh.Unity.LobbyAccountSample>(staleWire);
+        assert(staleClient.royal.Showcase is {visible:false,selected.Length:3}&&
+            staleClient.royal.Showcase.Toggle(staleClient.royal.collections.Single(x=>x.collectionId==members[1].Id&&x.revision==members[1].Revision))==null,
+            "Royal own stale consent cannot silently re-enable remaining artwork; explicit hide first");
         assert((await showcase.ReplaceAsync(player,1,restored.Privacy.Version,selection,ct)) is {Version:2,Visible:true}&&
             await showcase.HideAsync(player,ct),"fresh consent and reason-free hide");
         assert((await showcase.ReadOwnAsync(player,ct)) is {Version:3,Visible:false,Selected.Count:0}&&

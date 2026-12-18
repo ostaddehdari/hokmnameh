@@ -11,6 +11,8 @@ namespace Hokmnameh.Unity
         public int schemaVersion;
         public long focusVersion;
         public bool claimCommandEnabled;
+        public RoyalOwnShowcaseSample showcase;
+        internal RoyalOwnShowcaseSample Showcase=>showcase?.Valid()==true?showcase:null;
         public RoyalPlayerCollectionSample[] collections;
         internal bool Valid()
         {
@@ -25,6 +27,31 @@ namespace Hokmnameh.Unity
         }
     }
 
+    [Serializable] internal sealed class RoyalShowcaseKeySample
+    {
+        public string id,revision;
+        internal bool Valid()=>!string.IsNullOrEmpty(id)&&id.Length<=128&&!string.IsNullOrEmpty(revision)&&revision.Length<=128&&
+            id.All(Safe)&&revision.All(Safe);
+        private static bool Safe(char c)=>c>='a'&&c<='z'||c>='A'&&c<='Z'||c>='0'&&c<='9'||c=='-'||c=='_'||c=='.';
+        internal bool Matches(RoyalPlayerCollectionSample item)=>id==item.collectionId&&revision==item.revision;
+    }
+    [Serializable] internal sealed class RoyalOwnShowcaseSample
+    {
+        public long version,profileVersion;
+        public bool visible;
+        public RoyalShowcaseKeySample[] selected;
+        internal bool Valid()=>version>=0&&profileVersion>0&&selected!=null&&selected.Length<=12&&
+            selected.All(k=>k!=null&&k.Valid())&&selected.Select(k=>k.id+"\n"+k.revision).Distinct().Count()==selected.Length&&
+            (!visible||selected.Length>0)&& (version!=0||selected.Length==0);
+        // Consent state is not a guarantee of public artwork visibility.
+        internal RoyalShowcaseKeySample[] Toggle(RoyalPlayerCollectionSample item)
+        {
+            if(!Valid()||!visible&&selected.Length>0||item==null||!item.Valid()||!item.completed||item.ownedPieces.Length!=item.pieces.Length)return null;
+            if(selected.Any(k=>k.Matches(item)))return selected.Where(k=>!k.Matches(item)).ToArray();
+            if(selected.Length>=12)return null;
+            return selected.Concat(new[]{new RoyalShowcaseKeySample{id=item.collectionId,revision=item.revision}}).ToArray();
+        }
+    }
     [Serializable] internal sealed class RoyalPlayerCollectionSample
     {
         public string collectionId,revision,titleFa,titleEn,classificationFa,classificationEn,artworkKey,rewardKind,rewardAsset;

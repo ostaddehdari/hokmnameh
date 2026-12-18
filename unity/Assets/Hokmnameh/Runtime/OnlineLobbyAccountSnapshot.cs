@@ -40,6 +40,26 @@ namespace Hokmnameh.Unity
                 _=>completed(),onFailure:completed,quiet:true,isCurrent:Current));
             return true;
         }
+        [Serializable] private sealed class RoyalShowcaseBody
+        {
+            public long expectedVersion,expectedProfileVersion;
+            public RoyalShowcaseKeySample[] selected;
+        }
+        internal bool ModifyRoyalShowcase(RoyalOwnShowcaseSample settings,RoyalShowcaseKeySample[] selected,
+            Action finished,Func<bool> stillCurrent)
+        {
+            if(_stopped||!DevPhoneEndpointGuard.IsLocalDevelopmentUrl(_baseUrl)||settings?.Valid()!=true||selected==null||
+                selected.Length>12||!System.Linq.Enumerable.All(selected,k=>k!=null&&k.Valid())||
+                !Guid.TryParse(_accountId,out var actor)||actor==Guid.Empty||string.IsNullOrEmpty(_token))return false;
+            string account=_accountId,bearer=_token;
+            bool Current()=>!_stopped&&_accountId==account&&_token==bearer&&stillCurrent();
+            // Explicit revocation on empty selection. CAS for all opt-ins.
+            string body=selected.Length==0?null:JsonUtility.ToJson(new RoyalShowcaseBody{
+                expectedVersion=settings.version,expectedProfileVersion=settings.profileVersion,selected=selected});
+            _runner.StartCoroutine(Request(selected.Length==0?"DELETE":"PUT","/api/v1/royal/showcase/own",body,
+                _=>finished(),onFailure:finished,quiet:true,isCurrent:Current));
+            return true;
+        }
         // A lobby visit may read a remembered local test session, but never
         // creates/refreshes an account, writes ledger or joins a queue.
         internal bool ReadLobbyAccountSnapshot(Action<LobbyAccountSample> completed,Func<bool> stillCurrent)

@@ -153,6 +153,7 @@ namespace Hokmnameh.Unity
             _lobby = PlayerLobbyView.Create(transform, StartOfflinePractice, StartOnlinePractice,
                 StartOnlineGuest, OpenLocalTools, OpenRankedLobbyAccount);
             _lobby?.BindRoyalFocus(SubmitRoyalFocus,SubmitRoyalClaim);
+            _lobby?.BindRoyalShowcase(SubmitRoyalShowcase);
         }
         private void OpenLocalTools()
         {

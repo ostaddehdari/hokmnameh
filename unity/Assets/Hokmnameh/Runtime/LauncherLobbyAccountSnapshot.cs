@@ -64,6 +64,21 @@ namespace Hokmnameh.Unity
             if(!started)Finished();
         }
 
+        private void SubmitRoyalShowcase(LobbyAccountSample sample,RoyalShowcaseKeySample[] selected)
+        {
+            double now=Time.realtimeSinceStartupAsDouble;
+            if(!LobbyVisible||!ReferenceEquals(sample,_lobbySnapshotTracker.Current(now))||sample?.royal?.Valid()!=true||
+                sample.royal.Showcase is not { } settings||selected==null||_lobbySnapshotClient!=null)return;
+            string endpoint=_lobbySnapshotEndpoint,account=_lobbySnapshotAccount,bearer=_lobbySnapshotBearer;
+            if(!DevPhoneEndpointGuard.IsLocalDevelopmentUrl(endpoint))return;
+            var reader=new OnlineClient(this,endpoint,_onlineSession);_lobbySnapshotClient=reader;
+            bool Current()=>_lobbySnapshotClient==reader&&LobbyVisible&&_onlineUrl.TrimEnd('/')==endpoint&&
+                _onlineSession.TryRestore(endpoint,out var a,out var b,out _)&&a==account&&b==bearer;
+            if(!Current()){ClearLobbySnapshot();return;}
+            _lobbySnapshotTracker.Reset();ShowLobbySnapshot(null);
+            void Finished(){if(!Current())return;_lobbySnapshotClient=null;reader.Stop();_lobbySnapshotNext=0;}
+            if(!reader.ModifyRoyalShowcase(settings,selected,Finished,Current))Finished();
+        }
         private void ShowLobbySnapshot(LobbyAccountSample sample)
         {
             if(ReferenceEquals(_shownLobbySnapshot,sample))return;
