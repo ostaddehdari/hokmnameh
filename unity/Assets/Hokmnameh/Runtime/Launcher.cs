@@ -147,6 +147,9 @@ namespace Hokmnameh.Unity
         }
         private void Awake()
         {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            _onlineUrl = AndroidCandidateResource.Read()?.api ?? "";
+#endif
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
             _cardSkins.Load();
             _tableFelt.Load();
@@ -401,8 +404,21 @@ namespace Hokmnameh.Unity
             _lanAddressQr = null;
         }
 
+        private bool AllowOnlineEntry()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            var binding=AndroidCandidateResource.Read();
+            if(binding==null||!binding.Allows(_onlineUrl))
+            {
+                OpenLocalTools();_showAdditionalOptions=true;
+                return false;
+            }
+#endif
+            return true;
+        }
         private void StartOnlinePractice(int difficulty)
         {
+            if(!AllowOnlineEntry())return;
             _practiceDifficulty = PracticeDifficultyPresentation.Clamp(difficulty);
             _online = new OnlineClient(this, _onlineUrl, _onlineSession);
             _phoneDemo = false;
@@ -421,7 +437,7 @@ namespace Hokmnameh.Unity
         // Never join a queue merely by opening a format preview.
         private void OpenRankedLobbyAccount(bool duo)
         {
-            if(_mode!=Mode.Menu)return;
+            if(_mode!=Mode.Menu||!AllowOnlineEntry())return;
 #if UNITY_EDITOR
             if(!DevPhoneEndpointGuard.IsLocalDevelopmentUrl(_onlineUrl))
             {
@@ -442,6 +458,7 @@ namespace Hokmnameh.Unity
         }
         private void StartOnlineGuest()
         {
+            if(!AllowOnlineEntry())return;
             _online = new OnlineClient(this, _onlineUrl, _onlineSession);
             _phoneDemo = false;
             _mode = Mode.Online;
@@ -705,11 +722,20 @@ namespace Hokmnameh.Unity
                 StartOfflinePractice(_practiceDifficulty);
             if (GUILayout.Button("Quick start online bot practice", GUILayout.Height(70)))
                 StartOnlinePractice(_practiceDifficulty);
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if(string.IsNullOrEmpty(_onlineUrl))
+            {
+                GUILayout.Label("Online is unavailable: this Android build has no approved candidate binding. Offline play is available.",_body);
+                return;
+            }
+            GUILayout.Label("Online API: fixed to the Android candidate channel.",_body);
+#else
             GUILayout.Label("API URL (use local 127.0.0.1 for dev phone login)", _body);
             _onlineUrl = GUILayout.TextField(_onlineUrl, GUILayout.Height(44));
+#endif
             if (GUILayout.Button("Online guest (live)", GUILayout.Height(70)))
                 StartOnlineGuest();
-            if (GUILayout.Button("Verified phone login (SMS)", GUILayout.Height(54)))
+            if (GUILayout.Button("Verified phone login (SMS)", GUILayout.Height(54)) && AllowOnlineEntry())
             {
                 _online = new OnlineClient(this, _onlineUrl, _onlineSession, restoreIdentity: false);
                 _phoneDemo = false; _phoneReal = true; _mode = Mode.Online;
