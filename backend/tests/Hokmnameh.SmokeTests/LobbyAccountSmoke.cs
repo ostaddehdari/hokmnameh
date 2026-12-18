@@ -5,6 +5,17 @@ internal static class LobbyAccountSmoke
 {
     internal static void Run(Action<bool,string> assert)
     {
+        string Visual(string s)=>LegacyPersianVisual.TryShape(s,out var result)?result:"INVALID";
+        assert(Visual("علی")=="\ufbfd\ufee0\ufecb"&&Visual("سلام")=="\ufee1\ufefc\ufeb3"&&
+            Visual("علی ۱۲۳")=="۱۲۳ \ufbfd\ufee0\ufecb"&&Visual("Ali علی")=="Ali \ufbfd\ufee0\ufecb",
+            "legacy Persian visual shaping preserves connected glyphs, lam-alef and digit order");
+        assert(Visual("علی ABC 123")=="ABC 123 \ufbfd\ufee0\ufecb"&&Visual("علی\u200cعلی")==
+            "\ufbfd\ufee0\ufecb\ufbfd\ufee0\ufecb"&&Visual("۱۲۳ / ۴۵")=="۱۲۳ / ۴۵"&&Visual("۳۳٫۳٪")=="۳۳٫۳٪",
+            "legacy Persian visual directional runs and ZWNJ");
+        assert(new[]{"علی\u202e","عَلی","علی!","علی123","\u200cعلی","علی\u200dعلی","علی  تهران","<علی>","علی🙂"}
+            .All(s=>!LegacyPersianVisual.TryShape(s,out _))&&LegacyPersianVisual.NeedsFont("۱۲۳")&&
+            !LegacyPersianVisual.NeedsFont("abc"),"legacy Persian visual rejects unsupported or ambiguous grammar");
+        Console.WriteLine("PASS: bounded legacy Persian visual shaping (headless; font rendering not tested)");
         var actor=Guid.NewGuid();
         var sample=new LobbyAccountSample{schemaVersion=1,accountId=actor.ToString("D"),serverTime=DateTimeOffset.UtcNow.ToString("O"),
             nickname="Fixture",avatarId="avatar-03",avatarVersion=2,level=4,hasReputation=true,reputation=0,reputationVersion=1,

@@ -124,10 +124,10 @@ namespace Hokmnameh.Unity
                 var data=RoyalAccountData;
                 var hierarchy=_royalAccountAccessibility;
                 _royalAccountRoot=OverlayFrame("Royal own account",_persian,out var pane);
-                void Line(string value,float lower,float upper,int size=25,string spoken=null)
+                void Line(string value,float lower,float upper,int size=25,string spoken=null,bool approvedTranslation=false)
                 {
                     var node=Place(pane,"Server text",.07f,lower,.93f,upper);
-                    Label(node,value,Paper,size,FontStyle.Bold);
+                    Label(node,value,Paper,size,FontStyle.Bold,approvedTranslation&&_persian?spoken:null);
                     RoyalAccountAccessible(node,spoken??value,AccessibilityRole.StaticText);
                 }
                 Button ActionCard(string title,float left,float lower,float right,float upper,Action action)
@@ -160,7 +160,7 @@ namespace Hokmnameh.Unity
                             _royalAccountIndex=Mathf.Clamp(_royalAccountIndex,0,archive.Entries.Count-1);
                             var entry=archive.Entries[_royalAccountIndex];
                             Line(entry.Season,.65f,.73f,28);
-                            Line(entry.TitleEn,.53f,.65f,34,_persian?entry.TitleFa:entry.TitleEn);
+                            Line(entry.TitleEn,.53f,.65f,34,_persian?entry.TitleFa:entry.TitleEn,true);
                             Line("Fiction",.48f,.53f,18);
                             Line(entry.State,.40f,.48f,25);
                             Line(entry.Progress(_persian),.31f,.40f,30);
@@ -195,7 +195,7 @@ namespace Hokmnameh.Unity
                         {
                             _royalAccountIndex=Mathf.Clamp(_royalAccountIndex,0,eligible.Length-1);
                             var chosen=eligible[_royalAccountIndex];
-                            Line(chosen.titleEn,.58f,.72f,35,_persian?chosen.titleFa:chosen.titleEn);
+                            Line(chosen.titleEn,.58f,.72f,35,_persian?chosen.titleFa:chosen.titleEn,true);
                             Line(settings.selected.Any(x=>x.Matches(chosen))?"Selected":"Not selected",.49f,.57f);
                             var selection=settings.Toggle(chosen);
                             if(selection!=null&&_modifyRoyalShowcase!=null)
@@ -223,9 +223,8 @@ namespace Hokmnameh.Unity
                     _royalAccountIndex=Mathf.Clamp(_royalAccountIndex,0,all.Length-1);
                     var c=all[_royalAccountIndex];int pages=(c.pieces.Length+15)/16;
                     _royalPiecePage=Mathf.Clamp(_royalPiecePage,0,pages-1);
-                    // Dynamic approved Persian metadata needs runtime shaping;
-                    // until then use the approved English title, not broken RTL.
-                    Line(c.titleEn,.82f,.89f,30,_persian?c.titleFa:c.titleEn);
+                    // Prefer supported Persian visual text; approved English is the bounded-renderer fallback.
+                    Line(c.titleEn,.82f,.89f,30,_persian?c.titleFa:c.titleEn,true);
                     Line("Fiction",.79f,.82f,18);
                     Line(c.State,.752f,.79f,21);
                     Line(c.Progress(_persian)+(c.focused?" · Focus":""),.715f,.752f,24);
