@@ -59,8 +59,16 @@ internal static class SponsoredSkinPostgresSmoke
             "participant-only fixed ordered three slots with personal precedence, four maximum");
         // Serialize the real isolated DB projection exactly as the web endpoint uses it.
         var jsonOptions=new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web){IncludeFields=true};
-        var wire=System.Text.Json.JsonSerializer.Deserialize<Hokmnameh.Unity.SponsorView>(
-            System.Text.Json.JsonSerializer.Serialize(view,jsonOptions),jsonOptions);
+        string rawSponsor=System.Text.Json.JsonSerializer.Serialize(view,jsonOptions);
+        assert(Hokmnameh.Unity.RealtimeEnvelope.TrySponsorSkinJson(rawSponsor),"exact actual sponsor JSON projection before Unity deserialization");
+        string RenderSlots(string slots)=>"{\"revision\":\"sponsor-skin-presentation-v1\",\"matchId\":\""+free.ToString("D")+"\",\"slots\":"+slots+"}";
+        foreach(var bad in new[]{"[{\"skinId\":\"fixture\"}]","[{\"seat\":0,\"Seat\":1,\"skinId\":\"fixture\"}]",
+            "[{\"seat\":0,\"seat\":1,\"skinId\":\"fixture\"}]","[{\"seat\":\"0\",\"skinId\":\"fixture\"}]",
+            "[{\"seat\":0,\"skinId\":\"fixture\",\"imageUrl\":\"remote\"}]","null"})
+            assert(!Hokmnameh.Unity.RealtimeEnvelope.TrySponsorSkinJson(RenderSlots(bad)),"missing/ambiguous/unknown sponsor fields rejected");
+        assert(Hokmnameh.Unity.RealtimeEnvelope.TrySponsorSkinJson(RenderSlots("[]")),"empty eligible slots valid");
+        Console.WriteLine("PASS: S10-W02-T02 actual isolated sponsor wire rejects missing default seat, duplicate fields and remote metadata");
+        var wire=System.Text.Json.JsonSerializer.Deserialize<Hokmnameh.Unity.SponsorView>(rawSponsor,jsonOptions);
         assert(wire is not null&&wire.ValidFor(free)&&!wire.ValidFor(full)&&wire.slots.Select(x=>x.seat).SequenceEqual(new[]{0,2,3})&&
             wire.slots.All(x=>x.skinId==approved.SkinId),"S10-W02-T02 actual isolated server projection maps to Unity wire with personal-skin precedence");
         var duplicate=System.Text.Json.JsonSerializer.Deserialize<Hokmnameh.Unity.SponsorView>(

@@ -153,6 +153,25 @@ internal static class DecisionReportHostSmoke
                 seq.Parameters.AddWithValue("m",terminal);
                 terminalVersion=(long)(await seq.ExecuteScalarAsync(ct))!;
             }
+            assert(Hokmnameh.Unity.RealtimeEnvelope.TryCoachReportJson(read.Body),"actual authenticated coach wire complete pre-deserialization");
+            // Modify real hosted JSON without depending on property order.
+            string Without(string name)
+            {
+                var root=System.Text.Json.Nodes.JsonNode.Parse(read.Body)!;
+                var row=root["summaries"]!.AsArray()[0]!.AsObject();
+                if(name=="selectedValue")row["quality"]!["coach"]!.AsObject().Remove(name);
+                else if(name=="lower")row["quality"]!["headroom"]!.AsObject().Remove(name);
+                else row.Remove(name);
+                return root.ToJsonString();
+            }
+            foreach(var field in new[]{"kind","chosenEstimate","selectedValue","lower"})
+                assert(!Hokmnameh.Unity.RealtimeEnvelope.TryCoachReportJson(Without(field)),"coach missing "+field+" denied before default values");
+            var duplicateJson=read.Body.Replace("\"selectedValue\":","\"selectedValue\":0,\"SelectedValue\":");
+            assert(!Hokmnameh.Unity.RealtimeEnvelope.TryCoachReportJson(duplicateJson),"ambiguous nested choice property rejected");
+            var waitingJson=JsonSerializer.Serialize(new{modelVersion="classic-seat-coach-report-v3",observationVersion="hokmnameh-decision-observation-v2",
+                status="pending",expiresAt=DateTimeOffset.UtcNow.AddMinutes(5),observed=(int?)null,inspected=(int?)null,summaries=(object?)null},jsonOptions);
+            assert(Hokmnameh.Unity.RealtimeEnvelope.TryCoachReportJson(waitingJson),"canonical pending null payload accepted");
+            Console.WriteLine("PASS: S11-W03-T02 actual hosted coach wire requires complete nested choices and intervals before defaulting parser");
             var ui=JsonSerializer.Deserialize<Hokmnameh.Unity.CoachReport>(read.Body,jsonOptions);
             assert(ui is not null&&ui.IsValid(terminalVersion,DateTimeOffset.UtcNow)&&ui.status=="ready"&&ui.summaries.Length>0,
                 "S11-W03-T02 actual hosted coach V3 HTTP maps to exact Unity wire");
