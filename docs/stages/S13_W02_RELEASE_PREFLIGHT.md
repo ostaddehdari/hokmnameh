@@ -28,10 +28,14 @@ retains its existing defaults.
 
 The menu verifies local input shape and readability without using credentials.
 The reference digests require separate review of the underlying evidence. The
-menu does not contact the URLs, sign or package anything, bind runtime endpoints,
-or claim an approved release. Future build tooling must carry the validated
-channel to the actual player configuration and verify that binding against
-the exact artifact. Per-device, security, stability and recovery evidence is
+menu does not contact the URLs, sign or package anything or claim an approved
+release. The separate build callback checks the current PlayerSettings custom
+keystore, configured local path, key alias and transient passwords against the
+approved process values; it never writes or logs these inputs. Configure these
+in memory through the approved build process before starting the build. Staging
+can produce a signed QA APK or AAB; production must produce an AAB with no
+development, debugging or profiling options. Inspect the actual output and
+signing certificate independently; this check is not a signature verification. Per-device, security, stability and recovery evidence is
 reviewed using the [signed release evidence contract](../qa/S12_RELEASE_EVIDENCE.md).
 
 No preflight execution, Unity test, signing operation, artifact generation or

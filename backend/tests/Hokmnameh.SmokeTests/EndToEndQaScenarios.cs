@@ -332,6 +332,23 @@ internal static class EndToEndQaScenarios
         var copy=new AndroidCandidateBinding{schemaVersion=AndroidCandidateBinding.Schema,channel="staging",api=stage,candidateCommit=commit};
         Check(binding!.SameAs(copy),"same candidate metadata");copy.candidateCommit=new string('b',40);
         Check(!binding.SameAs(copy),"local candidate asset cannot cross commits");
+        static IReadOnlyList<string> Profile(string channel,bool bundle,string ext,bool diagnostics=false,
+            bool custom=true,bool keyStore=true,bool alias=true,bool inputs=true)=>
+            AndroidCandidateBuildPolicy.Blockers(channel,bundle,ext,diagnostics,custom,keyStore,alias,inputs);
+        Check(Profile("production",true,".aab").Count==0&&
+            Profile("staging",false,".apk",diagnostics:true).Count==0&&
+            Profile("staging",true,".aab").Count==0,"staging QA APK and production AAB profiles remain distinct");
+        Check(Profile("production",false,".apk").Contains("production-candidate-requires-aab")&&
+            Profile("production",true,".aab",diagnostics:true).Contains("production-candidate-diagnostics-enabled")&&
+            Profile("production",true,".apk").Contains("candidate-output-format-mismatch")&&
+            Profile("staging",false,"").Contains("candidate-output-format-mismatch")&&
+            Profile("debug",false,".apk").Contains("candidate-build-channel"),"wrong candidate output or channel fails closed");
+        Check(Profile("staging",false,".apk",custom:false).Contains("candidate-debug-signing")&&
+            Profile("production",true,".aab",keyStore:false).Contains("candidate-signing-profile-mismatch")&&
+            Profile("production",true,".aab",alias:false).Contains("candidate-signing-profile-mismatch")&&
+            Profile("production",true,".aab",inputs:false).Contains("candidate-signing-profile-mismatch"),
+            "actual build must match custom signing configuration");
+        Console.WriteLine("PASS: S13-W02-T01/T02 candidate profile rejects debug signing, wrong key configuration and production non-AAB or diagnostics; synthetic policy only");
         Console.WriteLine("PASS: S13-W02-T01 shared Android candidate binding rejects mixed channels, ambiguous endpoint, stale candidate; no real endpoint or build");
     }
 
