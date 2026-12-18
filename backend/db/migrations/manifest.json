@@ -256,6 +256,11 @@
       "version": "051_royal_lifecycle_feed",
       "file": "051_royal_lifecycle_feed.sql",
       "sha256": "06bf262982dac8e79ab6afdd1cb78f6ac92cede98ec09a39ed86489dc2eb6340"
+    },
+    {
+      "version": "052_ranked_network_probe",
+      "file": "052_ranked_network_probe.sql",
+      "sha256": "4f26371e722e783b3991f6ce459b33d3d19671f87ebe9bb998f5c92087132d5f"
     }
   ]
 }

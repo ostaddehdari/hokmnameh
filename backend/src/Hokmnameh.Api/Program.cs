@@ -205,6 +205,7 @@ api.MapDevelopmentArena(app);
 api.MapDevelopmentRoyalFocus(app);
 api.MapDevelopmentRoyalOperations(app);
 api.MapDevelopmentRoyalShowcase(app);
+api.MapDevelopmentRankedNetworkProbe(app);
 api.MapDevelopmentRankedQueue(app);
 api.MapDevelopmentRankedIntegrity(app);
 api.MapSponsoredSkinPresentation(app.Configuration);
