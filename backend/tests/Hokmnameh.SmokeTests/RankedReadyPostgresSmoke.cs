@@ -114,7 +114,7 @@ internal static class RankedReadyPostgresSmoke
         assert(pending.State=="return_pending"&&allocator.PendingQueueReturns().Any(x=>x.MatchId==allocation.MatchId),
             "new worker discovers durable return-pending allocation");
         denied=false;
-        var returnReceipt=Guid.NewGuid();
+        var returnReceipt=RankedQueueReturnReconciler.Receipt(pending);
         try{allocator.ConfirmQueueReturn(allocation.CandidateId,allocation.MatchId,returnReceipt);}
         catch(Hokmnameh.Core.GameRuleException){denied=true;}
         assert(denied&&await Count("SELECT count(*) FROM ranked_active_allocation_claims_v1 WHERE candidate_id=@candidate")==4,
@@ -122,10 +122,20 @@ internal static class RankedReadyPostgresSmoke
         var final=await restarted.ExpireAsync(rid,current.Fence,current.Revision,later+window);
         assert(final is {Status:RankedReadyStatus.Expired}&&final.ReadyTicketsToReturn().Count==4,
             "explicit failed pre-start handoff returns all intact tickets");
-        var returned=allocator.ConfirmQueueReturn(allocation.CandidateId,allocation.MatchId,returnReceipt);
-        assert(returned.State=="returned"&&allocator.ConfirmQueueReturn(allocation.CandidateId,allocation.MatchId,returnReceipt).State=="returned"&&
+        // Simulate a worker crash after the queue transition but before its acknowledgement.
+        // Four new worker instances discover/replay the exact same stable receipt.
+        var completedReturns=await Task.WhenAll(Enumerable.Range(0,4).Select(_=>Task.Run(async()=>
+            await new RankedQueueReturnReconciler(new RankedSessionAllocator(cs,[server],candidateClock),
+                new PostgresRankedReadyStore(cs),candidateClock).ReconcileAsync(pending))));
+        assert(completedReturns.All(x=>x is {State:"returned"}&&x.MatchId==allocation.MatchId)&&
+            allocator.ConfirmQueueReturn(allocation.CandidateId,allocation.MatchId,returnReceipt).State=="returned"&&
             await Count("SELECT count(*) FROM ranked_active_allocation_claims_v1 WHERE candidate_id=@candidate")==0&&
-            await Count("SELECT count(*) FROM recorded_matches WHERE id=@match")==0,"durable return acknowledges once, releases four claims, no actual match");
+            await Count("SELECT count(*) FROM recorded_matches WHERE id=@match")==0,"restarted workers acknowledge stable return once, release four claims, no actual match");
+        assert(!allocator.PendingQueueReturns().Any(x=>x.MatchId==allocation.MatchId),"acknowledged return no longer pending");
+        denied=false;
+        try{allocator.ConfirmQueueReturn(allocation.CandidateId,allocation.MatchId,Guid.NewGuid());}
+        catch(Hokmnameh.Core.GameRuleException){denied=true;}
+        assert(denied,"changed receipt cannot replay a completed queue return");
         assert(allocator.Allocate(current,rid,current.Fence,current.Revision).MatchId==allocation.MatchId,
             "old exact committed Ready replay cannot create another MatchId");
         Console.WriteLine("PASS: S04-W05 durable Ready-to-allocation fence, one MatchId, fail-closed expiry and acknowledged return");
