@@ -8,6 +8,7 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Hokmnameh.Core;
 
 namespace Hokmnameh.Unity
 {
@@ -117,6 +118,39 @@ namespace Hokmnameh.Unity
             bool liveSocket, bool waiting, double lastAttempt) =>
             now - lastAttempt >= RetrySeconds &&
             (waiting || !liveSocket || !Recent(now, Math.Max(httpAt, socketAt), VerifyAfterSeconds));
+    }
+
+    // Both HTTP and WS use this shared private snapshot shape before a
+    // cursor is persisted or movement is enabled. Server authority still
+    // owns action validity; this is not offline signature verification.
+    internal static class OnlineSnapshotPolicy
+    {
+        internal static bool Valid(int seat, string mode, string rules, int players, int phase, bool started,
+            string? cutPhase, string? cutDeadline, string? turnDeadline, string control, long controlEpoch,
+            bool yourTurn, bool yourCut, GameSnapshot? game)
+        {
+            if (seat < 0 || seat > 3 || (mode != "free" && mode != "practice" && mode != "ranked") ||
+                rules != ClassicRules.ImmutableId || players < 1 || players > 4 ||
+                phase < (int)GamePhase.Waiting || phase > (int)GamePhase.Finished ||
+                controlEpoch < 0 || controlEpoch > int.MaxValue ||
+                (control != "human" && control != "replacement-bot")) return false;
+            bool pending = cutPhase == "CUT_PENDING", human = control == "human";
+            if ((!pending && !string.IsNullOrEmpty(cutPhase)) || (pending && (!started || players != 4 || phase != (int)GamePhase.Waiting ||
+                !Deadline(cutDeadline))) || (!pending && yourCut) || (!human && (yourTurn || yourCut)) ||
+                (pending && yourTurn)) return false;
+            if (game == null)
+                return phase == (int)GamePhase.Waiting && started == pending && !yourTurn;
+            if (!started || players != 4 || game.phase != phase || !LanWire.IsPrivateRoundView(game, seat)) return false;
+            bool timed = phase == (int)GamePhase.ChoosingTrump || phase == (int)GamePhase.Playing;
+            if (timed && !Deadline(turnDeadline)) return false;
+            bool expectedTurn = human && !pending &&
+                (phase == (int)GamePhase.ChoosingTrump && game.hakem == seat ||
+                 phase == (int)GamePhase.Playing && game.turn == seat);
+            return yourTurn == expectedTurn;
+        }
+
+        private static bool Deadline(string? value) => DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out _);
     }
 
     // Scope auxiliary presentation reads to one authority generation, even
