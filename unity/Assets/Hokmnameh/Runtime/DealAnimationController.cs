@@ -19,7 +19,7 @@ namespace Hokmnameh.Unity
             get
             {
                 if (_speed < 0)
-                    _speed = Mathf.Clamp(PlayerPrefs.GetInt(Preference, 2), 0, DealAnimationTimeline.SpeedCount - 1);
+                    _speed = DealAnimationTimeline.NormalizeSpeed(PlayerPrefs.GetInt(Preference, 2));
                 return _speed;
             }
         }

@@ -83,6 +83,28 @@ internal static class MatchPresentationSmoke
             checkedCases++;
         }
         assert(checkedCases == 32, "32 synthetic speed/FPS/skip cases including frame drops");
+        // Verify a shared setting across each renderer, including the real
+        // Cinematic mode (3) and corrupted preferences fail closed.
+        for(int speed=-2;speed<=6;speed++)
+        {
+            int expected=speed is >=0 and <=3?speed:0;
+            assert(DealAnimationTimeline.NormalizeSpeed(speed)==expected&&
+                LobbyPresentationPolicy.MotionPreviewFraction(speed,0d,.9d)==(expected==0?1f:0f),
+                "same motion preference across table, Crown and Arena");
+        }
+        foreach(int fps in new[]{15,30,60,120})
+        foreach(int silent in new[]{0,-1,99})
+        {
+            var suppressed=new DealAnimationTimeline();
+            double start=10d, frameTime=1d/fps;
+            suppressed.Observe(1,0,E04DealPlan.Cursor(0),17,GamePhase.ChoosingTrump,false,true,start,1,3);
+            assert(suppressed.At(start).Cue!=DealMotionCue.None,"cinematic mode is real motion");
+            suppressed.Observe(1,0,E04DealPlan.Cursor(0),17,GamePhase.ChoosingTrump,false,true,start+frameTime,2,silent);
+            assert(suppressed.At(start+frameTime).Cue==DealMotionCue.None,"reduced or corrupt preference consumes active motion");
+            suppressed.Observe(1,0,E04DealPlan.Cursor(0),17,GamePhase.ChoosingTrump,false,true,start+2*frameTime,3,3);
+            assert(suppressed.At(start+2*frameTime).Cue==DealMotionCue.None,"re-enabled preference never replays old packet");
+        }
+        Console.WriteLine("PASS: S12-W04-T04 four synthetic FPS shared preference suppression and no stale cue on re-enable");
         var invalid = new DealAnimationTimeline();
         invalid.NotePendingCut();
         invalid.Observe(1, 0, E04DealPlan.Cursor(0), 17, GamePhase.ChoosingTrump, false, false, 5, 1, 2);
