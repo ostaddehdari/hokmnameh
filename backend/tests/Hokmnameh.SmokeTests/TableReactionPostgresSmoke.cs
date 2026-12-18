@@ -1,5 +1,16 @@
 using Hokmnameh.Api;
 using Npgsql;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using Hokmnameh.Core;
+using Hokmnameh.Unity;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using UnityEngine;
 
 internal static class TableReactionPostgresSmoke
 {
@@ -105,6 +116,100 @@ internal static class TableReactionPostgresSmoke
             assert((long)check.ExecuteScalar()! == 5,"reaction choices, mutes and reports never append gameplay events");
         }
         Console.WriteLine("PASS: table reaction PostgreSQL synthetic terminal windows, catalog, concurrent choices, fixed release, private mute/report");
+        await RunHttpAsync(cs,db,assert);
+    }
+    private static async Task RunHttpAsync(string cs,NpgsqlConnection db,Action<bool,string> assert)
+    {
+        // Explicit isolated synthetic gate and transient audit key, no deployed
+        // configuration or real credentials. Reuse the existing committed-window
+        // fixtures; a real encrypted full replay remains a separate gate.
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var ct=deadline.Token;
+        WebApplication Build(bool enabled)
+        {
+            var b=WebApplication.CreateBuilder(new WebApplicationOptions{EnvironmentName="Development"});
+            b.Logging.ClearProviders();b.WebHost.UseUrls("http://127.0.0.1:0");
+            b.Configuration.AddInMemoryCollection(new Dictionary<string,string?>{
+                ["ConnectionStrings:Postgres"]=cs,["Hokm:AuditKeyBase64"]=Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
+                ["Hokm:TableReactions:Enabled"]=enabled.ToString(),["Hokm:TableReactions:ApprovedRevision"]=TableReactionReleasePolicy.Current,
+                ["Hokm:TableReactions:ChooseSeconds"]="30",["Hokm:TableReactions:ReadSeconds"]="120"});
+            b.Services.AddSingleton<AuthService>();
+            b.Services.AddRateLimiter(o=>o.AddFixedWindowLimiter("authenticated-command",l=>{l.PermitLimit=100;l.Window=TimeSpan.FromMinutes(1);l.QueueLimit=0;}));
+            var app=b.Build();app.UseRouting();app.UseRateLimiter();
+            assert(app.MapGroup("/hokmnameh").MapTableReactionResults(app.Configuration)==enabled,"result reaction routes require explicit policy");
+            return app;
+        }
+        const string root="/hokmnameh/api/v1/rooms/";
+        string Path(Guid id)=>root+id.ToString("D")+"/result-reactions";
+        await using(var off=Build(false))
+        {
+            await off.StartAsync(ct);
+            try{using var http=new HttpClient{BaseAddress=new Uri(off.Urls.Single())};using var response=await http.GetAsync(Path(Guid.NewGuid()),ct);
+                assert((int)response.StatusCode==404,"result reaction pilot disabled route absent");}
+            finally{await off.StopAsync();}
+        }
+        await using var host=Build(true);await host.StartAsync(ct);
+        try
+        {
+            using var http=new HttpClient{BaseAddress=new Uri(host.Urls.Single())};
+            var auth=host.Services.GetRequiredService<AuthService>();
+            // var inferred identity result type may change; collect explicit
+            // account/token tuples from created guests instead.
+            var accounts=new List<Guid>();var bearers=new List<string>();
+            for(int i=0;i<5;i++)
+            {var guest=await auth.CreateGuestAsync(ct);accounts.Add(guest.AccountId);bearers.Add(guest.AccessToken);}
+            var ids=accounts.ToArray();
+            Guid choosing=Seed(db,ids,"free",0,true),released=Seed(db,ids,"free",-45,true),active=Seed(db,ids,"free",0,false),
+                ranked=Seed(db,ids,"ranked",0,false),closed=Seed(db,ids,"free",-180,true);
+            InsertChoice(db,released,0,"gg");InsertChoice(db,released,1,"thanks");
+            async Task<(int Code,ResultReactionView? View)> Send(Guid match,HttpMethod method,int who,string suffix="",object? body=null)
+            {
+                using var req=new HttpRequestMessage(method,Path(match)+suffix);
+                if(who>=0)req.Headers.Authorization=new("Bearer",bearers[who]);
+                if(body!=null)req.Content=JsonContent.Create(body);
+                using var result=await http.SendAsync(req,ct);
+                assert(result.Headers.CacheControl?.NoStore==true,"result reaction HTTP responses no-store");
+                return ((int)result.StatusCode,result.StatusCode==System.Net.HttpStatusCode.OK?
+                    JsonUtility.FromJson<ResultReactionView>(await result.Content.ReadAsStringAsync(ct)):null);
+            }
+            int done=(int)GamePhase.Finished;
+            assert(ResultReactionPanelPolicy.FinishedFree("free",done,done,false)&&
+                !ResultReactionPanelPolicy.FinishedFree("ranked",done,done,false)&&
+                !ResultReactionPanelPolicy.FinishedFree("free",done,done,true)&&
+                !ResultReactionPanelPolicy.FinishedFree("free",0,0,false),"S09-W03-T03 active decision, wait and ranked never render result panel");
+            assert((await Send(choosing,HttpMethod.Get,-1)).Code==401&&(await Send(choosing,HttpMethod.Get,4)).Code==404&&
+                (await Send(active,HttpMethod.Get,0)).Code==404&&(await Send(ranked,HttpMethod.Get,0)).Code==404,
+                "nonmember or live/ranked result route unavailable");
+            var first=await Send(choosing,HttpMethod.Get,0);
+            assert(first.View?.IsValidFor(0)==true&&first.View.items.Length==0&&ResultReactionPanelPolicy.Choose(first.View,"gg")&&
+                !ResultReactionPanelPolicy.Choose(first.View,"custom"),"S09-W03-T03 actual choosing wire accepts controlled presets only");
+            assert((await Send(choosing,HttpMethod.Post,0,"/choice",new{presetId="gg"})).Code==204&&
+                (await Send(choosing,HttpMethod.Post,0,"/choice",new{presetId="thanks"})).Code==409,"immutable real HTTP reaction");
+            var peer=await Send(choosing,HttpMethod.Get,1);
+            assert(peer.View?.IsValidFor(1)==true&&peer.View.items.Length==0&&string.IsNullOrEmpty(peer.View.ownChoice),"peer choice not exposed before release");
+            var visible=await Send(released,HttpMethod.Get,0);
+            assert(visible.View?.IsValidFor(0)==true&&ResultReactionPanelPolicy.Mute(visible.View,1)&&
+                ResultReactionPanelPolicy.Report(visible.View,1,"harassment")&&!ResultReactionPanelPolicy.Report(visible.View,0,"harassment"),
+                "S09-W03-T03 actual released wire enables only visible peer mute/report");
+            assert((await Send(released,HttpMethod.Put,0,"/mutes/1",new{muted=true})).Code==204,"authenticated private mute");
+            var muted=await Send(released,HttpMethod.Get,0);
+            assert(muted.View?.IsValidFor(0)==true&&muted.View.mutedSeats.SequenceEqual(new[]{1})&&
+                !ResultReactionPanelPolicy.Report(muted.View,1,"harassment")&&ResultReactionPanelPolicy.Mute(muted.View,1),
+                "muted peer is hidden; unmute remains accessible");
+            assert((await Send(released,HttpMethod.Put,0,"/mutes/1",new{muted=false})).Code==204&&
+                (await Send(released,HttpMethod.Get,0)).Code==200&&
+                (await Send(released,HttpMethod.Post,0,"/reports/1",new{reason="harassment"})).Code==204,
+                "authenticated released report");
+            var reported=await Send(released,HttpMethod.Get,0);var other=await Send(released,HttpMethod.Get,1);
+            assert(reported.View?.IsValidFor(0)==true&&reported.View.reportedSeats.SequenceEqual(new[]{1})&&
+                !ResultReactionPanelPolicy.Report(reported.View,1,"harassment")&&other.View?.reportedSeats.Length==0,"report receipt private and not repeated");
+            var expired=await Send(closed,HttpMethod.Get,0);
+            assert(expired.View?.IsValidFor(0)==true&&expired.View.phase==ResultReactionView.Closed&&
+                !ResultReactionPanelPolicy.Choose(expired.View,"gg")&&!ResultReactionPanelPolicy.Mute(expired.View,1),
+                "expired result view has no mutation buttons");
+            Console.WriteLine("PASS: S09-W03-T03 actual authenticated reaction HTTP -> Unity result wire and isolated controls, no active decision overlay");
+        }
+        finally{await host.StopAsync();}
     }
     private static Guid Seed(NpgsqlConnection db,Guid[] accounts,string mode,int offset,bool window)
     {
@@ -143,3 +248,4 @@ internal static class TableReactionPostgresSmoke
         cmd.ExecuteNonQuery();
     }
 }
+
