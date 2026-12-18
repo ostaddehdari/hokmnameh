@@ -40,7 +40,7 @@ if (args is ["--sponsor-skin-parity"])
 }
 if (args is ["--decision-goldens"])
 {
-    Assert(DecisionGoldenScenarios.Run() == 25, "25 AI-01 golden scenarios");
+    Assert(DecisionGoldenScenarios.Run() == 27, "25 AI-01 golden scenarios");
     return;
 }
 if (args is ["--s12-local-scenarios", var tier])
@@ -453,7 +453,7 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     await AdInventoryPostgresSmoke.RunAsync(otpDb, Assert);
     await SponsoredSkinPostgresSmoke.RunAsync(otpDb, Assert);
     await SponsoredTournamentPostgresSmoke.RunAsync(otpDb, Assert);
-    Assert(DecisionGoldenScenarios.Run() == 25, "25 AI-01 golden scenarios in CI");
+    Assert(DecisionGoldenScenarios.Run() == 27, "27 AI-01 golden scenarios in CI");
     await DecisionReportPostgresSmoke.RunAsync(otpDb, Assert);
     await MatchActorPostgresSmoke.RunAsync(otpDb, Assert);
     PhaseRecoveryPostgresSmoke.Run(otpDb, Assert);
