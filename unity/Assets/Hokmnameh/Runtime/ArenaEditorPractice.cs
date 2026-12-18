@@ -88,6 +88,7 @@ namespace Hokmnameh.Unity
 
         private void Start(bool opponentHakem)
         {
+            if(!ArenaPresentationPolicy.CanInteractLocalLesson(CanOpen,Application.isFocused))return;
             // The two deterministic fixtures are teaching hands only. Deck and
             // other seats' cards never flow into the presentation.
             var deck = new int[52];
@@ -107,6 +108,7 @@ namespace Hokmnameh.Unity
         internal void Tick()
         {
             if (_round == null) return;
+            if(!ArenaPresentationPolicy.CanInteractLocalLesson(CanOpen,Application.isFocused)){Suspend();return;}
             long now = NowMs;
             _round.AdvanceTime(now);
             var player = _round.Snapshot(PlayerSeat, now);
@@ -166,7 +168,8 @@ namespace Hokmnameh.Unity
 
         private void Choose(ArenaSeatSnapshot view, ArenaActionKind kind, int value)
         {
-            if(!ArenaPresentationPolicy.CanConfirm(view,PlayerSeat,view.Revision,kind,value))return;
+            if(!ArenaPresentationPolicy.CanInteractLocalLesson(CanOpen,Application.isFocused)||
+                !ArenaPresentationPolicy.CanConfirm(view,PlayerSeat,view.Revision,kind,value))return;
             _pending = kind;
             _pendingRevision = view.Revision;
             _pendingValue = value;
@@ -176,6 +179,7 @@ namespace Hokmnameh.Unity
         private void SendPending()
         {
             if (_round == null || !_pending.HasValue) return;
+            if(!ArenaPresentationPolicy.CanInteractLocalLesson(CanOpen,Application.isFocused)){Suspend();return;}
             long now=NowMs;
             var fresh=_round.Snapshot(PlayerSeat,now);
             if(!ArenaPresentationPolicy.CanConfirm(fresh,PlayerSeat,_pendingRevision,_pending.Value,_pendingValue))
@@ -189,6 +193,7 @@ namespace Hokmnameh.Unity
         internal void Draw(GUIStyle heading, GUIStyle body, bool persian,SafeAreaFrame frame)
         {
             if(!CanOpen){IsOpen=false;ReturnToSelection();return;}
+            if(!Application.isFocused&&_round!=null)Suspend();
             var touch=HandGridPolicy.Create(frame,13,Screen.dpi);_controlHeight=touch.CardHeight;
             int columns=Math.Min(4,touch.Columns);
             if (_copy == null)
