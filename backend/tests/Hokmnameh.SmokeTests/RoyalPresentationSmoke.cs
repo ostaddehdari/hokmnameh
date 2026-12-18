@@ -128,6 +128,28 @@ internal static class RoyalPresentationSmoke
         hallFence.Observe("owner",newHall);
         assert(!hallFence.Pending("owner",newHall)&&!hallFence.Record(hallOtherScope,"owner",hall,solvedReceipt),
             "new exact puzzle revision cannot inherit or accept old pending receipt");
+        // A newly published key must not clear the old exact solved key.
+        // If a stale revision is observed again it must remain non-editable.
+        hallFence.Observe("owner",hall);
+        assert(hallFence.Pending("owner",hall),"return to previously solved immutable key remains fenced");
+        hallFence.Observe("owner",newHall);
+        assert(!hallFence.Pending("owner",newHall),"new key remains independent of old terminal receipt");
+        hallFence.Observe("other",hall);
+        assert(!hallFence.Pending("other",hall),"different account does not inherit held exact solved key");
+        // Bound memory without eviction. Saturation cannot fabricate solved
+        // rewards; it only blocks editing of an Available view until reset.
+        for(int i=0;i<65;i++)
+        {
+            var terminal=new RoyalHallSample{puzzleId="synthetic-puzzle",revision="r"+i,status="Solved",
+                rewardStatus="Pending",symbols=Array.Empty<string>(),completed=4,clues=3};
+            hallFence.Observe("other",terminal);
+            assert(!hallFence.Pending("other",terminal),"authoritative solved view is not masked as pending");
+        }
+        hallFence.Observe("other",newHall);
+        assert(hallFence.Pending("other",newHall),"saturation fails closed without evicting older solved keys");
+        hallFence.SetScope(Guid.NewGuid());hallFence.Observe("other",newHall);
+        assert(!hallFence.Pending("other",newHall),"new authenticated scope clears bounded local fence");
+        Console.WriteLine("PASS: S06-W06-T05 exact solved puzzle keys survive intervening revisions with bounded fail-closed storage; synthetic only");
         Console.WriteLine("PASS: S06-W06-T05 Hall terminal attempt fence across stale Available, refresh and authenticated scope");
         hall.hintFa="راهنما\u2066";assert(!hall.Valid(),"spoofing clue fails display validation");
         Console.WriteLine("PASS: S06-W06-T01/T02/T04/T05 and S09-W01-T03 canonical Royal slot/schedule and shared Persian/social display-label fences");
