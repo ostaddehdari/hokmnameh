@@ -170,6 +170,8 @@
     <Compile Include="../../src/Hokmnameh.Api/ArenaOnline.cs" Link="Api/ArenaOnline.cs" />
     <Compile Include="../../src/Hokmnameh.Api/ArenaRollout.cs" Link="Api/ArenaRollout.cs" />
     <Compile Include="../../src/Hokmnameh.Api/ArenaBalanceMetrics.cs" Link="Api/ArenaBalanceMetrics.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalPlayerEndpoints.cs" Link="Api/RoyalPlayerEndpoints.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/OnlineRoyalResult.cs" Link="Ui/OnlineRoyalResult.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalPlayerSnapshot.cs" Link="Api/RoyalPlayerSnapshot.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/RoyalPlayerPresentation.cs" Link="Ui/RoyalPlayerPresentation.cs" />
     <Compile Include="../../src/Hokmnameh.Api/LobbyAccountSnapshot.cs" Link="Api/LobbyAccountSnapshot.cs" />

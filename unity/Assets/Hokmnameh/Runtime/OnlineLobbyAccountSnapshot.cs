@@ -25,6 +25,21 @@ namespace Hokmnameh.Unity
                 _=>completed(),onFailure:completed,quiet:true,isCurrent:Current));
             return true;
         }
+        [Serializable] private sealed class RoyalClaimBody
+        {
+            public string collectionId,revision,requestId;
+        }
+        internal bool ClaimRoyalCosmetic(RoyalPlayerCollectionSample entry,Action completed,Func<bool> stillCurrent)
+        {
+            if(_stopped||!DevPhoneEndpointGuard.IsLocalDevelopmentUrl(_baseUrl)||entry==null||!entry.Valid()||!entry.CanClaim||
+                !Guid.TryParse(_accountId,out var actor)||actor==Guid.Empty||string.IsNullOrEmpty(_token))return false;
+            string account=_accountId,bearer=_token;
+            bool Current()=>!_stopped&&_accountId==account&&_token==bearer&&stillCurrent();
+            _runner.StartCoroutine(Request("POST","/api/v1/royal/player/claim",JsonUtility.ToJson(new RoyalClaimBody{
+                collectionId=entry.collectionId,revision=entry.revision,requestId=Guid.NewGuid().ToString("D")}),
+                _=>completed(),onFailure:completed,quiet:true,isCurrent:Current));
+            return true;
+        }
         // A lobby visit may read a remembered local test session, but never
         // creates/refreshes an account, writes ledger or joins a queue.
         internal bool ReadLobbyAccountSnapshot(Action<LobbyAccountSample> completed,Func<bool> stillCurrent)

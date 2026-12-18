@@ -17,7 +17,7 @@ internal sealed record LobbyAccountSnapshot(int SchemaVersion,Guid AccountId,Dat
     bool HasDiamonds,long Diamonds,bool HasMissions,int Missions,
     string Nickname,string? AvatarId,long AvatarVersion,int Level,bool HasReputation,int Reputation,long ReputationVersion,LobbyLuckySnapshot Lucky,RoyalPlayerSnapshot? Royal=null);
 
-internal sealed class LobbyAccountSnapshotStore(string cs,bool includeRoyal=false)
+internal sealed class LobbyAccountSnapshotStore(string cs,bool includeRoyal=false,bool royalClaimEnabled=false)
 {
     internal async Task<LobbyAccountSnapshot?> ReadAsync(Guid actor,DateTimeOffset now,CancellationToken ct)
     {
@@ -59,7 +59,7 @@ internal sealed class LobbyAccountSnapshotStore(string cs,bool includeRoyal=fals
         if(!includeRoyal)return result;
         // Royal is optional and independently gated; a failed Royal read
         // cannot fabricate zeros or take the existing lobby metrics offline.
-        try{return result with {Royal=new RoyalPlayerSnapshotStore(cs).Read(actor,now)};}
+        try{return result with {Royal=new RoyalPlayerSnapshotStore(cs,royalClaimEnabled).Read(actor,now)};}
         catch(NpgsqlException){return result;}
         catch(InvalidOperationException){return result;}
     }
@@ -73,7 +73,7 @@ internal static class LobbyAccountSnapshotEndpoints
             app.Configuration.GetConnectionString("Postgres") is not {Length:>0} db)return;
         var connection=new NpgsqlConnectionStringBuilder(db){Timeout=4,CommandTimeout=5,MaxPoolSize=8,
             ApplicationName="hokm-lobby-snapshot-development"}.ConnectionString;
-        var store=new LobbyAccountSnapshotStore(connection,app.Configuration.GetValue<bool>("Hokm:Royal:DevelopmentFocusEnabled"));
+        var store=new LobbyAccountSnapshotStore(connection,app.Configuration.GetValue<bool>("Hokm:Royal:DevelopmentFocusEnabled"),RoyalPlayerEndpoints.ClaimEnabled(app));
         var clock=app.Services.GetService<TimeProvider>()??TimeProvider.System;
         api.MapGet("/api/v1/lobby/me",async (HttpContext http,AuthService auth,CancellationToken ct)=>
         {

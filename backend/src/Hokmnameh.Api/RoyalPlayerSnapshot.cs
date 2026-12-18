@@ -10,8 +10,8 @@ internal sealed record RoyalPlayerCollection(string CollectionId,string Revision
     string ClassificationFa,string ClassificationEn,string ArtworkKey,string RewardKind,string RewardAsset,
     string Lifecycle,string Period,string? SeasonId,string Access,string[] Pieces,string[] OwnedPieces,
     bool Completed,bool Entitled,string ClaimStatus,bool Focused,bool CanSelect);
-internal sealed record RoyalPlayerSnapshot(int SchemaVersion,long FocusVersion,RoyalPlayerCollection[] Collections);
-internal sealed class RoyalPlayerSnapshotStore(string cs)
+internal sealed record RoyalPlayerSnapshot(int SchemaVersion,long FocusVersion,RoyalPlayerCollection[] Collections,bool ClaimCommandEnabled);
+internal sealed class RoyalPlayerSnapshotStore(string cs,bool claimCommandEnabled=false)
 {
     internal RoyalPlayerSnapshot? Read(Guid actor,DateTimeOffset now)
     {
@@ -82,6 +82,6 @@ internal sealed class RoyalPlayerSnapshotStore(string cs)
                 def.OrderedPieces.Where(owned.Contains).ToArray(),completed,entitled,
                 settled?"Claimed":claimed?"Pending":entitled?"Entitled":"Unavailable",focus==key,selectable));
         }
-        tx.Commit();return new(1,version,entries.ToArray());
+        tx.Commit();return new(1,version,entries.ToArray(),claimCommandEnabled);
     }
 }
