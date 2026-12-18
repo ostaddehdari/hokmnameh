@@ -30,12 +30,32 @@ internal static class RankedPolicyRegistrySmoke
             duo is {Offered:1,Matched:0,Unmatched:1,MatchedWaitP50Seconds:null,MixedTicketShare:null},
             "aggregated KPIs by queue type region and league with explicit denominators");
         var c=RankedPolicyTelemetry.Calibrate([
-            new(Guid.NewGuid(),RankedLineupKind.Solo4,"low",.55,0),
-            new(Guid.NewGuid(),RankedLineupKind.Solo4,"low",.59,1),
-            new(Guid.NewGuid(),RankedLineupKind.Duo2,"high",.8,0)]);
+            new(Guid.NewGuid(),RankedLineupKind.Solo4,"low",.55,0,"fixture-policy-a","fixture-model-a"),
+            new(Guid.NewGuid(),RankedLineupKind.Solo4,"low",.59,1,"fixture-policy-a","fixture-model-a"),
+            new(Guid.NewGuid(),RankedLineupKind.Duo2,"high",.8,0,"fixture-policy-a","fixture-model-a")]);
         assert(c.Count==2&&c[0].Samples==2&&Math.Abs(c[0].MeanPrediction-.57)<1e-8&&
             c[0].ActualTeam0WinRate==.5&&c[0].ProbabilityBin==5&&c[0].BrierScore>0,
             "calibration bins retain sample count expected vs observed and Brier score");
+        var versioned=new RankedCalibrationReceipt(Guid.NewGuid(),RankedLineupKind.Solo4,"low",.56,0,"policy-a","model-a");
+        var versionRows=RankedPolicyTelemetry.Calibrate([
+            versioned,versioned with{MatchId=Guid.NewGuid(),WinningTeam=1},
+            versioned with{MatchId=Guid.NewGuid(),ModelVersion="model-b"},
+            versioned with{MatchId=Guid.NewGuid(),PolicyVersion="policy-b"},
+            versioned with{MatchId=Guid.NewGuid(),PolicyVersion=null,ModelVersion=null}]);
+        assert(versionRows.Count==3&&versionRows.Sum(x=>x.Samples)==4&&versionRows[0].Samples==2&&
+            versionRows.Select(x=>(x.PolicyVersion,x.ModelVersion)).Distinct().Count()==3,
+            "model and policy versions separate same-bin samples, legacy omitted from calibration");
+        foreach(var invalidVersion in new[]{
+            versioned with{PolicyVersion=null},versioned with{ModelVersion=""},versioned with{ModelVersion="<unsafe>"},
+            versioned with{PolicyVersion=new string('x',65)}})
+        {
+            bool refused=false;try{_=RankedPolicyTelemetry.Calibrate([invalidVersion]);}catch(ArgumentException){refused=true;}
+            assert(refused,"partial/unsafe calibration version fails closed");
+        }
+        bool duplicateVersion=false;try{_=RankedPolicyTelemetry.Calibrate([versioned,versioned with{ModelVersion="model-b"}]);}
+        catch(ArgumentException){duplicateVersion=true;}
+        assert(duplicateVersion,"same match cannot inflate sample via version change");
+        Console.WriteLine("PASS: S07-W07-T04 exact model and policy calibration cohorts, legacy and duplicate fences");
         bool duplicate=false;try{_=RankedPolicyTelemetry.Queue([samples[0],samples[0]]);}catch(ArgumentException){duplicate=true;}
         assert(duplicate,"duplicate KPI receipt rejected rather than inflating sample");
     }

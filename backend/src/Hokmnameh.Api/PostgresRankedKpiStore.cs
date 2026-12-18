@@ -6,7 +6,7 @@ namespace Hokmnameh.Api;
 
 internal sealed record RankedDashboardReport(DateTimeOffset From,DateTimeOffset Until,
     int QueueReceipts,int CalibrationReceipts,IReadOnlyList<RankedQueueKpi> Queue,
-    IReadOnlyList<RankedCalibrationKpi> Calibration);
+    IReadOnlyList<RankedCalibrationKpi> Calibration,int UnversionedCalibrationReceipts);
 internal sealed class RankedDashboardWindowTooLargeException:InvalidOperationException
 {}
 
@@ -24,6 +24,8 @@ internal sealed class PostgresRankedKpiStore(string connectionString)
     internal async Task<bool> RecordCalibrationAsync(RankedCalibrationReceipt receipt,DateTimeOffset observedAt,
         CancellationToken ct=default)
     {
+        if(!RankedPolicyTelemetry.HasCalibrationVersions(receipt))
+            throw new ArgumentException("Calibration receipt requires exact policy and model versions.");
         _=RankedPolicyTelemetry.Calibrate([receipt]);
         return await RecordAsync(false,receipt.MatchId,observedAt,JsonSerializer.Serialize(receipt),ct);
     }
@@ -49,7 +51,8 @@ internal sealed class PostgresRankedKpiStore(string connectionString)
         var queue=await ReadAsync<RankedQueueMetric>(c,tx,"ranked_queue_kpi_receipts_v1","ticket_id",from,until,ct);
         var calibration=await ReadAsync<RankedCalibrationReceipt>(c,tx,"ranked_calibration_kpi_receipts_v1","match_id",from,until,ct);
         await tx.CommitAsync(ct);
-        return new(from,until,queue.Count,calibration.Count,RankedPolicyTelemetry.Queue(queue),RankedPolicyTelemetry.Calibrate(calibration));
+        return new(from,until,queue.Count,calibration.Count,RankedPolicyTelemetry.Queue(queue),
+            RankedPolicyTelemetry.Calibrate(calibration),calibration.Count(x=>!RankedPolicyTelemetry.HasCalibrationVersions(x)));
     }
     private static async Task<List<T>> ReadAsync<T>(NpgsqlConnection c,NpgsqlTransaction tx,string table,string key,
         DateTimeOffset from,DateTimeOffset until,CancellationToken ct) where T:class

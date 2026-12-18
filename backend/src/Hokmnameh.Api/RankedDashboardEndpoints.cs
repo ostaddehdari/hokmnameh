@@ -61,10 +61,11 @@ internal static class RankedDashboardEndpoints
                 .Append("</td><td>").Append(P(q.MixedTicketShare)).Append("</td><td>").Append(P(q.ReadyAcceptanceRate))
                 .Append("</td><td>").Append(P(q.FavoredSideP50)).Append("</td><td>").Append(P(q.FavoredSideP95)).Append("</td></tr>");
         html.Append("</tbody></table></section><section class='panel'><h2>کالیبراسیون پیش‌بینی</h2><p>تعداد رسید: ").Append(report.CalibrationReceipts)
-            .Append("</p><table><thead><tr><th>ترکیب</th><th>بازه مهارت</th><th>بازه احتمال</th><th>نمونه</th><th>پیش‌بینی</th><th>برد واقعی تیم صفر</th><th>امتیاز Brier</th></tr></thead><tbody>");
-        if(report.Calibration.Count==0)html.Append("<tr><td colspan='7'>داده ثبت نشده است.</td></tr>");
+             .Append(" · قدیمی بدون نسخه (خارج از محاسبه): ").Append(report.UnversionedCalibrationReceipts)
+            .Append("</p><table><thead><tr><th>نسخه سیاست</th><th>نسخه مدل</th><th>ترکیب</th><th>بازه مهارت</th><th>بازه احتمال</th><th>نمونه</th><th>پیش‌بینی</th><th>برد واقعی تیم صفر</th><th>امتیاز Brier</th></tr></thead><tbody>");
+        if(report.Calibration.Count==0)html.Append("<tr><td colspan='9'>داده نسخه‌دار ثبت نشده است.</td></tr>");
         foreach(var c in report.Calibration)
-            html.Append("<tr><td>").Append(H(c.Kind)).Append("</td><td>").Append(H(c.SkillBand)).Append("</td><td>").Append(c.ProbabilityBin*10).Append("–").Append((c.ProbabilityBin+1)*10)
+            html.Append("<tr><td>").Append(H(c.PolicyVersion)).Append("</td><td>").Append(H(c.ModelVersion)).Append("</td><td>").Append(H(c.Kind)).Append("</td><td>").Append(H(c.SkillBand)).Append("</td><td>").Append(c.ProbabilityBin*10).Append("–").Append((c.ProbabilityBin+1)*10)
                 .Append("٪</td><td>").Append(c.Samples).Append("</td><td>").Append(P(c.MeanPrediction))
                 .Append("</td><td>").Append(P(c.ActualTeam0WinRate)).Append("</td><td>").Append(N(c.BrierScore)).Append("</td></tr>");
         return html.Append("</tbody></table></section></main></body></html>").ToString();
