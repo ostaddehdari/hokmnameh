@@ -15,9 +15,9 @@ internal sealed record LobbyLuckySnapshot(bool HasCycle,int Charged,int Required
 internal sealed record LobbyAccountSnapshot(int SchemaVersion,Guid AccountId,DateTimeOffset ServerTime,
     bool HasCups,int Cups,string? LeagueId,long LeagueVersion,bool HasCoins,long Coins,
     bool HasDiamonds,long Diamonds,bool HasMissions,int Missions,
-    string Nickname,string? AvatarId,long AvatarVersion,int Level,bool HasReputation,int Reputation,long ReputationVersion,LobbyLuckySnapshot Lucky);
+    string Nickname,string? AvatarId,long AvatarVersion,int Level,bool HasReputation,int Reputation,long ReputationVersion,LobbyLuckySnapshot Lucky,RoyalPlayerSnapshot? Royal=null);
 
-internal sealed class LobbyAccountSnapshotStore(string cs)
+internal sealed class LobbyAccountSnapshotStore(string cs,bool includeRoyal=false)
 {
     internal async Task<LobbyAccountSnapshot?> ReadAsync(Guid actor,DateTimeOffset now,CancellationToken ct)
     {
@@ -46,7 +46,7 @@ internal sealed class LobbyAccountSnapshotStore(string cs)
         sql.Parameters.AddWithValue("day",new DateTimeOffset(now.UtcDateTime.Date,TimeSpan.Zero));
         await using var row=await sql.ExecuteReaderAsync(ct);
         if(!await row.ReadAsync(ct))return null;
-        return new(1,actor,now,!row.IsDBNull(8),row.IsDBNull(8)?0:row.GetInt32(8),
+        var result=new LobbyAccountSnapshot(1,actor,now,!row.IsDBNull(8),row.IsDBNull(8)?0:row.GetInt32(8),
             row.IsDBNull(6)?null:row.GetString(6),row.IsDBNull(7)?0:row.GetInt64(7),
             !row.IsDBNull(9),row.IsDBNull(9)?0:row.GetInt64(9),!row.IsDBNull(10),row.IsDBNull(10)?0:row.GetInt64(10),
             false,0,row.GetString(0),row.IsDBNull(1)?null:row.GetString(1),row.IsDBNull(2)?0:row.GetInt64(2),
@@ -55,6 +55,13 @@ internal sealed class LobbyAccountSnapshotStore(string cs)
                 !row.IsDBNull(13),row.IsDBNull(13)?null:row.GetString(13),row.IsDBNull(14)?null:row.GetString(14),
                 row.IsDBNull(15)?0:row.GetInt32(15),row.IsDBNull(16)?0:row.GetInt32(16),
                 row.IsDBNull(17)?null:row.GetFieldValue<DateTimeOffset>(17).AddDays(1),"eligible-capacity-no-draw",24));
+        await row.DisposeAsync();await c.CloseAsync();
+        if(!includeRoyal)return result;
+        // Royal is optional and independently gated; a failed Royal read
+        // cannot fabricate zeros or take the existing lobby metrics offline.
+        try{return result with {Royal=new RoyalPlayerSnapshotStore(cs).Read(actor,now)};}
+        catch(NpgsqlException){return result;}
+        catch(InvalidOperationException){return result;}
     }
 }
 
@@ -66,7 +73,7 @@ internal static class LobbyAccountSnapshotEndpoints
             app.Configuration.GetConnectionString("Postgres") is not {Length:>0} db)return;
         var connection=new NpgsqlConnectionStringBuilder(db){Timeout=4,CommandTimeout=5,MaxPoolSize=8,
             ApplicationName="hokm-lobby-snapshot-development"}.ConnectionString;
-        var store=new LobbyAccountSnapshotStore(connection);
+        var store=new LobbyAccountSnapshotStore(connection,app.Configuration.GetValue<bool>("Hokm:Royal:DevelopmentFocusEnabled"));
         var clock=app.Services.GetService<TimeProvider>()??TimeProvider.System;
         api.MapGet("/api/v1/lobby/me",async (HttpContext http,AuthService auth,CancellationToken ct)=>
         {

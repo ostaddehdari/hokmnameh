@@ -1,0 +1,52 @@
+#nullable disable
+#pragma warning disable 0649
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Hokmnameh.Unity
+{
+    [Serializable] internal sealed class RoyalPlayerSample
+    {
+        public int schemaVersion;
+        public long focusVersion;
+        public RoyalPlayerCollectionSample[] collections;
+        internal bool Valid()
+        {
+            if(schemaVersion!=1||focusVersion<0||collections==null||collections.Length>64)return false;
+            var keys=new HashSet<string>(StringComparer.Ordinal);int focused=0;
+            foreach(var c in collections)
+            {
+                if(c==null||!c.Valid()||!keys.Add(c.collectionId+"\n"+c.revision))return false;
+                if(c.focused)focused++;
+            }
+            return focused<=1&&(focusVersion!=0||focused==0);
+        }
+    }
+
+    [Serializable] internal sealed class RoyalPlayerCollectionSample
+    {
+        public string collectionId,revision,titleFa,titleEn,classificationFa,classificationEn,artworkKey,rewardKind,rewardAsset;
+        public string lifecycle,period,seasonId,access,claimStatus;
+        public string[] pieces,ownedPieces;
+        public bool completed,entitled,focused,canSelect;
+        private static bool Id(string s)=>!string.IsNullOrEmpty(s)&&s.Length<=128&&s.All(c=>c>='a'&&c<='z'||c>='A'&&c<='Z'||c>='0'&&c<='9'||c=='-'||c=='_'||c=='.');
+        internal bool Valid()
+        {
+            return Id(collectionId)&&Id(revision)&&Id(artworkKey)&&Id(rewardAsset)&&
+                !string.IsNullOrWhiteSpace(titleFa)&&titleFa.Length<=160&&!string.IsNullOrWhiteSpace(titleEn)&&titleEn.Length<=160&&
+                classificationFa=="افسانه‌ای"&&classificationEn=="Fiction"&&
+                (rewardKind=="Avatar"||rewardKind=="CardBack"||rewardKind=="Table"||rewardKind=="Frame"||rewardKind=="Emote"||rewardKind=="Title"||rewardKind=="Badge")&&
+                (lifecycle=="Active"||lifecycle=="Paused"||lifecycle=="Archived")&&
+                (period=="Permanent"||period=="Seasonal"&&!string.IsNullOrWhiteSpace(seasonId))&&
+                (access=="Unavailable"||access=="ExistingProgressOnly"||access=="ExistingProgressMayContinue"||access=="Open")&&
+                (!canSelect||lifecycle=="Active"&&(access=="Open"||access=="ExistingProgressMayContinue"))&&
+                pieces!=null&&pieces.Length>=1&&pieces.Length<=64&&pieces.All(Id)&&pieces.Distinct().Count()==pieces.Length&&
+                ownedPieces!=null&&ownedPieces.Distinct().Count()==ownedPieces.Length&&ownedPieces.All(p=>pieces.Contains(p))&&
+                completed==entitled&&(claimStatus=="Unavailable"&&!entitled||entitled&&(claimStatus=="Entitled"||claimStatus=="Pending"||claimStatus=="Claimed"));
+        }
+        internal string State=>ownedPieces.Length==pieces.Length&&completed?"Restored":ownedPieces.Length>0?"In progress":canSelect?"Available":"Locked";
+        internal string Progress(bool fa)=>LobbyAccountPresentation.DisplayNumber(ownedPieces.Length,fa)+" / "+LobbyAccountPresentation.DisplayNumber(pieces.Length,fa);
+        internal bool Owns(int index)=>index>=0&&index<pieces.Length&&ownedPieces.Contains(pieces[index]);
+    }
+}

@@ -152,6 +152,7 @@ namespace Hokmnameh.Unity
             _tableFelt.Load();
             _lobby = PlayerLobbyView.Create(transform, StartOfflinePractice, StartOnlinePractice,
                 StartOnlineGuest, OpenLocalTools, OpenRankedLobbyAccount);
+            _lobby?.BindRoyalFocus(SubmitRoyalFocus);
         }
         private void OpenLocalTools()
         {

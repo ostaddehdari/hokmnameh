@@ -63,7 +63,7 @@ internal sealed class RoyalStoryRegistryStore(string connectionString)
         return decision;
     }
 
-    private static RoyalStoryRegistry ReadRegistry(NpgsqlConnection connection, NpgsqlTransaction transaction)
+    internal static RoyalStoryRegistry ReadRegistry(NpgsqlConnection connection, NpgsqlTransaction transaction)
     {
         using var command = new NpgsqlCommand("""
             SELECT content_id,revision,kind,definition::text,approval_id FROM royal_story_registry_v1
