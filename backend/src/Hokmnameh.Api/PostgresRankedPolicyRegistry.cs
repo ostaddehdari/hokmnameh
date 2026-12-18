@@ -121,6 +121,15 @@ internal sealed class PostgresRankedPolicyRegistry(string connectionString)
         await tx.CommitAsync(ct);return RankedPolicyWrite.Appended;
     }
 
+    internal async Task<RankedPolicyDraft?> ReadVersionAsync(string version,CancellationToken ct=default)
+    {
+        if(string.IsNullOrWhiteSpace(version)||version.Length>64)return null;
+        await using var c=new NpgsqlConnection(connectionString);await c.OpenAsync(ct);
+        await using var cmd=new NpgsqlCommand("SELECT body FROM ranked_policy_rehearsal_versions_v1 WHERE version=@version",c);
+        cmd.Parameters.AddWithValue("version",version);
+        return await cmd.ExecuteScalarAsync(ct) is string body?RankedPolicyDraft.Thaw(body):null;
+    }
+
     public async Task<RankedPolicyRehearsalSnapshot?> ReadPointerAsync(CancellationToken ct=default)
     {
         await using var c=new NpgsqlConnection(connectionString);await c.OpenAsync(ct);

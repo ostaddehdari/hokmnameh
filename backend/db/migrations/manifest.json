@@ -261,6 +261,11 @@
       "version": "052_ranked_network_probe",
       "file": "052_ranked_network_probe.sql",
       "sha256": "4f26371e722e783b3991f6ce459b33d3d19671f87ebe9bb998f5c92087132d5f"
+    },
+    {
+      "version": "053_ranked_rehearsal_reservation",
+      "file": "053_ranked_rehearsal_reservation.sql",
+      "sha256": "d7d2b83f604ef9f93db91a0c5159ce195bd037d22edb0e4d54639827e929599e"
     }
   ]
 }

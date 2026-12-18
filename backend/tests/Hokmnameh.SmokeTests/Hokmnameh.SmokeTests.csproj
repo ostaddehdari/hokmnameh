@@ -96,6 +96,8 @@
     <Compile Include="../../src/Hokmnameh.Api/PostgresRankedKpiStore.cs" Link="Api/PostgresRankedKpiStore.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedDashboardEndpoints.cs" Link="Api/RankedDashboardEndpoints.cs" />
     <Compile Include="../../src/Hokmnameh.Api/PostgresRankedPolicyRegistry.cs" Link="Api/PostgresRankedPolicyRegistry.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/PostgresRankedRehearsalSelector.cs" Link="Api/PostgresRankedRehearsalSelector.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedPolicyPilotEndpoints.cs" Link="Api/RankedPolicyPilotEndpoints.cs" />
     <Compile Include="../../src/Hokmnameh.Api/PostgresRankedQueueStore.cs" Link="Api/PostgresRankedQueueStore.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedQueuePilotEndpoints.cs" Link="Api/RankedQueuePilotEndpoints.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedDuoPilotEndpoints.cs" Link="Api/RankedDuoPilotEndpoints.cs" />

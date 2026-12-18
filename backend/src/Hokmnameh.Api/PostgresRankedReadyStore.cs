@@ -13,16 +13,19 @@ internal sealed class PostgresRankedReadyStore(string connectionString)
     private sealed record Locked(RankedReadyCheck Check,byte[] Fingerprint,Guid[] TicketIds);
 
     public async Task<RankedReadyCheck?> ReserveAsync(RankedCandidateProposal proposal,Guid candidateId,Guid reservationId,
-        Guid serverId,string policyVersion,DateTimeOffset now,TimeSpan readyWindow,CancellationToken ct=default)
+        Guid serverId,string policyVersion,DateTimeOffset now,TimeSpan readyWindow,CancellationToken ct=default,RankedRehearsalBinding? rehearsal=null)
     {
         if(candidateId==Guid.Empty||reservationId==Guid.Empty||serverId==Guid.Empty||
             string.IsNullOrWhiteSpace(policyVersion)||policyVersion.Length>64||now.Offset!=TimeSpan.Zero||
             now.Ticks%10!=0||readyWindow<=TimeSpan.Zero||readyWindow>TimeSpan.FromMinutes(10)||
             readyWindow.Ticks%10!=0||readyWindow>DateTimeOffset.MaxValue-now) return null;
+        if(rehearsal is { } bound&&(bound.PointerRevision<=0||bound.PolicyVersion!=policyVersion||bound.OperatorId==Guid.Empty||
+            bound.CandidateId!=candidateId||!RankedNetworkPolicy.ValidRegion(bound.Region)||
+            bound.After is { } cursor&&(cursor.Age.Offset!=TimeSpan.Zero||cursor.Ticket==Guid.Empty)))return null;
         var ticketIds=proposal.Tickets.Select(t=>t.TicketId).Order().ToArray();
-        var fingerprint=SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {
-            candidateId,reservationId,serverId,policyVersion,readyWindow,proposal.Lineup,proposal.Tickets
-        }));
+        var fingerprint=rehearsal==null?
+            SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {candidateId,reservationId,serverId,policyVersion,readyWindow,proposal.Lineup,proposal.Tickets})):
+            SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {candidateId,reservationId,serverId,policyVersion,readyWindow,proposal.Lineup,proposal.Tickets,rehearsal}));
         await using var c=new NpgsqlConnection(connectionString);await c.OpenAsync(ct);
         await using var tx=await c.BeginTransactionAsync(ct);
         await using(var advisory=new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtextextended(@key,0))",c,tx))
@@ -50,6 +53,7 @@ internal sealed class PostgresRankedReadyStore(string connectionString)
             SELECT t.ticket_id,m.account_id,m.member_index,t.enqueued_at,t.may_mix
             FROM ranked_queue_tickets_v1 t JOIN ranked_queue_members_v1 m USING(ticket_id)
             JOIN ranked_queue_claims_v1 q ON q.account_id=m.account_id AND q.ticket_id=t.ticket_id
+            JOIN accounts a ON a.id=m.account_id AND a.status='active'
             WHERE t.ticket_id=ANY(@ids)
               AND NOT EXISTS(SELECT 1 FROM ranked_active_allocation_claims_v1 a WHERE a.account_id=m.account_id)
             ORDER BY t.ticket_id,m.member_index
@@ -73,6 +77,21 @@ internal sealed class PostgresRankedReadyStore(string connectionString)
             add.Parameters.AddWithValue("policy",policyVersion);add.Parameters.AddWithValue("now",now);
             add.Parameters.AddWithValue("deadline",now+readyWindow);add.Parameters.AddWithValue("hash",fingerprint);
             if(await add.ExecuteScalarAsync(ct) is not long value) return null;fence=value;
+        }
+        if(rehearsal is { } binding)
+        {
+            await using var bind=new NpgsqlCommand("""
+                INSERT INTO ranked_policy_rehearsal_reservations_v1(reservation_id,pointer_revision,policy_version,operator_id,region,candidate_id,cursor_age,cursor_ticket)
+                SELECT @reservation,@revision,@policy,@actor,@region,@candidate,@age,@ticket
+                FROM ranked_policy_rehearsal_transitions_v1 WHERE revision=@revision AND to_version=@policy
+                ON CONFLICT DO NOTHING
+                """,c,tx);
+            bind.Parameters.AddWithValue("reservation",reservationId);bind.Parameters.AddWithValue("revision",binding.PointerRevision);
+            bind.Parameters.AddWithValue("policy",binding.PolicyVersion);bind.Parameters.AddWithValue("actor",binding.OperatorId);
+            bind.Parameters.AddWithValue("region",binding.Region);bind.Parameters.AddWithValue("candidate",candidateId);
+            bind.Parameters.Add("age",NpgsqlDbType.TimestampTz).Value=(object?)binding.After?.Age??DBNull.Value;
+            bind.Parameters.Add("ticket",NpgsqlDbType.Uuid).Value=(object?)binding.After?.Ticket??DBNull.Value;
+            if(await bind.ExecuteNonQueryAsync(ct)!=1)return null;
         }
         RankedReadyCheck check;
         try{check=proposal.OpenFromCommittedReservation(candidateId,reservationId,serverId,fence,tickets,now,readyWindow);}
