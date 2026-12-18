@@ -68,6 +68,15 @@ internal static class RoyalPresentationSmoke
         archive.Accept(actor,source);archive.Clear();assert(archive.Read(actor)==null,"logout/endpoint/hide cache clear");
         Console.WriteLine("PASS: S06-W06-T04 own past-season archive exact server quarter, detached read-only offline cache and identity fence");
 
+        assert(LobbyPresentationPolicy.MotionPreviewFraction(0,0,.9)==1f&&
+            LobbyPresentationPolicy.MotionPreviewFraction(2,.45,.9)==.5f&&
+            LobbyPresentationPolicy.MotionPreviewFraction(2,.9,.9)==1f&&
+            LobbyPresentationPolicy.MotionPreviewFraction(99,0,.9)==1f&&
+            LobbyPresentationPolicy.MotionPreviewFraction(2,double.NaN,.9)==1f&&
+            LobbyPresentationPolicy.MotionPreviewFraction(1,-1,.9)==1f,
+            "decorative Crown preview immediately finishes on reduced motion, invalid settings or clocks");
+        Console.WriteLine("PASS: S08-W03-T02 Crown preview reduced-motion and clock fail-closed policy");
+
         int accessCases=0;
         foreach(bool scope in new[]{false,true})
         foreach(bool modal in new[]{false,true})

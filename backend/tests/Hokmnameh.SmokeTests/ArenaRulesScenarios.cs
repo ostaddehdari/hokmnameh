@@ -206,11 +206,18 @@ internal static class ArenaRulesScenarios
         foreach(int seat in Enumerable.Range(0,4))
         {
             var own=round.Snapshot(seat,Start);
-            Need(cue.Highlight(own.Revision,own.LastAction,Start,true,false)&&
-                !cue.Highlight(own.Revision,own.LastAction,Start,false,false)&&
-                !cue.Highlight(own.Revision,own.LastAction,Start,true,true),
+            var seatCue=new ArenaPowerCue();seatCue.Observe(view.Revision,view.LastAction,Start);
+            seatCue.Observe(own.Revision,own.LastAction,Start);
+            Need(seatCue.Highlight(own.Revision,own.LastAction,Start,true,false)&&
+                !seatCue.Highlight(own.Revision,own.LastAction,Start,false,false)&&
+                !seatCue.Highlight(own.Revision,own.LastAction,Start,true,false),
                 "public power effect same for four private projections, optional and reduced motion off");
         }
+        var reducedCue=new ArenaPowerCue();reducedCue.Observe(view.Revision,view.LastAction,Start);
+        reducedCue.Observe(next.Revision,next.LastAction,Start);
+        Need(!reducedCue.Highlight(next.Revision,next.LastAction,Start,true,true)&&
+            !reducedCue.Highlight(next.Revision,next.LastAction,Start,true,false),"reduced-motion receipt cannot replay on toggle");
+        Console.WriteLine("PASS: S14-W02-T02 disabled and reduced-motion public power receipts never replay on re-enable");
         Need(!cue.Highlight(next.Revision,next.LastAction,Start+500,true,false)&&
             !cue.Highlight(next.Revision,next.LastAction,Start+1,true,false),"expired cue cannot replay on clock rollback");
         // Skip over genuine public authority revisions, then observe the next

@@ -686,6 +686,8 @@ namespace Hokmnameh.Unity
         private void PlayCrownPreview()
         {
             if (_overlay != LobbyOverlay.CrownPreview) return;
+            if (LobbyPresentationPolicy.MotionPreviewFraction(PlayerPrefs.GetInt("Hokmnameh.DealMotion", 2), 0d, .9d) >= 1f)
+            { SkipCrownPreview(); return; }
             _crownPreviewStarted = Time.unscaledTimeAsDouble;
             _crownPreviewFraction = 0f;
             DrawCrownPreview();
@@ -708,7 +710,8 @@ namespace Hokmnameh.Unity
         private void AdvanceCrownPreview()
         {
             if (_overlay != LobbyOverlay.CrownPreview || _crownPreviewStarted < 0d) return;
-            _crownPreviewFraction = Mathf.Clamp01((float)((Time.unscaledTimeAsDouble - _crownPreviewStarted) / 0.9d));
+            _crownPreviewFraction = LobbyPresentationPolicy.MotionPreviewFraction(PlayerPrefs.GetInt("Hokmnameh.DealMotion", 2),
+                Time.unscaledTimeAsDouble - _crownPreviewStarted, .9d);
             if (_crownPreviewFraction >= 1f) _crownPreviewStarted = -1d;
             DrawCrownPreview();
         }

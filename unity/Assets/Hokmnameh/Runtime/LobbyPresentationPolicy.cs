@@ -44,6 +44,16 @@ namespace Hokmnameh.Unity
             bool interactable, bool assistiveActive) =>
             currentHierarchy && activeModal && activeControl && interactable && assistiveActive;
 
+        // Decorative previews snap to the completed state on reduced motion,
+        // invalid preferences or clock anomalies. No gameplay authority here.
+        public static float MotionPreviewFraction(int preference, double elapsed, double duration)
+        {
+            if ((preference != 1 && preference != 2) ||
+                double.IsNaN(elapsed) || double.IsInfinity(elapsed) || elapsed < 0 ||
+                double.IsNaN(duration) || double.IsInfinity(duration) || duration <= 0) return 1f;
+            return elapsed >= duration ? 1f : (float)(elapsed / duration);
+        }
+
         public static bool CanInvokeModalAction(bool currentHierarchy, bool activeModal, bool activeControl) =>
             currentHierarchy && activeModal && activeControl;
     }
