@@ -61,6 +61,9 @@ namespace Hokmnameh.Unity
     // hidden by a safe-area change, or its button disabled.
     internal static class RoyalPanelInputPolicy
     {
+        internal static bool CanInvokeAction(bool sameHierarchy,bool puzzleMode,bool activePane,bool interactable)=>
+            LobbyPresentationPolicy.CanInvokeModalAction(sameHierarchy,puzzleMode,activePane)&&interactable;
+
         internal static int VisualColumn(int logical, bool rtl) =>
             logical >= 0 && logical < 3 ? (rtl ? 2 - logical : logical) : -1;
 
