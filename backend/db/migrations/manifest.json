@@ -241,6 +241,11 @@
       "version": "048_ranked_cross_domain_settlement",
       "file": "048_ranked_cross_domain_settlement.sql",
       "sha256": "57cbc68a217f53e149d11df6ed078fd5128713526f148ad7494cb8f5315068ac"
+    },
+    {
+      "version": "049_ranked_kpi_receipts",
+      "file": "049_ranked_kpi_receipts.sql",
+      "sha256": "efc1d68446cb50b744e199cb83a65aa6aa901d094d76c008a50aed8035edb412"
     }
   ]
 }
