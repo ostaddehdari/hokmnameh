@@ -23,6 +23,7 @@ internal static class EndToEndQaScenarios
         Console.WriteLine("S13-W01 practice control, economy, season and reactions");
         LocalizedLayout();
         DeviceCapturePolicy();
+        CandidateBindingPolicy();
         Console.WriteLine("S13-W01 Persian/English HUD layout contract");
     }
 
@@ -313,6 +314,25 @@ internal static class EndToEndQaScenarios
         Check(ProfileHudText.Level(12, true) == "سطح ۱۲" && ProfileHudText.Level(12, false) == "Lv 12" &&
             SafeAreaLayout.TryCreate(1080, 1920, 50, 90, 980, 1750, out var safe) && safe.Scale > 0,
             "Localized stat values and constrained viewport projection remain available");
+    }
+
+    private static void CandidateBindingPolicy()
+    {
+        string stage="https://staging.fixture.invalid/hokmnameh",prod="https://release.fixture.invalid/hokmnameh",commit=new string('a',40);
+        Check(AndroidCandidateBinding.TryCreate("staging",stage,prod,stage+"/",commit,out var binding)&&
+            binding!=null&&binding.Allows(stage)&&!binding.Allows(prod)&&!binding.Allows("http://127.0.0.1/hokmnameh"),
+            "Android binding pins one channel, not production or local development");
+        Check(!AndroidCandidateBinding.TryCreate("staging",stage,prod,prod,commit,out _)&&
+            !AndroidCandidateBinding.TryCreate("production",stage,stage,stage,commit,out _)&&
+            !AndroidCandidateBinding.TryCreate("staging",stage,prod,stage,new string('0',40),out _),
+            "Android build binding rejects incorrect channel, shared host and missing candidate");
+        foreach(var invalid in new[]{"https://localhost/hokmnameh","https://staging.fixture.invalid/foo/../hokmnameh",
+            stage+"?unexpected=1",stage+"#fragment","https://user@staging.fixture.invalid/hokmnameh","https://staging.fixture.invalid/hokmnameh//"})
+            Check(!AndroidCandidateBinding.TryEndpoint(invalid,out _),"Android endpoint rejects ambiguous or mixed address");
+        var copy=new AndroidCandidateBinding{schemaVersion=AndroidCandidateBinding.Schema,channel="staging",api=stage,candidateCommit=commit};
+        Check(binding!.SameAs(copy),"same candidate metadata");copy.candidateCommit=new string('b',40);
+        Check(!binding.SameAs(copy),"local candidate asset cannot cross commits");
+        Console.WriteLine("PASS: S13-W02-T01 shared Android candidate binding rejects mixed channels, ambiguous endpoint, stale candidate; no real endpoint or build");
     }
 
     private static void DeviceCapturePolicy()

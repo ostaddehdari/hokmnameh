@@ -18,6 +18,7 @@ retains its existing defaults.
 | --- | --- |
 | `HOKM_ANDROID_CHANNEL` | Explicit `staging` or `production`. |
 | `HOKM_ANDROID_STAGING_API`, `HOKM_ANDROID_PRODUCTION_API` | Corresponding HTTPS base URLs on distinct DNS hosts. Each must use `/hokmnameh` without credentials, query, fragment, or a loopback host. |
+| `HOKM_ANDROID_CANDIDATE_COMMIT` | Exact candidate Git SHA, supplied and independently verified by build operator. |
 | `HOKM_ANDROID_CANDIDATE_API` | Exact host and port of the selected channel, with the same HTTPS base path. Supplied by the eventual build operator. |
 | `HOKM_ANDROID_KEYSTORE_PATH` | Absolute local path outside Git. Linked files and reparse-point paths are rejected. |
 | `HOKM_ANDROID_KEYSTORE_PASSWORD`, `HOKM_ANDROID_KEY_ALIAS`, `HOKM_ANDROID_KEY_PASSWORD` | Nonempty inputs from approved secret injection. Use the correct signing identity for the selected environment. Keep them out of arguments, Git, and Unity project settings. |

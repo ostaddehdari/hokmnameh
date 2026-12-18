@@ -231,6 +231,10 @@ namespace Hokmnameh.Unity
 
         internal OnlineClient(MonoBehaviour runner, string baseUrl, OnlineSessionMemory sessionMemory, bool restoreIdentity = true)
         {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if(AndroidCandidateResource.Read() is not { } binding||!binding.Allows(baseUrl))
+                throw new ArgumentException("Android candidate endpoint unavailable.");
+#endif
             _runner = runner; _baseUrl = baseUrl.TrimEnd('/');
             _sessionMemory = sessionMemory;
             if (restoreIdentity && sessionMemory != null)
