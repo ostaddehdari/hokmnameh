@@ -84,6 +84,7 @@ namespace Hokmnameh.Unity
 
         public void SetVisible(bool visible)
         {
+            if (!visible) ResetInlineRoute();
             if (!visible && _overlay != LobbyOverlay.None) CloseDashboard(false);
             if (gameObject.activeSelf != visible) gameObject.SetActive(visible);
             if (visible) ApplySafeArea();
@@ -131,6 +132,7 @@ namespace Hokmnameh.Unity
                 else ReturnFromAcademy();
             }
 #endif
+            RefreshInlineRoute();
             AdvanceCrownPreview();
 #if UNITY_EDITOR
             UpdateRoyalRehearsal();
@@ -346,6 +348,7 @@ namespace Hokmnameh.Unity
 
         private void ShowPage()
         {
+            ResetInlineRoute();
             EnsureActiveOverlay();
             if(_overlay!=LobbyOverlay.RoyalAccount){ClearRoyalAccountPanel();ResetRoyalPuzzle();_royalAccountPuzzle=false;}
             if(_overlay!=LobbyOverlay.Social)ClearSocialView();
@@ -833,7 +836,10 @@ namespace Hokmnameh.Unity
             var ranked = Card(home, "Ranked", "FORMAT PREVIEW", .05f, .154f, .48f, .367f, OpenRankedPreview);
             if (persian) _rankedEntryFa = ranked;
             else _rankedEntry = ranked;
-            Card(home, "Sponsored", "NOT OPEN YET", .52f, .154f, .95f, .367f, null);
+            // Only the disabled tournament tile is partitioned. All interactive
+            // table/dashboard/tools controls retain their exact original bounds.
+            Card(home, "Sponsored", "NOT OPEN YET", .52f, .266f, .95f, .367f, null);
+            BuildInlineReservation(home,persian);
             var entry = Card(home, "Dashboard", null, .05f, .015f, .48f, .138f, OpenDashboard);
             if (persian) _dashboardEntryFa = entry;
             else _dashboardEntry = entry;
@@ -983,6 +989,7 @@ namespace Hokmnameh.Unity
             Rect area = Screen.safeArea;
             if (!_safeAreaState.Refresh(width, height, area.x, area.y, area.width, area.height,
                 out var bounds, out bool visible)) return;
+            ResetInlineRoute();
             if (visible)
             {
                 _safe.anchorMin = new Vector2(bounds.Left / width, bounds.Bottom / height);

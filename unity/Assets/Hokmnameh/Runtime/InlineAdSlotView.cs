@@ -11,8 +11,15 @@ namespace Hokmnameh.Unity
     {
         internal enum Surface { Unavailable, Lobby, TournamentDirectory, CompletedResults }
         [SerializeField] private RawImage banner;
+        private RectTransform sponsorLabel;
+        private AspectRatioFitter aspect;
         private readonly InlineAdVisualLease lease = new InlineAdVisualLease();
         private void Awake() => ResetView();
+        internal void Bind(RawImage image,RectTransform label,AspectRatioFitter fitter)
+        {
+            ResetView();banner=image;sponsorLabel=label;aspect=fitter;ResetView();
+        }
+        internal void Invalidate() => ResetView();
         internal void SetContext(Surface surface, Guid? matchId, bool blockingInteraction)
         {
             if (!lease.Observe((InlineAdVisualLease.Surface)surface, matchId,
@@ -23,16 +30,21 @@ namespace Hokmnameh.Unity
         {
             Clear();
             if (!isActiveAndEnabled || !Application.isFocused || banner == null || creative == null ||
+                creative.width<1||creative.height<1||creative.width>2048||creative.height>2048||
+                (double)creative.width/creative.height<1.5d||(double)creative.width/creative.height>6d||
                 !lease.Present((InlineAdVisualLease.Surface)allowedSurface,matchId,
                     remainingValidity.TotalSeconds,Time.realtimeSinceStartupAsDouble)) return false;
             banner.texture = creative;
             banner.raycastTarget = false;
+            if(aspect!=null)aspect.aspectRatio=(float)creative.width/creative.height;
+            if(sponsorLabel!=null)sponsorLabel.gameObject.SetActive(true);
             banner.enabled = true;
             return true;
         }
         internal void Clear()
         {
             lease.Clear();
+            if(sponsorLabel!=null)sponsorLabel.gameObject.SetActive(false);
             if (banner == null) return;
             banner.raycastTarget = false;
             banner.enabled = false;
