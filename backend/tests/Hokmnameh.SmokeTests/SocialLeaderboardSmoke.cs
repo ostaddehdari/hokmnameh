@@ -12,6 +12,19 @@ internal static class SocialLeaderboardSmoke
                 "social control exact render scope, query, data and enabled state "+mask);
         }
         Console.WriteLine("PASS: S09-W01-T03 social input exact render fence (64 cases)");
+        var translations=new Dictionary<string,string>{{"Blocked","مسدود"},{"Friends","دوستان"},{"Rank","رتبه"}};
+        foreach(var label in translations.Keys)
+        {
+            assert(LobbyPresentationPolicy.ResolveUiLabel(label,true,false,translations)==translations[label]&&
+                LobbyPresentationPolicy.ResolveUiLabel(label,true,true,translations)==label&&
+                LobbyPresentationPolicy.ResolveUiLabel(label,false,false,translations)==label,
+                "fixed UI labels can translate but colliding public names/season identifiers remain literal: "+label);
+        }
+        assert(LobbyPresentationPolicy.ResolveUiLabel("نام باشگاه",true,true,translations)=="نام باشگاه"&&
+            LobbyPresentationPolicy.ResolveUiLabel("Unknown",true,false,translations)=="Unknown"&&
+            LobbyPresentationPolicy.CanUseUiLabelAtlas(true,false)&&!LobbyPresentationPolicy.CanUseUiLabelAtlas(true,true)&&
+            !LobbyPresentationPolicy.CanUseUiLabelAtlas(false,false),"visual atlas and spoken label source separation");
+        Console.WriteLine("PASS: S09-W01-T03/S09-W03-T03 dynamic public identity remains literal; fixed atlas label separation; synthetic");
         var season=RankedSeasonPolicy.WindowContaining(new DateTimeOffset(2030,4,1,0,0,0,TimeSpan.Zero));
         var viewer=Guid.NewGuid();
         var profileRegion=new SocialRegionPath("fixture-country","fixture-province","fixture-city");

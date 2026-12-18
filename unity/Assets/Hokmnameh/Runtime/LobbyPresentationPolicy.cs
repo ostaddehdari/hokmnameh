@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Collections.Generic;
 
 namespace Hokmnameh.Unity
 {
@@ -42,6 +43,12 @@ namespace Hokmnameh.Unity
     {
         public const string UnknownValue = "—";
         public static string[] MetricLabels() => new[] { "Cup", "League", "Coins", "Diamonds", "Missions" };
+
+        // A server-owned display value is never a localization key, even if it
+        // spells the same word as a fixed label (e.g. a nickname of 'Blocked').
+        internal static bool CanUseUiLabelAtlas(bool persian,bool literal)=>persian&&!literal;
+        internal static string ResolveUiLabel(string value,bool persian,bool literal,IReadOnlyDictionary<string,string> translations)
+            =>CanUseUiLabelAtlas(persian,literal)&&translations!=null&&translations.TryGetValue(value,out var translated)?translated:value;
 
         // Preserve external selection only when no modal owns keyboard focus.
         // When a modal is open, neither a background button nor any external

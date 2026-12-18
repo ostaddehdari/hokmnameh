@@ -41,12 +41,12 @@ namespace Hokmnameh.Unity
             if(translations!=null)foreach(var line in translations.text.Split(new[]{'\n','\r'},StringSplitOptions.RemoveEmptyEntries))
             {int i=line.IndexOf('|');if(i>0)_socialFaNames[line.Substring(0,i)]=line.Substring(i+1);}
         }
-        private string SocialSpeak(string value)=>_persian&&_socialFaNames.TryGetValue(value,out var translated)?translated:value;
+        private string SocialSpeak(string value,bool literal=false)=>LobbyPresentationPolicy.ResolveUiLabel(value,_persian,literal,_socialFaNames);
         private void SocialAccessible(RectTransform control,string name,AccessibilityRole role,Func<bool> action=null)
         {
             var hierarchy=_socialAccessibility;
             if(hierarchy==null)return;
-            var node=hierarchy.AddNode(SocialSpeak(name),null);node.role=role;
+            var node=hierarchy.AddNode(name,null);node.role=role;
             node.frameGetter=()=>
             {
                 if(!ReferenceEquals(hierarchy,_socialAccessibility)||_overlay!=LobbyOverlay.Social||
@@ -121,11 +121,13 @@ namespace Hokmnameh.Unity
                 LoadSocialLabels();_socialAccessibility=new AccessibilityHierarchy();
                 _socialRoot=OverlayFrame("Social",_persian,out var pane);
                 var query=_socialQuery;var data=_socialData;var buttons=new List<Button>();var hierarchy=_socialAccessibility;
-                void Line(string label,float x0,float y0,float x1,float y1,int size=22,string spoken=null)
+                void Line(string label,float x0,float y0,float x1,float y1,int size=22,string spoken=null,bool literal=false)
                 {
                     // Place coordinates are mirrored consistently with Card.
                     var node=Place(pane,"Social label",_persian?1-x1:x0,y0,_persian?1-x0:x1,y1);
-                    Label(node,label,Paper,size,FontStyle.Bold);SocialAccessible(node,spoken??label,AccessibilityRole.StaticText);
+                    string logical=SocialSpeak(label,literal);
+                    Label(node,label,Paper,size,FontStyle.Bold,logical==label?null:logical,literal);
+                    SocialAccessible(node,spoken??logical,AccessibilityRole.StaticText);
                 }
                 bool CurrentControl(Selectable control)
                 {
@@ -135,7 +137,7 @@ namespace Hokmnameh.Unity
                         control!=null&&control.isActiveAndEnabled&&control.IsInteractable(),
                         ReferenceEquals(query,_socialQuery),ReferenceEquals(data,_socialData));
                 }
-                Button Act(string label,float x0,float y0,float x1,float y1,Action action,string spoken=null)
+                Button Act(string label,float x0,float y0,float x1,float y1,Action action,string spoken=null,bool literal=false)
                 {
                     Button button=null;
                     bool Guarded()
@@ -143,8 +145,9 @@ namespace Hokmnameh.Unity
                         if(!CurrentControl(button))return false;
                         action();return true;
                     }
-                    button=Card(pane,label,null,x0,y0,x1,y1,()=>Guarded());buttons.Add(button);
-                    SocialAccessible((RectTransform)button.transform,spoken??label,AccessibilityRole.Button,Guarded);
+                    string logical=SocialSpeak(label,literal);
+                    button=Card(pane,label,null,x0,y0,x1,y1,()=>Guarded(),logical==label?null:logical,literal);buttons.Add(button);
+                    SocialAccessible((RectTransform)button.transform,spoken??logical,AccessibilityRole.Button,Guarded);
                     return button;
                 }
                 string RelLabel(SocialRelationshipRow r)=>r.blockedByMe?"Blocked":r.connection=="incoming"?"Incoming":
@@ -154,7 +157,7 @@ namespace Hokmnameh.Unity
                 {
                     int pages=Math.Max(1,(n+size-1)/size);
                     if(_socialPageIndex>0)Act("Previous",.05f,.135f,.32f,.222f,()=>{_socialPageIndex--;RenderSocial();});
-                    Line((_socialPageIndex+1)+" / "+pages,.34f,.135f,.66f,.222f,23);
+                    Line(ProfileHudText.StatNumber(_socialPageIndex+1,_persian)+" / "+ProfileHudText.StatNumber(pages,_persian),.34f,.135f,.66f,.222f,23,literal:true);
                     if(_socialPageIndex+1<pages)Act("Next",.68f,.135f,.95f,.222f,()=>{_socialPageIndex++;RenderSocial();});
                     else if(more!=null)Act("More",.68f,.135f,.95f,.222f,more);
                 }
@@ -180,7 +183,7 @@ namespace Hokmnameh.Unity
                     {
                         if(CurrentControl(input)&&_socialInvite)_socialInviteAlias=value;
                     });
-                    SocialAccessible(node,"Public alias",AccessibilityRole.Button,()=>
+                    SocialAccessible(node,SocialSpeak("Public alias"),AccessibilityRole.Button,()=>
                     {
                         if(!CurrentControl(input)||!_socialInvite)return false;
                         input.ActivateInputField();return true;
@@ -237,7 +240,7 @@ namespace Hokmnameh.Unity
                     Line(metrics[(int)_socialMetric],.40f,.586f,.72f,.637f,20);
                     if(data?.Board is { } board)
                     {
-                        Line(board.seasonId,.73f,.586f,.95f,.637f,19);
+                        Line(board.seasonId,.73f,.586f,.95f,.637f,19,literal:true);
                         if(board.rows.Length==0)Line("No results",.08f,.33f,.92f,.54f);
                         else
                         {
@@ -248,13 +251,13 @@ namespace Hokmnameh.Unity
                             for(int i=0;i<size&&offset+i<board.rows.Length;i++)
                             {
                                 var row=board.rows[offset+i];var display=row.Format(_persian);float hi=.52f-i*.083f,lo=hi-.08f;
-                                Line(display.Rank,edges[0],lo,edges[1],hi);
+                                Line(display.Rank,edges[0],lo,edges[1],hi,literal:true);
                                 // Dynamic shaping is unaccepted: avoid broken RTL on the
                                 // visual nickname, retain the authorized spoken nickname.
                                 string name=System.Linq.Enumerable.All(row.nickname,c=>c<128)?row.nickname:SocialPlayerData.ShortAlias(row.publicProfileId);
-                                Act(name,edges[1],lo,edges[2],hi,()=>SelectSocial(SocialPlayerQuery.Detail(SocialPlayerPage.Relationship,row.publicProfileId)),row.nickname);
-                                Line(display.Cups,edges[2],lo,edges[3],hi);Line(display.Wins,edges[3],lo,edges[4],hi);
-                                Line(display.WinRate,edges[4],lo,edges[5],hi);
+                                Act(name,edges[1],lo,edges[2],hi,()=>SelectSocial(SocialPlayerQuery.Detail(SocialPlayerPage.Relationship,row.publicProfileId)),row.nickname,literal:true);
+                                Line(display.Cups,edges[2],lo,edges[3],hi,literal:true);Line(display.Wins,edges[3],lo,edges[4],hi,literal:true);
+                                Line(display.WinRate,edges[4],lo,edges[5],hi,literal:true);
                             }
                             if(board.truncated)Line("Top 100 only",.08f,.235f,.92f,.27f,18);
                             NextPage(board.rows.Length,size);
@@ -280,13 +283,13 @@ namespace Hokmnameh.Unity
                             {
                                 var row=data.Friends[offset+i];
                                 Act(SocialPlayerData.ShortAlias(row.publicProfileId),.05f,lo,.59f,hi,
-                                    ()=>SelectSocial(SocialPlayerQuery.Detail(SocialPlayerPage.Relationship,row.publicProfileId)),row.publicProfileId);
+                                    ()=>SelectSocial(SocialPlayerQuery.Detail(SocialPlayerPage.Relationship,row.publicProfileId)),row.publicProfileId,literal:true);
                                 Line(RelLabel(row),.61f,lo,.95f,hi,22);
                             }
                             else
                             {
                                 var row=data.Clubs[offset+i];
-                                Act(row.name,.05f,lo,.65f,hi,()=>SelectSocial(SocialPlayerQuery.Detail(SocialPlayerPage.Club,row.clubId)));
+                                Act(row.name,.05f,lo,.65f,hi,()=>SelectSocial(SocialPlayerQuery.Detail(SocialPlayerPage.Club,row.clubId)),literal:true);
                                 Line(Role(row.role),.67f,lo,.95f,hi,22);
                             }
                         }
@@ -304,7 +307,7 @@ namespace Hokmnameh.Unity
                     if(data?.Relationship is { } row)
                     {
                         Line("Public alias",.08f,.59f,.92f,.69f);
-                        Line(row.publicProfileId,.04f,.48f,.96f,.58f,18);
+                        Line(row.publicProfileId,.04f,.48f,.96f,.58f,18,literal:true);
                         Line(RelLabel(row),.08f,.39f,.92f,.47f,30);
                         string first=row.blockedByMe?"unblock":row.connection=="none"?"request":row.connection=="incoming"?"accept":
                             row.connection=="outgoing"?"cancel":"remove";
@@ -330,7 +333,7 @@ namespace Hokmnameh.Unity
                 {
                     if(data?.Club is { } club)
                     {
-                        Line(club.name,.08f,.74f,.92f,.83f,30);Line(Role(club.role),.08f,.65f,club.role=="leader"?.58f:.92f,.73f,25);
+                        Line(club.name,.08f,.74f,.92f,.83f,30,literal:true);Line(Role(club.role),.08f,.65f,club.role=="leader"?.58f:.92f,.73f,25);
                         if(club.role=="invitee")
                         {
                             Line("Invitation",.08f,.45f,.92f,.64f,32);
@@ -347,7 +350,7 @@ namespace Hokmnameh.Unity
                             for(int i=0;i<3&&i+offset<club.members.Length;i++)
                             {
                                 var member=club.members[offset+i];float hi=.57f-i*.092f,lo=hi-.088f;
-                                Line(SocialPlayerData.ShortAlias(member.publicProfileId),.08f,lo,.58f,hi,23,member.publicProfileId);
+                                Line(SocialPlayerData.ShortAlias(member.publicProfileId),.08f,lo,.58f,hi,23,member.publicProfileId,literal:true);
                                 Line(Role(member.role),.60f,lo,.92f,hi,23);
                             }
                             if(club.members.Length>0)NextPage(club.members.Length,3);
