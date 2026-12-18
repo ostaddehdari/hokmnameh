@@ -119,6 +119,8 @@ public sealed class GameRoom
         {
             if (checkpoint.MatchId != bundle.MatchId)
                 throw new GameRuleException("Checkpoint and replay match IDs differ");
+            if(checkpoint.GameMode=="ranked"&&store is not PostgresMatchStore {IsRankedWorker:true})
+                throw new GameRuleException("Ranked sessions require committed worker authority");
             for (int i = 0; i < bundle.Events.Count; i++)
             {
                 var e = bundle.Events[i];
@@ -145,7 +147,8 @@ public sealed class GameRoom
             checkpoint.StateVersion != replay.StateVersion || checkpoint.TurnDeadline.Offset != TimeSpan.Zero ||
             checkpoint.InviteCode.Length != 8 || checkpoint.InviteCode !=
                 checkpoint.MatchId.ToString("N")[..8].ToUpperInvariant() ||
-            checkpoint.GameMode is not ("free" or "practice") ||
+            checkpoint.GameMode is not ("free" or "practice" or "ranked") ||
+            (checkpoint.GameMode=="ranked"&&(!checkpoint.RequiresCut||checkpoint.Seats.Any(x=>!x.HasValue))) ||
             checkpoint.PracticeDifficulty < HokmBot.Beginner || checkpoint.PracticeDifficulty > HokmBot.Hard ||
             (checkpoint.GameMode != "practice" && checkpoint.PracticeDifficulty != HokmBot.Intermediate) ||
             (checkpoint.GameMode == "practice" && checkpoint.Seats.Skip(1).Any(x => x.HasValue)) ||
@@ -232,6 +235,7 @@ public sealed class GameRoom
         {
             EnsureHealthy();
             for (int i = 0; i < 4; i++) if (_players[i] == identity) return new JoinRoomResponse(View(), i);
+            if (Mode == "ranked") throw new GameRuleException("Ranked seats are allocated, never joined by invite");
             if (Mode == "practice") throw new GameRuleException("Practice room has only one human seat");
             if (_game.Round != 0) throw new GameRuleException("Match already started");
             for (int i = 0; i < 4; i++)

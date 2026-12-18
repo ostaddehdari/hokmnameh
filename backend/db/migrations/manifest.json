@@ -291,6 +291,11 @@
       "version": "058_royal_participation_policy",
       "file": "058_royal_participation_policy.sql",
       "sha256": "dfa90925ed3e595392d5c4b68bdc3b185d7c6494540c2ed409e31b893134d5c6"
+    },
+    {
+      "version": "059_ranked_match_start",
+      "file": "059_ranked_match_start.sql",
+      "sha256": "8898cd5ef6db29564ca5a931baa450832c8149fb4a13254118df4e4269e7bca1"
     }
   ]
 }

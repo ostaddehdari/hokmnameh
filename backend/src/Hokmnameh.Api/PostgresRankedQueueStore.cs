@@ -194,7 +194,7 @@ internal sealed class PostgresRankedQueueStore(string connectionString)
         await using var q=new NpgsqlCommand("""
             SELECT t.ticket_id,t.reservation_id,
                 CASE WHEN a.state='prepared' THEN 'prepared_no_start'
-                     WHEN a.state='return_pending' THEN 'return_pending' ELSE t.state END,
+                     WHEN a.state='return_pending' THEN 'return_pending' WHEN a.state='started' THEN 'started' ELSE t.state END,
                 t.enqueued_at,(SELECT count(*) FROM ranked_queue_members_v1 m WHERE m.ticket_id=t.ticket_id)
             FROM ranked_queue_claims_v1 q JOIN ranked_queue_tickets_v1 t USING(ticket_id)
             JOIN accounts u ON u.id=q.account_id AND u.status='active'
