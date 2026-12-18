@@ -43,6 +43,29 @@ internal static class RankedSkillShadowSmoke
         var reverseSeats=second with{Receipt=second.Receipt with{Result=second.Receipt.Result with{Seats=seats.Reverse().ToArray()}}};
         assert(RankedSkillShadowReplay.Run(policy,seeds,[first,reverseSeats])!.AppliedCohortSha256==run.AppliedCohortSha256,
             "seat listing order cannot change deterministic applied cohort identity");
+        var paired=RankedSkillShadowReplay.Compare(policy,policy with{LearningStep=21},seeds,[second,first]);
+        assert(paired.Status==RankedSkillShadowComparisonStatus.Comparable&&paired.ReferenceApplied==2&&paired.CandidateApplied==2&&
+            paired.ReferenceCohortSha256==paired.CandidateCohortSha256&&paired.ReferenceBrier==run.BrierScore&&
+            paired.CandidateBrier==sameLabelChanged.BrierScore&&paired.DeltaCandidateMinusReference==sameLabelChanged.BrierScore-run.BrierScore,
+            "paired shadow Brier comparison uses same nonempty evidence denominator and exact deltas");
+        var same=RankedSkillShadowReplay.Compare(policy,policy,seeds,[first,second]);
+        assert(same.Status==RankedSkillShadowComparisonStatus.Comparable&&same.DeltaCandidateMinusReference==0,
+            "identical candidate has zero descriptive score delta");
+        var noSamples=RankedSkillShadowReplay.Compare(policy,policy with{LearningStep=21},seeds,[]);
+        assert(noSamples.Status==RankedSkillShadowComparisonStatus.NoAppliedSamples&&noSamples.ReferenceApplied==0&&
+            noSamples.ReferenceBrier==null&&noSamples.CandidateBrier==null&&noSamples.DeltaCandidateMinusReference==null,
+            "zero samples never imply perfect calibration");
+        var nearLimit=ids.Select(id=>new RankedSkillShadowSeed(id,new(999_990,10),t)).ToArray();
+        var unequal=RankedSkillShadowReplay.Compare(policy with{LearningStep=10},policy with{LearningStep=100},nearLimit,[first]);
+        assert(unequal.Status==RankedSkillShadowComparisonStatus.DifferentAppliedCohort&&unequal.ReferenceApplied==1&&
+            unequal.CandidateApplied==0&&unequal.ReferenceCohortSha256!=unequal.CandidateCohortSha256&&
+            unequal.ReferenceBrier==null&&unequal.CandidateBrier==null&&unequal.DeltaCandidateMinusReference==null,
+            "policy-dependent numerical exclusion must not present an unpaired Brier comparison");
+        assert(RankedSkillShadowReplay.Compare(policy,policy with{MinimumUncertainty=11},seeds,[first]).Status==
+            RankedSkillShadowComparisonStatus.InvalidInput&&
+            RankedSkillShadowReplay.Compare(policy,policy,seeds,[first,first]).Status==RankedSkillShadowComparisonStatus.InvalidInput,
+            "invalid candidate seed floor or duplicate input refuses comparison");
+        Console.WriteLine("PASS: S07-W01-T02 paired calibration comparison requires identical nonempty reviewed denominator; synthetic only");
         Console.WriteLine("PASS: S07-W01-T02 shadow policy, seed set and applied calibration cohort fingerprints; synthetic only");
         var bot=Match(t.AddMinutes(9),0,bot:true);var held=Match(t.AddMinutes(12),1,approved:false);
         var guarded=RankedSkillShadowReplay.Run(policy,seeds,[bot,held])!;
