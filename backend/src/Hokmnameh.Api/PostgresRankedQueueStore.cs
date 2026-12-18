@@ -10,6 +10,9 @@ internal enum RankedPartyOperation { Invite, Accept, Decline, Leave }
 internal sealed record RankedPartyCommand(RankedPartyOperation Operation,Guid Actor,long ExpectedVersion,
     Guid? Invitee=null,Guid? InviteId=null,TimeSpan? ValidFor=null);
 
+internal sealed record RankedQueueOwnState(Guid TicketId,Guid? ReservationId,string State,
+    DateTimeOffset EnqueuedAt,int PartySize);
+
 // Internal durable pre-Ready queue. Callers must establish authenticated identity, server
 // measurements, reputation, rating and session before entering. No public ranked activation.
 // Allocation/Ready transfer is intentionally not wired; queue tickets remain queued/cancelled.
@@ -168,6 +171,32 @@ internal sealed class PostgresRankedQueueStore(string connectionString)
             if(await add.ExecuteNonQueryAsync(ct)!=2) return RankedQueueWrite.Conflict;
         }
         await tx.CommitAsync(ct);return RankedQueueWrite.Appended;
+    }
+
+    // Subject-only projection from one database statement. Prepared is not
+    // a live match; do not expose a MatchId, peers, skill or network evidence.
+    internal async Task<RankedQueueOwnState?> ReadOwnAsync(Guid account,CancellationToken ct=default)
+    {
+        if(account==Guid.Empty)return null;
+        await using var c=new NpgsqlConnection(connectionString);await c.OpenAsync(ct);
+        await using var q=new NpgsqlCommand("""
+            SELECT t.ticket_id,t.reservation_id,
+                CASE WHEN a.state='prepared' THEN 'prepared_no_start'
+                     WHEN a.state='return_pending' THEN 'return_pending' ELSE t.state END,
+                t.enqueued_at,(SELECT count(*) FROM ranked_queue_members_v1 m WHERE m.ticket_id=t.ticket_id)
+            FROM ranked_queue_claims_v1 q JOIN ranked_queue_tickets_v1 t USING(ticket_id)
+            JOIN accounts u ON u.id=q.account_id AND u.status='active'
+            LEFT JOIN ranked_active_allocation_claims_v1 x ON x.account_id=q.account_id
+            LEFT JOIN ranked_session_allocations_v1 a ON a.candidate_id=x.candidate_id
+            WHERE q.account_id=@account AND t.state IN ('queued','reserved')
+            """,c);
+        q.Parameters.AddWithValue("account",account);
+        await using var r=await q.ExecuteReaderAsync(ct);
+        if(!await r.ReadAsync(ct))return null;
+        var state=new RankedQueueOwnState(r.GetGuid(0),r.IsDBNull(1)?null:r.GetGuid(1),r.GetString(2),
+            r.GetFieldValue<DateTimeOffset>(3),(int)r.GetInt64(4));
+        if(await r.ReadAsync(ct)||state.PartySize is <1 or >2)return null;
+        return state;
     }
 
     // Internal cancellation before Ready. Whole Duo only; the caller must be a member.
