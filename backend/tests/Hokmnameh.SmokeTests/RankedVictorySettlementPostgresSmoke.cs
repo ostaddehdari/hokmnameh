@@ -10,6 +10,13 @@ using Npgsql;
 
 internal static class RankedVictorySettlementPostgresSmoke
 {
+    private sealed class ParticipationAuthority:IRoyalParticipationAuthority
+    {
+        internal HashSet<RoyalParticipationPolicy> Policies=[];
+        internal HashSet<RoyalParticipationProof> Proofs=[];
+        public Task<bool> VerifyPolicyAsync(RoyalParticipationPolicy p,CancellationToken ct)=>Task.FromResult(Policies.Contains(p));
+        public Task<bool> VerifyProofAsync(RoyalParticipationProof p,CancellationToken ct)=>Task.FromResult(Proofs.Contains(p));
+    }
     internal static async Task RunAsync(string cs,GuestIdentity[] identities,string policy,Action<bool,string> assert)
     {
         var cfg=new NpgsqlConnectionStringBuilder(cs);
@@ -52,7 +59,35 @@ internal static class RankedVictorySettlementPostgresSmoke
                 accounts.Select(a=>new RankedSettlementSeatEvidence(a,Guid.NewGuid(),new(Guid.NewGuid(),match,result.ResultId,a,review,
                     bot?RoyalReviewSignal.BotSubstitution:RoyalReviewSignal.None,RoyalReviewDisposition.Cleared,end))).ToArray(),policy);
         }
+        var trusted=new ParticipationAuthority();var participation=new RoyalParticipationStore(cs,trusted);
+        var threshold=new RoyalParticipationPolicy("fixture-85-not-production",8500,Guid.NewGuid(),
+            DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()).AddSeconds(-1));
+        assert(await participation.PublishAsync(threshold)==RoyalPublicationDecision.Conflict,"unapproved participation policy unavailable");
+        trusted.Policies.Add(threshold);
+        assert(await participation.PublishAsync(threshold)==RoyalPublicationDecision.InsertRevision&&
+            await participation.PublishAsync(threshold)==RoyalPublicationDecision.ExactReplay,"fixture threshold version immutable");
+        var changed=threshold with{MinimumBasisPoints=9000};trusted.Policies.Add(changed);
+        assert(await participation.PublishAsync(changed)==RoyalPublicationDecision.Conflict&&
+            RoyalParticipationStore.Qualifies(new(player,85,100,false),8500)&&
+            !RoyalParticipationStore.Qualifies(new(player,84,100,false),8500)&&
+            !RoyalParticipationStore.Qualifies(new(player,85,100,false),9000)&&
+            !RoyalParticipationStore.Qualifies(new(player,100,100,true),8500),
+            "threshold configurable, exact boundary and deliberate leave tested");
         var input=await Make(false);var coordinator=new RankedSettlementCoordinator(cs);
+        async Task<RoyalParticipationProof> Prove(RankedSettlementInput batch,int playerActions)
+        {
+            Exec("UPDATE recorded_matches SET audit_sequence=8 WHERE id=@m",("m",batch.Result.MatchId));
+            var proof=new RoyalParticipationProof(batch.Result.MatchId,batch.Result.ResultId,Guid.NewGuid(),threshold.Version,8,
+                "synthetic-atomic-victory",accounts.Select(a=>new RoyalParticipationSeat(a,a==player?playerActions:100,100,false)).ToArray());
+            assert(await participation.RecordAsync(proof)==RoyalPublicationDecision.Conflict,"missing trusted participation telemetry rejected");
+            trusted.Proofs.Add(proof);
+            assert(await participation.RecordAsync(proof)==RoyalPublicationDecision.InsertRevision&&
+                await participation.RecordAsync(proof)==RoyalPublicationDecision.ExactReplay,"verified terminal participation proof durable and idempotent");
+            return proof;
+        }
+        input=input with{ParticipationPolicy=threshold.Version};
+        assert((await coordinator.ApplyAsync(input)).Status==RankedSettlementStatus.Conflict,"missing participation proof holds entire settlement");
+        await Prove(input,85);
         assert((await coordinator.ApplyAsync(input with{VictoryPolicy="unapproved-fixture"})).Status==RankedSettlementStatus.Conflict&&
             Count("SELECT count(*) FROM ranked_rating_history_v1 WHERE match_id=@m",input.Result.MatchId)==0&&
             Count("SELECT count(*) FROM royal_victory_records_v1 WHERE match_id=@m",input.Result.MatchId)==0,
@@ -71,6 +106,14 @@ internal static class RankedVictorySettlementPostgresSmoke
         var bot=await Make(true);var botOutcome=await coordinator.ApplyAsync(bot);
         assert(botOutcome is {Status:RankedSettlementStatus.Committed,RoyalVictories:0,WalletPosts:0}&&
             victory.ReadAuthorized(player).Count==beforeCount+1,"bot substitution does not mint coordinated victory or coin");
+        var under=await Make(false);under=under with{ParticipationPolicy=threshold.Version};
+        await Prove(under,84);
+        assert((await coordinator.ApplyAsync(under)).Status==RankedSettlementStatus.Conflict,
+            "caller cannot assert approved participation below the bound policy threshold");
+        under=under with{Result=under.Result with{Seats=under.Result.Seats.Select(s=>s.AccountId==player?s with{ParticipationApproved=false}:s).ToArray()}};
+        assert((await coordinator.ApplyAsync(under)) is {Status:RankedSettlementStatus.Committed,RoyalVictories:0}&&
+            victory.ReadAuthorized(player).Count==beforeCount+1,"below-threshold collector receives no Royal victory");
+        Console.WriteLine("PASS: S08-W05-T04 versioned participation, missing or forged proof held, exact threshold and no ineligible victory");
         var b=WebApplication.CreateBuilder(new WebApplicationOptions{EnvironmentName="Development"});
         b.Logging.ClearProviders();b.WebHost.UseUrls("http://127.0.0.1:0");
         b.Configuration.AddInMemoryCollection(new Dictionary<string,string?>{["ConnectionStrings:Postgres"]=cs,["Hokm:Royal:DevelopmentVictoryEnabled"]="true"});

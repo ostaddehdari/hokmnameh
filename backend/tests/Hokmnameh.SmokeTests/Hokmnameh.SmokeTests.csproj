@@ -111,6 +111,7 @@
     <Compile Include="../../src/Hokmnameh.Api/PostgresRankedIntegrityStore.cs" Link="Api/PostgresRankedIntegrityStore.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedIntegrityPilotEndpoints.cs" Link="Api/RankedIntegrityPilotEndpoints.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalLegacyAwards.cs" Link="Api/RoyalLegacyAwards.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalParticipationStore.cs" Link="Api/RoyalParticipationStore.cs" />
     <Compile Include="../../src/Hokmnameh.Api/SocialProfiles.cs" Link="Api/SocialProfiles.cs" />
     <Compile Include="../../src/Hokmnameh.Api/SocialProfileStore.cs" Link="Api/SocialProfileStore.cs" />
     <Compile Include="../../src/Hokmnameh.Api/SocialProfileEndpoints.cs" Link="Api/SocialProfileEndpoints.cs" />

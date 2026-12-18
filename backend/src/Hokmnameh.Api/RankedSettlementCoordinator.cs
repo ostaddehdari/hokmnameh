@@ -7,7 +7,7 @@ namespace Hokmnameh.Api;
 internal sealed record RankedSettlementSeatEvidence(Guid AccountId,Guid WalletEvidenceId,RoyalAwardReviewReceipt Review);
 internal sealed record RankedSettlementInput(RoyalAdjudicatedMatch Result,bool? BotEverControlledSeat,
     RankedRatingReceipt Rating,string CoinPolicy,long CoinAmount,long CoinDailyLimit,string RoyalPolicy,
-    IReadOnlyList<RankedSettlementSeatEvidence> Evidence,string? VictoryPolicy=null);
+    IReadOnlyList<RankedSettlementSeatEvidence> Evidence,string? VictoryPolicy=null,string? ParticipationPolicy=null);
 internal enum RankedSettlementStatus { Committed, Replay, Conflict }
 internal sealed record RankedSettlementOutcome(RankedSettlementStatus Status,int WalletPosts=0,int RoyalAwards=0,int RoyalVictories=0);
 
@@ -27,7 +27,7 @@ internal sealed class RankedSettlementCoordinator(string connectionString)
             result.StartedAt.Offset!=TimeSpan.Zero||result.AdjudicatedAt.Offset!=TimeSpan.Zero||
             result.StartedAt.Ticks%10!=0||result.AdjudicatedAt.Ticks%10!=0||result.AdjudicatedAt<=result.StartedAt||
             result.WinningTeam is <0 or >1||input.BotEverControlledSeat is null||
-            !Valid(input.CoinPolicy)||!Valid(input.RoyalPolicy)||(input.VictoryPolicy!=null&&!Valid(input.VictoryPolicy))||input.CoinAmount<=0||input.CoinDailyLimit<=0)
+            !Valid(input.CoinPolicy)||!Valid(input.RoyalPolicy)||(input.VictoryPolicy!=null&&!Valid(input.VictoryPolicy))||(input.ParticipationPolicy!=null&&!Valid(input.ParticipationPolicy))||input.CoinAmount<=0||input.CoinDailyLimit<=0)
             return new(RankedSettlementStatus.Conflict);
         var seats=result.Seats.ToArray();
         var evidence=input.Evidence.ToArray();
@@ -46,7 +46,10 @@ internal sealed class RankedSettlementCoordinator(string connectionString)
             return new(RankedSettlementStatus.Conflict);
         result=result with {Seats=seats.OrderBy(s=>s.AccountId).ToArray()};
         evidence=evidence.OrderBy(e=>e.AccountId).ToArray();
-        var digest=input.VictoryPolicy==null?
+        var digest=input.ParticipationPolicy!=null?
+            SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {version="ranked-settlement-v3",result,input.BotEverControlledSeat,
+                rating=rows.OrderBy(r=>r.AccountId).ToArray(),input.CoinPolicy,input.CoinAmount,input.CoinDailyLimit,input.RoyalPolicy,evidence,input.VictoryPolicy,input.ParticipationPolicy})):
+            input.VictoryPolicy==null?
             SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {version="ranked-settlement-v1",result,input.BotEverControlledSeat,
                 rating=rows.OrderBy(r=>r.AccountId).ToArray(),input.CoinPolicy,input.CoinAmount,input.CoinDailyLimit,input.RoyalPolicy,evidence})):
             SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {version="ranked-settlement-v2",result,input.BotEverControlledSeat,
@@ -61,7 +64,9 @@ internal sealed class RankedSettlementCoordinator(string connectionString)
                 guard.Parameters.AddWithValue("m",result.MatchId);
                 if(await guard.ExecuteScalarAsync(ct) is not Guid)return new(RankedSettlementStatus.Conflict);
             }
-            if(!await PostgresMatchSoftCoinBudget.MatchVerified(c,tx,result,ct))return new(RankedSettlementStatus.Conflict);
+            if(!await PostgresMatchSoftCoinBudget.MatchVerified(c,tx,result,ct)||
+                input.ParticipationPolicy is { } participation&&!await RoyalParticipationStore.MatchesAsync(c,tx,result,participation,ct))
+                return new(RankedSettlementStatus.Conflict);
             Guid? oldResult=null;byte[]? oldDigest=null;int oldWallet=0,oldRoyal=0,oldVictory=0;string? oldVictoryPolicy=null;
             await using(var prior=new NpgsqlCommand("""
                 SELECT result_id,request_sha256,wallet_posts,royal_awards,royal_victories,victory_policy FROM ranked_settlement_batches_v1 WHERE match_id=@m

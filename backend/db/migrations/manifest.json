@@ -286,6 +286,11 @@
       "version": "057_ranked_recovery_approval",
       "file": "057_ranked_recovery_approval.sql",
       "sha256": "a8f32483ded6e868253eee2e390ab3697c86c1dfc166cb067da2a400fddb5f56"
+    },
+    {
+      "version": "058_royal_participation_policy",
+      "file": "058_royal_participation_policy.sql",
+      "sha256": "dfa90925ed3e595392d5c4b68bdc3b185d7c6494540c2ed409e31b893134d5c6"
     }
   ]
 }
