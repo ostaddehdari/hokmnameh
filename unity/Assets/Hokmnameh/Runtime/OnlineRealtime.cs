@@ -88,6 +88,33 @@ namespace Hokmnameh.Unity
             _wake.WaitAsync(timeout, ct);
     }
 
+    // A transport heartbeat is not evidence that the projected table is current.
+    // Time inputs are monotonic seconds, supplied by the Unity main thread.
+    internal static class OnlineAuthorityFreshness
+    {
+        internal const double FallbackSeconds = 6;
+        internal const double LiveSeconds = 20;
+        internal const double VerifyAfterSeconds = 8;
+        internal const double RetrySeconds = 3;
+
+        internal static bool Recent(double now, double snapshotAt, double maxAge)
+        {
+            double age = now - snapshotAt;
+            return age >= 0 && age <= maxAge;
+        }
+
+        internal static bool IsFresh(double now, double httpAt, double socketAt,
+            bool unchanged, bool liveSocket) => unchanged &&
+            (liveSocket
+                ? Recent(now, Math.Max(httpAt, socketAt), LiveSeconds)
+                : Recent(now, httpAt, FallbackSeconds));
+
+        internal static bool ShouldVerify(double now, double httpAt, double socketAt,
+            bool liveSocket, bool waiting, double lastAttempt) =>
+            now - lastAttempt >= RetrySeconds &&
+            (waiting || !liveSocket || !Recent(now, Math.Max(httpAt, socketAt), VerifyAfterSeconds));
+    }
+
     // Transport only. The Unity main thread drains snapshots and updates the UI.
     internal sealed class OnlineRealtime : IDisposable
     {

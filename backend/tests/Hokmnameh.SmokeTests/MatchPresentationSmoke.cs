@@ -16,6 +16,28 @@ internal static class MatchPresentationSmoke
             !MatchInputPolicy.CanConfirm(false, 17, new[] { 17 }) &&
             !MatchInputPolicy.CanConfirm(true, -1, new[] { -1 }), "confirmation requires an authorized legal card");
 
+        double absent = double.NegativeInfinity;
+        assert(!OnlineAuthorityFreshness.IsFresh(100, absent, absent, true, true),
+            "open socket alone is not a fresh table");
+        assert(OnlineAuthorityFreshness.IsFresh(120, absent, 100, true, true) &&
+            !OnlineAuthorityFreshness.IsFresh(120.01, absent, 100, true, true),
+            "live authority lease expires even while heartbeat succeeds");
+        assert(!OnlineAuthorityFreshness.IsFresh(105, 100, 104, false, true),
+            "new transport generation invalidates both authority timestamps");
+        assert(OnlineAuthorityFreshness.IsFresh(106, 100, 105, true, false) &&
+            !OnlineAuthorityFreshness.IsFresh(106.01, 100, 106, true, false),
+            "HTTP fallback requires its own bounded verified read");
+        assert(!OnlineAuthorityFreshness.IsFresh(99, 100, 101, true, true),
+            "invalid future monotonic sample is not fresh");
+        assert(!OnlineAuthorityFreshness.ShouldVerify(108, absent, 100, true, false, 104) &&
+            OnlineAuthorityFreshness.ShouldVerify(108.01, absent, 100, true, false, 104) &&
+            !OnlineAuthorityFreshness.ShouldVerify(109, absent, 100, true, false, 108) &&
+            OnlineAuthorityFreshness.ShouldVerify(111, absent, 100, true, true, 108),
+            "quiet socket is verified by bounded HTTP retry");
+        assert(OnlineAuthorityFreshness.IsFresh(125, 124, 100, true, true),
+            "authorized fresh read renews lease without requiring game progression");
+        Console.WriteLine("PASS: S04-W02-T03 shared connection authority lease, stale live socket and HTTP fallback fences");
+
         int checkedCases = 0;
         for (int speed = 0; speed < DealAnimationTimeline.SpeedCount; speed++)
         foreach (int fps in new[] { 15, 30, 60, 120 })

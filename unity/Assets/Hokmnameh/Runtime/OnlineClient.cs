@@ -162,8 +162,8 @@ namespace Hokmnameh.Unity
         private bool _commandPending;
         private bool _waitingForSnapshot = true;
         internal long DealPresentationEpoch { get; private set; }
-        private float _lastHttpSnapshotAt = float.NegativeInfinity;
-        private const float HttpSnapshotFreshnessSeconds = 6f;
+        private double _lastHttpSnapshotAt = double.NegativeInfinity;
+        private double _lastSocketSnapshotAt = double.NegativeInfinity;
         private DateTimeOffset? _phaseDeadlineUtc;
         private OnlineRealtime _realtime;
         private long _observedConnectionEpoch;
@@ -201,15 +201,15 @@ namespace Hokmnameh.Unity
         private long CurrentConnectionEpoch => _realtime?.ConnectionEpoch ?? 0;
         private bool TransportUnchanged => CurrentConnectionEpoch == _observedConnectionEpoch;
         private bool HasLiveSocket => _observedConnectionEpoch > 0 && TransportUnchanged;
-        private bool HasRecentHttpSnapshot => TransportUnchanged &&
-            Time.realtimeSinceStartup - _lastHttpSnapshotAt <= HttpSnapshotFreshnessSeconds;
+        private bool HasFreshAuthority => OnlineAuthorityFreshness.IsFresh(Time.realtimeSinceStartupAsDouble,
+            _lastHttpSnapshotAt, _lastSocketSnapshotAt, TransportUnchanged, HasLiveSocket);
         private bool CanSendRoomCommand => !_waitingForSnapshot && !_commandPending &&
-            State != null && TransportUnchanged && (HasLiveSocket || HasRecentHttpSnapshot);
+            State != null && HasFreshAuthority;
         public bool CanTakeTurn => CanSendRoomCommand && State.isYourTurn;
         public bool CanCut => CanSendRoomCommand && State.isYourCut && IsCutPending;
         public bool CanChangeControl => CanSendRoomCommand && State.room.started && State.room.phase != (int)GamePhase.Finished;
         public bool AwaitingRoomState => !string.IsNullOrEmpty(_roomId) &&
-            (_waitingForSnapshot || !TransportUnchanged || (!HasLiveSocket && !HasRecentHttpSnapshot));
+            (_waitingForSnapshot || State == null || !HasFreshAuthority);
         public bool IsCutPending => State?.room?.cutPhase == "CUT_PENDING";
         internal enum LinkState { NoRoom, Synchronizing, Live, HttpFallback, Reconnecting }
 
@@ -224,9 +224,10 @@ namespace Hokmnameh.Unity
         }
 
         internal LinkState Connection => string.IsNullOrEmpty(_roomId) ? LinkState.NoRoom :
-            _waitingForSnapshot || !TransportUnchanged ? LinkState.Synchronizing :
+            _waitingForSnapshot || !TransportUnchanged || (HasLiveSocket && !HasFreshAuthority)
+                ? LinkState.Synchronizing :
             HasLiveSocket ? LinkState.Live :
-            HasRecentHttpSnapshot ? LinkState.HttpFallback : LinkState.Reconnecting;
+            HasFreshAuthority ? LinkState.HttpFallback : LinkState.Reconnecting;
         public OnlineClient(MonoBehaviour runner, string baseUrl) : this(runner, baseUrl, null, false) { }
 
         internal OnlineClient(MonoBehaviour runner, string baseUrl, OnlineSessionMemory sessionMemory, bool restoreIdentity = true)
@@ -442,7 +443,7 @@ namespace Hokmnameh.Unity
             if (string.IsNullOrEmpty(_roomId)) return;
             _requiresPostCommandRefresh = true;
             InvalidateDealPresentation();
-            _lastHttpSnapshotAt = float.NegativeInfinity;
+            _lastHttpSnapshotAt = _lastSocketSnapshotAt = double.NegativeInfinity;
             _phaseDeadlineUtc = null;
             State = null; // Never show the last private state under a new bearer.
             _realtime?.Dispose();
@@ -465,7 +466,7 @@ namespace Hokmnameh.Unity
             _restoringRoom = false;
             State = null;
             _phaseDeadlineUtc = null;
-            _lastHttpSnapshotAt = float.NegativeInfinity;
+            _lastHttpSnapshotAt = _lastSocketSnapshotAt = double.NegativeInfinity;
             InvalidateDealPresentation();
             _realtime?.Dispose();
             _realtime = null;
@@ -873,7 +874,7 @@ namespace Hokmnameh.Unity
             // Never resend it automatically; request a read that starts after the failure.
             _commandRecoveryEpoch++;
             _requiresPostCommandRefresh = true;
-            _lastHttpSnapshotAt = float.NegativeInfinity;
+            _lastHttpSnapshotAt = _lastSocketSnapshotAt = double.NegativeInfinity;
             InvalidateDealPresentation();
             Refresh();
         }
@@ -909,7 +910,7 @@ namespace Hokmnameh.Unity
             _commandPending = false;
             _requiresPostCommandRefresh = true;
             InvalidateDealPresentation();
-            _lastHttpSnapshotAt = float.NegativeInfinity;
+            _lastHttpSnapshotAt = _lastSocketSnapshotAt = double.NegativeInfinity;
             _roomId = room.RoomId;
             _roomSeat = room.Seat;
             _lastAcceptedRoomVersion = room.Cursor;
@@ -934,13 +935,13 @@ namespace Hokmnameh.Unity
             // and the presentation baseline, independent of the new snapshot.
             InvalidateDealPresentation();
             _requiresPostCommandRefresh = true;
-            _lastHttpSnapshotAt = float.NegativeInfinity;
+            _lastHttpSnapshotAt = _lastSocketSnapshotAt = double.NegativeInfinity;
             return true;
         }
 
         private IEnumerator Poll()
         {
-            float lastFallback = -10f;
+            double lastFallback = double.NegativeInfinity;
             while (!string.IsNullOrEmpty(_roomId))
             {
                 yield return new WaitForSecondsRealtime(0.1f);
@@ -959,6 +960,7 @@ namespace Hokmnameh.Unity
                                 isYourCut = push.isYourCut, yourControl = push.yourControl, controlEpoch = push.controlEpoch,
                                 isYourTurn = push.isYourTurn }))
                         {
+                            _lastSocketSnapshotAt = Time.realtimeSinceStartupAsDouble;
                             if (!_requiresPostCommandRefresh) _waitingForSnapshot = false;
                             realtime.Acknowledge(epoch, push.stateVersion);
                         }
@@ -966,8 +968,12 @@ namespace Hokmnameh.Unity
                     catch (Exception) { Refresh(); }
                 }
                 if (transportChanged) Refresh(); // Includes a reconnect between two polls.
-                if ((!HasLiveSocket || _waitingForSnapshot) && Time.realtimeSinceStartup - lastFallback >= 3f)
-                { lastFallback = Time.realtimeSinceStartup; Refresh(); }
+                double now = Time.realtimeSinceStartupAsDouble;
+                // Healthy pongs or unrelated frames never reset this authority lease.
+                // A quiet table uses a bounded authorized read to renew freshness.
+                if (OnlineAuthorityFreshness.ShouldVerify(now, _lastHttpSnapshotAt, _lastSocketSnapshotAt,
+                    HasLiveSocket, _waitingForSnapshot, lastFallback))
+                { lastFallback = now; Refresh(); }
             }
         }
         public void Refresh()
@@ -1003,7 +1009,7 @@ namespace Hokmnameh.Unity
                         _restoringRoom = false;
                         Status = "Room " + InviteCode + " | seat " + _roomSeat;
                     }
-                    _lastHttpSnapshotAt = Time.realtimeSinceStartup;
+                    _lastHttpSnapshotAt = Time.realtimeSinceStartupAsDouble;
                     _requiresPostCommandRefresh = false;
                     _waitingForSnapshot = false;
                 }
@@ -1026,7 +1032,7 @@ namespace Hokmnameh.Unity
                         // high-watermark and require a newer authorized read.
                         State = null;
                         _requiresPostCommandRefresh = true;
-                        _lastHttpSnapshotAt = float.NegativeInfinity;
+                        _lastHttpSnapshotAt = _lastSocketSnapshotAt = double.NegativeInfinity;
                         InvalidateDealPresentation();
                         Status = "Room recovery paused: waiting for a current snapshot.";
                     }
