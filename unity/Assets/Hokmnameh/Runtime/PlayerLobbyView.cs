@@ -998,7 +998,8 @@ namespace Hokmnameh.Unity
             if (_safe.gameObject.activeSelf != visible) _safe.gameObject.SetActive(visible);
         }
 
-        private Button Card(RectTransform parent, string title, string detail, float x0, float y0, float x1, float y1, Action action)
+        private Button Card(RectTransform parent, string title, string detail, float x0, float y0, float x1, float y1, Action action,
+            string preferredLogical=null)
         {
             var tile = _buildingPersian ? Place(parent, title, 1f - x1, y0, 1f - x0, y1)
                 : Place(parent, title, x0, y0, x1, y1);
@@ -1018,7 +1019,7 @@ namespace Hokmnameh.Unity
             }
 
             if (detail == null)
-                Label(Place(tile, "Action text", .05f, .1f, .95f, .9f), title, Paper, 32, FontStyle.Bold);
+                Label(Place(tile, "Action text", .05f, .1f, .95f, .9f), title, Paper, 32, FontStyle.Bold,preferredLogical);
             else
             {
                 var accent = _buildingPersian ? Place(tile, "Accent", .77f, .82f, .93f, .85f)

@@ -122,21 +122,34 @@ namespace Hokmnameh.Unity
             {
                 LoadRoyalAccountLabels();_royalAccountAccessibility=new AccessibilityHierarchy();
                 var data=RoyalAccountData;
+                var accountAtRender=_accountSnapshot;
                 var hierarchy=_royalAccountAccessibility;
                 _royalAccountRoot=OverlayFrame("Royal own account",_persian,out var pane);
-                void Line(string value,float lower,float upper,int size=25,string spoken=null,bool approvedTranslation=false)
+                void Line(string value,float lower,float upper,int size=25,string spoken=null,bool approvedTranslation=false,
+                    float left=.07f,float right=.93f)
                 {
-                    var node=Place(pane,"Server text",.07f,lower,.93f,upper);
+                    var node=Place(pane,"Server text",left,lower,right,upper);
+                    if(_persian&&spoken==null&&RoyalUiWords.Persian(value) is string translated)
+                    {spoken=translated;approvedTranslation=true;}
                     Label(node,value,Paper,size,FontStyle.Bold,approvedTranslation&&_persian?spoken:null);
                     RoyalAccountAccessible(node,spoken??value,AccessibilityRole.StaticText);
                 }
-                Button ActionCard(string title,float left,float lower,float right,float upper,Action action)
+                Button ActionCard(string title,float left,float lower,float right,float upper,Action action,bool accountMutation=false)
                 {
-                    Action guarded=()=>{if(LobbyPresentationPolicy.CanInvokeModalAction(
-                        ReferenceEquals(hierarchy,_royalAccountAccessibility),_overlay==LobbyOverlay.RoyalAccount,
-                        pane!=null&&pane.gameObject.activeInHierarchy))action();};
-                    var button=Card(pane,title,null,left,lower,right,upper,guarded);
-                    RoyalAccountAccessible((RectTransform)button.transform,title,AccessibilityRole.Button,guarded);
+                    Button button=null;
+                    Action guarded=()=>
+                    {
+                        bool same=ReferenceEquals(hierarchy,_royalAccountAccessibility);
+                        bool modal=_overlay==LobbyOverlay.RoyalAccount;
+                        bool active=isActiveAndEnabled&&pane!=null&&pane.gameObject.activeInHierarchy;
+                        bool enabled=button!=null&&button.gameObject.activeInHierarchy&&button.IsInteractable();
+                        if(accountMutation?RoyalPanelInputPolicy.CanInvokeAccountMutation(same,modal,active,enabled,
+                            ReferenceEquals(accountAtRender,_accountSnapshot),accountAtRender!=null):
+                            RoyalPanelInputPolicy.CanInvokeAction(same,modal,active,enabled))action();
+                    };
+                    string spoken=_persian?RoyalUiWords.Persian(title)??title:title;
+                    button=Card(pane,title,null,left,lower,right,upper,guarded,preferredLogical:spoken==title?null:spoken);
+                    RoyalAccountAccessible((RectTransform)button.transform,spoken,AccessibilityRole.Button,guarded);
                     return button;
                 }
                 if(_royalAccountArchive)
@@ -146,15 +159,12 @@ namespace Hokmnameh.Unity
                     Line("Season archive",.90f,.98f,38);
                     var archive=_royalArchive;
                     var actions=new List<Button>();
-                    if(archive==null)Line("Archive unavailable",.45f,.64f,29,_persian?"آرشیو در دسترس نیست":"Archive unavailable");
+                    if(archive==null)Line("Archive unavailable",.45f,.64f,29);
                     else
                     {
-                        Line(_royalArchiveFresh?"Read-only archive":"Cached archive · read-only",.80f,.89f,25,
-                            _persian?(_royalArchiveFresh?"آرشیو فقط خواندنی":"آرشیو ذخیره‌شده، فقط خواندنی"):
-                                (_royalArchiveFresh?"Read-only archive":"Cached archive, read-only"));
+                        Line(_royalArchiveFresh?"Read-only archive":"Cached archive · read-only",.80f,.89f,25);
                         Line(archive.ObservedAtUtc,.73f,.80f,19);
-                        if(archive.Entries.Count==0)Line("No past season progress",.45f,.64f,27,
-                            _persian?"پیشرفت ثبت‌شده‌ای از فصل‌های گذشته وجود ندارد":"No past season progress");
+                        if(archive.Entries.Count==0)Line("No past season progress",.45f,.64f,27);
                         else
                         {
                             _royalAccountIndex=Mathf.Clamp(_royalAccountIndex,0,archive.Entries.Count-1);
@@ -189,7 +199,8 @@ namespace Hokmnameh.Unity
                     else
                     {
                         Line(settings.visible?"Showcase consent active":"Showcase hidden",.80f,.90f);
-                        Line("Selected: "+settings.selected.Length+" / 12",.72f,.80f);
+                        Line(RoyalUiWords.SelectedCount(settings.selected.Length,false),.72f,.80f,25,
+                            _persian?RoyalUiWords.SelectedCount(settings.selected.Length,true):null,true);
                         var eligible=data.collections.Where(x=>x.completed&&x.ownedPieces.Length==x.pieces.Length).ToArray();
                         if(eligible.Length>0)
                         {
@@ -200,13 +211,13 @@ namespace Hokmnameh.Unity
                             var selection=settings.Toggle(chosen);
                             if(selection!=null&&_modifyRoyalShowcase!=null)
                                 actions.Add(ActionCard(settings.selected.Any(x=>x.Matches(chosen))?"Remove artwork":"Select and authorize artwork",
-                                    .08f,.33f,.92f,.47f,()=>_modifyRoyalShowcase(_accountSnapshot,selection)));
+                                    .08f,.33f,.92f,.47f,()=>_modifyRoyalShowcase(accountAtRender,selection),true));
                             if(eligible.Length>1)actions.Add(ActionCard("Next",.08f,.23f,.92f,.32f,
                                 ()=>{_royalAccountIndex=(_royalAccountIndex+1)%eligible.Length;RenderRoyalAccountPanel();}));
                         }
                         if(_modifyRoyalShowcase!=null)
                             actions.Add(ActionCard("Hide showcase",.08f,.12f,.92f,.22f,
-                                ()=>_modifyRoyalShowcase(_accountSnapshot,Array.Empty<RoyalShowcaseKeySample>())));
+                                ()=>_modifyRoyalShowcase(accountAtRender,Array.Empty<RoyalShowcaseKeySample>()),true));
                     }
                     actions.Add(back);LinkVertical(actions.ToArray());_royalAccountFirst=actions[0];
                     _royalAccountRoot.gameObject.SetActive(true);Focus(_royalAccountFirst);UpdateRoyalAccountAccessibility();return;
@@ -227,7 +238,14 @@ namespace Hokmnameh.Unity
                     Line(c.titleEn,.82f,.89f,30,_persian?c.titleFa:c.titleEn,true);
                     Line("Fiction",.79f,.82f,18);
                     Line(c.State,.752f,.79f,21);
-                    Line(c.Progress(_persian)+(c.focused?" · Focus":""),.715f,.752f,24);
+                    if(c.focused)
+                    {
+                        // Focus is a separate state label, not a suffix that
+                        // can become an ambiguous mixed-direction progress run.
+                        Line(c.Progress(_persian),.715f,.752f,24,left: _persian ? .07f : .50f,right: _persian ? .50f : .93f);
+                        Line("Current focus",.715f,.752f,20,left: _persian ? .50f : .07f,right: _persian ? .93f : .50f);
+                    }
+                    else Line(c.Progress(_persian),.715f,.752f,24);
                     Line(c.period+" · "+(c.seasonId??c.lifecycle)+" · "+c.access,.655f,.715f,20);
                     var grid=Place(pane,"Owned slot grid",.08f,.37f,.92f,.65f);
                     for(int j=0;j<16&&_royalPiecePage*16+j<c.pieces.Length;j++)
@@ -243,12 +261,15 @@ namespace Hokmnameh.Unity
                     var buttons=new System.Collections.Generic.List<Button>();
                     if(pages>1)buttons.Add(ActionCard("Pieces "+(_royalPiecePage+1)+"/"+pages,.08f,.30f,.92f,.365f,
                         ()=>{_royalPiecePage=(_royalPiecePage+1)%pages;RenderRoyalAccountPanel();}));
-                    Line(c.rewardKind+" · "+c.rewardAsset,.245f,.30f,22);
-                    Line(c.claimStatus+" · cosmetic only",.19f,.245f,21);
+                    // An internal asset key is not a user-facing, approved
+                    // artwork title. Show its cosmetic kind and exact claim state.
+                    Line(c.rewardKind,.245f,.30f,22);
+                    Line(c.claimStatus+" · cosmetic only",.19f,.245f,21,
+                        _persian?RoyalUiWords.ClaimPersian(c.claimStatus):null,true);
                     if(data.claimCommandEnabled&&c.CanClaim&&_submitRoyalClaim!=null)
-                        buttons.Add(ActionCard("Claim cosmetic",.08f,.11f,.53f,.185f,()=>_submitRoyalClaim(_accountSnapshot,c)));
+                        buttons.Add(ActionCard("Claim cosmetic",.08f,.11f,.53f,.185f,()=>_submitRoyalClaim(accountAtRender,c),true));
                     else if(c.canSelect&&!c.focused&&_submitRoyalFocus!=null)
-                        buttons.Add(ActionCard("Set as focus",.08f,.11f,.53f,.185f,()=>_submitRoyalFocus(_accountSnapshot,c)));
+                        buttons.Add(ActionCard("Set as focus",.08f,.11f,.53f,.185f,()=>_submitRoyalFocus(accountAtRender,c),true));
                     if(all.Length>1)buttons.Add(ActionCard("Next "+(_royalAccountIndex+1)+"/"+all.Length,.55f,.11f,.92f,.185f,
                         ()=>{_royalAccountIndex=(_royalAccountIndex+1)%all.Length;_royalPiecePage=0;RenderRoyalAccountPanel();}));
                     buttons.Add(exit);LinkVertical(buttons.ToArray());_royalAccountFirst=buttons[0];
