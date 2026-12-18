@@ -87,6 +87,15 @@ internal static class EndToEndQaScenarios
                 played.Game.hand.Length == ClassicRules.CardsPerSeat - 1 &&
                 events.AutomaticSeats.Contains(0), "Replacement commits one legal move for its seat");
 
+            var wrongTurn=Read(room,accounts[0]).Game;
+            wrongTurn.turn=(wrongTurn.turn+1)%4;
+            Check(!LanWire.IsPrivateRoundView(wrongTurn,0),"public next seat must follow lead and trick cursor");
+            var wrongLead=Read(room,accounts[0]).Game;
+            wrongLead.trick[0].seat=1;
+            Check(!LanWire.IsPrivateRoundView(wrongLead,0),"first trick cannot start at a foreign lead seat");
+            var falseVoid=Read(room,accounts[0]).Game;
+            falseVoid.observedVoidSuits[0]|=1<<HokmGame.SuitOf(falseVoid.hand[0]);
+            Check(!LanWire.IsPrivateRoundView(falseVoid,0),"own hand cannot contradict public void suit observation");
             using var reconnected = new CapturingSocket();
             room.RegisterSocket(SyntheticId(23), reconnected, accounts[0]);
             await room.BroadcastAsync(ct);
@@ -147,6 +156,7 @@ internal static class EndToEndQaScenarios
             Check(events.ClosedRounds.Count == terminal.round && (events.ClosedRounds[0].EligibleSeats & 1) == 0,
                 "An assisted seat stays ineligible for the round despite reclaim");
             foreach(var account in accounts) Read(room,account);
+            Console.WriteLine("PASS: S04-W02-T03 S05-W03-T01 S13-W01-T01 exact per-seat count, ordered public trick, next turn, winner and void-suit fences");
             Console.WriteLine("PASS: S04-W02-T03 and S13-W01-T01 authoritative online projection shape validates each phase, rejects duplicate/foreign hand and inconsistent authority flags");
         }
         finally
@@ -175,12 +185,27 @@ internal static class EndToEndQaScenarios
             }
             var current = Read(room, accounts[0]);
             var phase = (GamePhase)current.Game.phase;
+            for(int seat=1;seat<accounts.Count;seat++)
+                Check(LanWire.IsPrivateRoundView(Read(room,accounts[seat]).Game,seat),"all four views validate at every settled state");
             if (!duplicateHistoryTested && current.Game.lastTrick.Length==4)
             {
                 var invalidHistory=Read(room,accounts[0]).Game;
                 invalidHistory.lastTrick[1].card=invalidHistory.lastTrick[0].card;
                 var frame=JsonSerializer.SerializeToElement(room.State(accounts[0]),Wire);
                 Check(!ValidOnlineProjection(frame,0,invalidHistory),"duplicate card in last trick rejected for both LAN and online");
+                var wrongWinner=Read(room,accounts[0]).Game;
+                wrongWinner.lastTrickWinner=(wrongWinner.lastTrickWinner+1)%4;
+                Check(!LanWire.IsPrivateRoundView(wrongWinner,0),"last trick winner must agree with public cards/trump");
+                var wrongOrder=Read(room,accounts[0]).Game;
+                (wrongOrder.lastTrick[1],wrongOrder.lastTrick[2])=(wrongOrder.lastTrick[2],wrongOrder.lastTrick[1]);
+                Check(!LanWire.IsPrivateRoundView(wrongOrder,0),"last trick must be ordered counter-clockwise");
+                var misallocated=Read(room,accounts[0]).Game;
+                misallocated.handCounts[1]--;
+                misallocated.handCounts[2]++;
+                Check(!LanWire.IsPrivateRoundView(misallocated,0),"equal total cannot hide incorrect other-seat counts");
+                var missingHistory=Read(room,accounts[0]).Game;
+                missingHistory.lastTrick=Array.Empty<CardPlayed>();missingHistory.lastTrickWinner=-1;
+                Check(!LanWire.IsPrivateRoundView(missingHistory,0),"nonzero completed count requires latest public trick");
                 duplicateHistoryTested=true;
             }
             if (phase == GamePhase.Finished)
