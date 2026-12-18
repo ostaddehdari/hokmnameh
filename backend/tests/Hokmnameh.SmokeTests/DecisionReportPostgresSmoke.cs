@@ -26,6 +26,46 @@ internal static class DecisionReportPostgresSmoke
             using var terminal=DecisionGoldenScenarios.Replay(true,expected,Guid.NewGuid(),now.AddHours(-1));
             using var active=DecisionGoldenScenarios.Replay(false,new(),Guid.NewGuid(),now.AddHours(-1));
             Seed(db,terminal,accounts,fixtureKey,true);Seed(db,active,accounts,fixtureKey,false);
+            // Exercise the actual encrypted, complete-replay reaction gate,
+            // not a directly inserted terminal reaction-window snapshot.
+            var delivery=new TableReactionDelivery(cs,new TableReactionReleasePolicy(
+                TableReactionReleasePolicy.Current,true,30,120));
+            var reactionAuthority=new PostgresMatchStore(cs,key64,"free");
+            assert(!delivery.IsRecentCandidate(active.MatchId,accounts[0])&&
+                delivery.OpenFreeResult(active.MatchId,reactionAuthority)==TableReactionResult.Unavailable&&
+                delivery.OpenFreeResult(terminal.MatchId,reactionAuthority)==TableReactionResult.Closed,
+                "active replay and stale complete replay cannot open a release window");
+            var freshId=Guid.NewGuid();
+            using var sizing=DecisionGoldenScenarios.Replay(true,new(),freshId,now.AddHours(-1));
+            var freshAt=DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            using var fresh=DecisionGoldenScenarios.Replay(true,new(),freshId,freshAt.AddSeconds(-sizing.AuditSequence-2));
+            Seed(db,fresh,accounts,fixtureKey,true);
+            assert(delivery.IsRecentCandidate(fresh.MatchId,accounts[0])&&
+                !delivery.IsRecentCandidate(fresh.MatchId,accounts[4]),"recent candidate account and terminal gate");
+            var opened=await Task.WhenAll(Task.Run(()=>delivery.OpenFreeResult(fresh.MatchId,reactionAuthority)),
+                Task.Run(()=>delivery.OpenFreeResult(fresh.MatchId,reactionAuthority)));
+            assert(opened.Count(x=>x==TableReactionResult.Accepted)==1&&opened.Count(x=>x==TableReactionResult.Replay)==1,
+                "complete authenticated E04 replay produces exactly one immutable window");
+            assert(delivery.Choose(fresh.MatchId,accounts[0],"gg")==TableReactionResult.Accepted&&
+                delivery.Choose(fresh.MatchId,accounts[0],"thanks")==TableReactionResult.Conflict&&
+                delivery.Read(fresh.MatchId,accounts[4])==null,"real complete replay window allows only original member's immutable choice");
+            var hidden=delivery.Read(fresh.MatchId,accounts[1]);
+            assert(hidden is {Phase:TableReactionPhase.Choosing,OwnChoice:null,CanChoose:true}&&hidden.Items.Count==0,
+                "real complete replay window hides other sends before shared release");
+            using(var window=new NpgsqlCommand("""
+                SELECT terminal_sequence,terminal_at,release_at,expires_at
+                FROM table_reaction_windows_v1 WHERE match_id=@m
+                """,db))
+            {
+                window.Parameters.AddWithValue("m",fresh.MatchId);
+                using var row=window.ExecuteReader();
+                assert(row.Read()&&row.GetInt64(0)==fresh.AuditSequence&&
+                    row.GetFieldValue<DateTimeOffset>(1)==fresh.Events[^1].Timestamp&&
+                    row.GetFieldValue<DateTimeOffset>(2)==fresh.Events[^1].Timestamp.AddSeconds(30)&&
+                    row.GetFieldValue<DateTimeOffset>(3)==fresh.Events[^1].Timestamp.AddSeconds(150)&&!row.Read(),
+                    "exact immutable terminal-based timing, no first-request or click-time release");
+            }
+            Console.WriteLine("PASS: S09-W03-T02 real encrypted complete E04 replay opens one terminal reaction window, inactive/stale rejected and peer choice hidden");
             var baseline=new DecisionReportStore(cs);
             var baseReplay=new DecisionReportReplay(cs,key64,DecisionReportStore.Model);
             assert(await baseline.FindCandidateAsync(active.MatchId,accounts[0],ct)==null&&
