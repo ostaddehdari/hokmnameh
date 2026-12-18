@@ -1,3 +1,7 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.Json;
+
 namespace Hokmnameh.Api;
 
 // Versioned candidate parameters, deliberately no defaults and no active policy
@@ -19,7 +23,8 @@ internal enum RankedSkillShadowDisposition { Applied, ExcludedParticipation, Hel
 internal sealed record RankedSkillShadowChange(Guid Account,RankedSkill Before,RankedSkill After);
 internal sealed record RankedSkillShadowMatch(Guid Match,Guid Result,RankedSkillShadowDisposition Disposition,
     double? PredictedTeam0,bool? UnexpectedWinner,IReadOnlyList<RankedSkillShadowChange> Changes);
-internal sealed record RankedSkillShadowReport(string Policy,IReadOnlyList<RankedSkillShadowMatch> Matches,
+internal sealed record RankedSkillShadowReport(string Policy,string PolicySha256,string SeedSetSha256,
+    string AppliedCohortSha256,IReadOnlyList<RankedSkillShadowMatch> Matches,
     int Observed,int Applied,int Held,int Excluded,double? BrierScore,
     IReadOnlyDictionary<Guid,RankedSkill> Final);
 
@@ -29,6 +34,12 @@ internal sealed record RankedSkillShadowReport(string Policy,IReadOnlyList<Ranke
 internal static class RankedSkillShadowReplay
 {
     internal const int MaximumSamples=4096;
+    private static string Bits(double value)=>BitConverter.DoubleToInt64Bits(value).ToString("x16",CultureInfo.InvariantCulture);
+    private static string Fingerprint<T>(string schema,T values)=>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new{schema,values}))).ToLowerInvariant();
+    private sealed record AppliedSeat(Guid Account,int Team);
+    private sealed record AppliedEvidence(Guid Match,Guid Result,string ParticipationPolicy,Guid Approval,Guid Review,
+        long AuditSequence,string AuditChecksum,long StartedUtcTicks,long AdjudicatedUtcTicks,int Winner,AppliedSeat[] Seats);
     internal static RankedSkillShadowReport? Run(RankedSkillShadowPolicy policy,IReadOnlyList<RankedSkillShadowSeed> seeds,
         IReadOnlyList<RankedSkillShadowObservation> observations)
     {
@@ -38,6 +49,17 @@ internal static class RankedSkillShadowReplay
             if(seed==null||seed.Account==Guid.Empty||!RankedSkillQuality.Valid(seed.Skill)||
                 seed.Skill.Uncertainty<policy.MinimumUncertainty||seed.AsOf==default||seed.AsOf.Offset!=TimeSpan.Zero||
                 !current.TryAdd(seed.Account,(seed.Skill,seed.AsOf)))return null;
+        // Fingerprints bind the exact finite parameters and initial seed set,
+        // not just a human-supplied version label. The bit representation avoids
+        // culture/rounding of floating-point inputs; an internal digest is not
+        // an attestation, a public identifier or anonymization.
+        var policyHash=Fingerprint("hokm-ranked-shadow-policy-v1",new{policy.Version,
+            performance=Bits(policy.PerformanceScale),multiplier=Bits(policy.UncertaintyMultiplier),
+            step=Bits(policy.LearningStep),retention=Bits(policy.UncertaintyRetention),
+            floor=Bits(policy.MinimumUncertainty),unexpected=Bits(policy.UnexpectedWinnerMaximum)});
+        var seedHash=Fingerprint("hokm-ranked-shadow-seeds-v1",current.OrderBy(x=>x.Key).Select(x=>new{
+            account=x.Key,mean=Bits(x.Value.Skill.Mean),uncertainty=Bits(x.Value.Skill.Uncertainty),
+            asOfUtcTicks=x.Value.AsOf.UtcTicks}).ToArray());
         var matches=new HashSet<Guid>();var results=new HashSet<Guid>();var approvals=new HashSet<Guid>();var reviews=new HashSet<Guid>();
         foreach(var obs in observations)
         {
@@ -69,7 +91,8 @@ internal static class RankedSkillShadowReplay
         // timestamps. Held/excluded terminal receipts must not silently open
         // an overlapping window to later reviewed observations.
         var observedUntil=new Dictionary<Guid,DateTimeOffset>();
-        var rows=new List<RankedSkillShadowMatch>();int held=0,excluded=0,applied=0;double squared=0;
+        var rows=new List<RankedSkillShadowMatch>();var cohort=new List<AppliedEvidence>();
+        int held=0,excluded=0,applied=0;double squared=0;
         foreach(var obs in observations.OrderBy(x=>x.Receipt.Result.StartedAt).ThenBy(x=>x.Receipt.Result.MatchId))
         {
             var receipt=obs.Receipt;var r=receipt.Result;
@@ -101,12 +124,18 @@ internal static class RankedSkillShadowReplay
             {rows.Add(No(RankedSkillShadowDisposition.InvalidInput));excluded++;continue;}
             foreach(var ch in changes)current[ch.Account]=(ch.After,r.AdjudicatedAt);
             squared+=(outcome-e.Team0Win)*(outcome-e.Team0Win);applied++;
+            cohort.Add(new(r.MatchId,r.ResultId,receipt.ParticipationPolicy,receipt.ApprovalEvidenceId,
+                obs.IndependentReviewReceipt!.Value,receipt.AuditSequence,receipt.AuditChecksum,r.StartedAt.UtcTicks,
+                r.AdjudicatedAt.UtcTicks,r.WinningTeam,seats.Select(s=>new AppliedSeat(s.AccountId,s.Team)).ToArray()));
             // A high confidence unexpected outcome is only a review observation;
             // it is NOT proof of smurfing/collusion and does not punish anyone.
             bool surprise=(r.WinningTeam==0?e.UpperBound:1-e.LowerBound)<=policy.UnexpectedWinnerMaximum;
             rows.Add(new(r.MatchId,r.ResultId,RankedSkillShadowDisposition.Applied,e.Team0Win,surprise,Array.AsReadOnly(changes)));
         }
-        return new(policy.Version,rows.AsReadOnly(),observations.Count,applied,held,excluded,
+        // This is the exact applied denominator's evidence set, independent
+        // of predictions or update parameters; held/excluded are not samples.
+        string cohortHash=Fingerprint("hokm-ranked-shadow-applied-cohort-v1",cohort.OrderBy(x=>x.Match).ToArray());
+        return new(policy.Version,policyHash,seedHash,cohortHash,rows.AsReadOnly(),observations.Count,applied,held,excluded,
             applied==0?null:squared/applied,new System.Collections.ObjectModel.ReadOnlyDictionary<Guid,RankedSkill>(
                 current.ToDictionary(x=>x.Key,x=>x.Value.Skill)));
     }

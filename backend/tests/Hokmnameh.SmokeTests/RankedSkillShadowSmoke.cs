@@ -24,6 +24,26 @@ internal static class RankedSkillShadowSmoke
         assert(run.Final.Values.Sum(x=>x.Mean)<1e-8&&run.Final.Values.Sum(x=>x.Mean)>-1e-8&&
             RankedSkillShadowReplay.Run(policy,seeds.Reverse().ToArray(),[second,first])!.Final.All(x=>x.Value==run.Final[x.Key]),
             "shadow replay deterministic under input reorder; no cups or paid advantage");
+        var reordered=RankedSkillShadowReplay.Run(policy,seeds.Reverse().ToArray(),[second,first])!;
+        assert(run.PolicySha256.Length==64&&run.SeedSetSha256.Length==64&&run.AppliedCohortSha256.Length==64&&
+            reordered.PolicySha256==run.PolicySha256&&reordered.SeedSetSha256==run.SeedSetSha256&&
+            reordered.AppliedCohortSha256==run.AppliedCohortSha256,"shadow reproducibility fingerprints ignore input order");
+        var sameLabelChanged=RankedSkillShadowReplay.Run(policy with{LearningStep=21},seeds,[first,second])!;
+        assert(sameLabelChanged.Policy==run.Policy&&sameLabelChanged.PolicySha256!=run.PolicySha256&&
+            sameLabelChanged.SeedSetSha256==run.SeedSetSha256&&sameLabelChanged.AppliedCohortSha256==run.AppliedCohortSha256,
+            "changed model parameter cannot reuse identical policy fingerprint");
+        var seedChanged=seeds.ToArray();seedChanged[0]=seedChanged[0] with{Skill=new(1,10)};
+        var alternateSeeds=RankedSkillShadowReplay.Run(policy,seedChanged,[first,second])!;
+        assert(alternateSeeds.SeedSetSha256!=run.SeedSetSha256&&alternateSeeds.PolicySha256==run.PolicySha256&&
+            alternateSeeds.AppliedCohortSha256==run.AppliedCohortSha256,"seed change identified separately from outcome cohort");
+        var differentOutcome=second with{Receipt=second.Receipt with{Result=second.Receipt.Result with{WinningTeam=0}}};
+        var outcomeRun=RankedSkillShadowReplay.Run(policy,seeds,[first,differentOutcome])!;
+        assert(outcomeRun.Applied==2&&outcomeRun.AppliedCohortSha256!=run.AppliedCohortSha256&&
+            outcomeRun.PolicySha256==run.PolicySha256,"changed adjudicated outcome cannot share identical cohort fingerprint");
+        var reverseSeats=second with{Receipt=second.Receipt with{Result=second.Receipt.Result with{Seats=seats.Reverse().ToArray()}}};
+        assert(RankedSkillShadowReplay.Run(policy,seeds,[first,reverseSeats])!.AppliedCohortSha256==run.AppliedCohortSha256,
+            "seat listing order cannot change deterministic applied cohort identity");
+        Console.WriteLine("PASS: S07-W01-T02 shadow policy, seed set and applied calibration cohort fingerprints; synthetic only");
         var bot=Match(t.AddMinutes(9),0,bot:true);var held=Match(t.AddMinutes(12),1,approved:false);
         var guarded=RankedSkillShadowReplay.Run(policy,seeds,[bot,held])!;
         assert(guarded.Applied==0&&guarded.Held==1&&guarded.Excluded==1&&guarded.BrierScore==null&&
