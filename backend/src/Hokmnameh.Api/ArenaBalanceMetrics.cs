@@ -16,14 +16,25 @@ internal sealed record ArenaPowerBalanceReport(
     double? WinRateOnSelection,
     long? ExposedSeatRounds,
     long? ComplaintSeatRounds,
-    double? ComplaintRate);
+    double? ComplaintRate)
+{
+    // A descriptive review state, not an approved balance threshold.
+    public string ReviewState => SelectionRate.HasValue && WinRateOnSelection.HasValue && ComplaintRate.HasValue
+        ? "descriptive-review-ready"
+        : SelectionRate.HasValue || WinRateOnSelection.HasValue || ComplaintRate.HasValue
+            ? "partial-denominators" : "insufficient-denominators";
+}
 
 internal sealed record ArenaBalanceReport(
     string Format,
     string RulesetId,
     string ExperimentRevision,
     int MinimumDenominator,
-    ArenaPowerBalanceReport[] Powers);
+    ArenaPowerBalanceReport[] Powers)
+{
+    public string Interpretation => "consented-completed-seat-rounds-descriptive-not-causal";
+    public string ComplaintDenominator => "all-seats-in-rounds-exposed-to-power";
+}
 
 internal sealed class ArenaBalanceMetrics
 {

@@ -95,6 +95,39 @@ internal static class ArenaPilotScenarios
             if(iteration==2)config["Hokm:Arena:KillSwitch"]="false";
         }
         assert(metrics.Summary("new-revision")!.Powers.All(p=>p.ExposedSeatRounds==null),"fresh revision has no inferred statistics");
+        ReviewAllPowers(assert);
         Console.WriteLine("PASS: Arena pilot queue, private seats, command replay, expiry, kill switch, consented balance and suppression");
+    }
+    private static void ReviewAllPowers(Action<bool,string> assert)
+    {
+        // Independent aggregate arithmetic fixture, not a real session cohort.
+        // Each seat has a synthetic opportunity for every power and selects one.
+        var power=new[]{ArenaActionKind.DelegateTrump,ArenaActionKind.VetoTrump,
+            ArenaActionKind.TransferLead,ArenaActionKind.BreakSuit};
+        var metrics=new ArenaBalanceMetrics();const string revision="synthetic-all-powers-v1";
+        for(int i=0;i<20;i++)
+        {
+            int[] pick=i<10?[0,1,2,3]:i<15?[0,2,3,1]:[1,0,3,2];
+            var seats=Enumerable.Range(0,4).Select(seat=>new ArenaBalanceSeat(
+                power.ToHashSet(),new HashSet<ArenaActionKind>{power[pick[seat]]},seat%2==0)).ToArray();
+            assert(metrics.RecordCompletion(revision,seats),"valid synthetic four-seat completed aggregate");
+        }
+        int[] complaints=[1,4,8,0];int[] wins=[15,5,10,10];
+        for(int i=0;i<4;i++)
+            for(int n=0;n<complaints[i];n++)assert(metrics.RecordComplaint(revision,power[i]),"synthetic exposed seat complaint accepted");
+        var report=metrics.Summary(revision)!;
+        assert(report.Powers.Length==4&&report.Interpretation=="consented-completed-seat-rounds-descriptive-not-causal"&&
+            report.ComplaintDenominator=="all-seats-in-rounds-exposed-to-power","explicit descriptive scope and complaint denominator");
+        for(int i=0;i<4;i++)
+        {
+            var p=report.Powers.Single(x=>x.Power==power[i]);
+            assert(p.EligibleSeatRounds==80&&p.SelectedSeatRounds==20&&p.SelectionRate==0.25&&
+                p.WinningSelections==wins[i]&&p.WinRateOnSelection==wins[i]/20.0&&p.ExposedSeatRounds==80&&
+                p.ComplaintSeatRounds==complaints[i]&&p.ComplaintRate==complaints[i]/80.0&&
+                p.ReviewState=="descriptive-review-ready","per-power exact synthetic choice, win and complaint denominators");
+        }
+        assert(metrics.Summary("unobserved-revision")!.Powers.All(x=>x.ReviewState=="insufficient-denominators"),
+            "unobserved revision cannot be described as balanced");
+        Console.WriteLine("PASS: S14-W03-T03 all four powers synthetic descriptive rates and per-power denominator review");
     }
 }
