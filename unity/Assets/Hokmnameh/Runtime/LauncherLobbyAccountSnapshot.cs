@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using UnityEngine;
 
 namespace Hokmnameh.Unity
@@ -41,6 +42,23 @@ namespace Hokmnameh.Unity
                 _lobbySnapshotClient=null;reader.Stop();
             },Current);
             if(!started){_lobbySnapshotClient=null;reader.Stop();}
+        }
+
+        private void SubmitRoyalFocus(LobbyAccountSample sample,RoyalPlayerCollectionSample collection)
+        {
+            double now=Time.realtimeSinceStartupAsDouble;
+            if(!LobbyVisible||!ReferenceEquals(sample,_lobbySnapshotTracker.Current(now))||
+                sample?.royal?.Valid()!=true||!sample.royal.collections.Contains(collection)||
+                _lobbySnapshotClient!=null||!collection.canSelect||collection.focused)return;
+            string endpoint=_lobbySnapshotEndpoint,account=_lobbySnapshotAccount,bearer=_lobbySnapshotBearer;
+            if(!DevPhoneEndpointGuard.IsLocalDevelopmentUrl(endpoint))return;
+            var reader=new OnlineClient(this,endpoint,_onlineSession);_lobbySnapshotClient=reader;
+            bool Current()=>_lobbySnapshotClient==reader&&LobbyVisible&&_onlineUrl.TrimEnd('/')==endpoint&&
+                _onlineSession.TryRestore(endpoint,out var currentAccount,out var currentBearer,out _)&&currentAccount==account&&currentBearer==bearer;
+            if(!Current()){ClearLobbySnapshot();return;}
+            _lobbySnapshotTracker.Reset();ShowLobbySnapshot(null);
+            void Finished(){if(!Current())return;_lobbySnapshotClient=null;reader.Stop();_lobbySnapshotNext=0;}
+            if(!reader.SelectRoyalFocus(collection,sample.royal.focusVersion,Finished,Current))Finished();
         }
 
         private void ShowLobbySnapshot(LobbyAccountSample sample)

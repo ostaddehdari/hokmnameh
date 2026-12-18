@@ -229,6 +229,38 @@ internal static class RoyalRegistryPostgresSmoke
             assert(rewardLedger.RecordCompletion(player,entry.Definition,entry.Reward)==RoyalCompletionStatus.Proposed,
                 "fixture completion from effective ownership");
         }
+        // Own projection uses the committed immutable definition, effective
+        // pieces and independent entitlement/claim receipts.
+        var ownPlayer=new RoyalPlayerSnapshotStore(cs);
+        var view=ownPlayer.Read(player,DateTimeOffset.UtcNow)!;
+        var peer=ownPlayer.Read(players[2],DateTimeOffset.UtcNow)!;
+        var ownCrown=view.Collections.Single(x=>x.CollectionId==members[0].Id&&x.Revision==members[0].Revision);
+        var peerCrown=peer.Collections.Single(x=>x.CollectionId==members[0].Id&&x.Revision==members[0].Revision);
+        assert(view.FocusVersion==version&&view.Collections.Single(x=>x.Focused).CollectionId==members[^1].Id&&
+            ownCrown.OwnedPieces.SequenceEqual(ownCrown.Pieces)&&ownCrown.Completed&&ownCrown.Entitled&&ownCrown.ClaimStatus=="Entitled"&&
+            peer.FocusVersion==0&&peerCrown.OwnedPieces.Length==0&&!peerCrown.Completed&&peerCrown.ClaimStatus=="Unavailable",
+            "Royal own read snapshot exact focus and effective ownership; teammate has none");
+        var claimEntry=store.Read(members[0])!;
+        var claimId=Guid.NewGuid();
+        assert(rewardLedger.RequestClaim(player,claimEntry.Definition,claimEntry.Reward,claimId)==RoyalClaimStatus.Pending&&
+            ownPlayer.Read(player,DateTimeOffset.UtcNow)!.Collections.Single(x=>x.CollectionId==members[0].Id&&x.Revision==members[0].Revision).ClaimStatus=="Pending",
+            "Royal read exposes committed pending, not optimistic grant");
+        var pending=rewardLedger.ReadPending(200).Single(x=>x.Key.AccountId==player&&x.Key.CollectionId==members[0].Id&&x.Key.CollectionRevision==members[0].Revision);
+        assert(rewardLedger.Deliver(pending,claimEntry.Definition,claimEntry.Reward)==RoyalReconciliationStatus.Settled&&
+            ownPlayer.Read(player,DateTimeOffset.UtcNow)!.Collections.Single(x=>x.CollectionId==members[0].Id&&x.Revision==members[0].Revision).ClaimStatus=="Claimed",
+            "Royal read claimed only after committed inventory settlement");
+        var nextQuarter=quarter.EndsBefore.AddSeconds(1);
+        var archive=ownPlayer.Read(player,nextQuarter)!.Collections.Single(x=>x.CollectionId==seasonalKey.Id&&x.Revision==seasonalKey.Revision);
+        var peerAfter=ownPlayer.Read(players[2],nextQuarter)!.Collections.Single(x=>x.CollectionId==seasonalKey.Id&&x.Revision==seasonalKey.Revision);
+        assert(archive.Access=="ExistingProgressMayContinue"&&archive.OwnedPieces.Length==1&&archive.SeasonId==quarter.Id&&
+            peerAfter.Access=="Unavailable"&&!peerAfter.CanSelect&&ownPlayer.Read(Guid.NewGuid(),DateTimeOffset.UtcNow)==null,
+            "Royal archive policy uses own progress, no assumed access or missing account");
+        var lobby=await new LobbyAccountSnapshotStore(cs,true).ReadAsync(player,DateTimeOffset.UtcNow,CancellationToken.None);
+        var wired=System.Text.Json.JsonSerializer.Serialize(lobby,new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        var clientView=UnityEngine.JsonUtility.FromJson<Hokmnameh.Unity.LobbyAccountSample>(wired);
+        assert(clientView.ValidFor(player)&&clientView.royal.Valid()&&clientView.royal.collections.Any(x=>x.focused&&x.State=="Restored"&&x.Owns(0)),
+            "Royal lobby wire DTO valid and restored count comes from effective server pieces");
+        Console.WriteLine("PASS: Royal own lobby progress, exact Focus, cosmetic receipt, archive and peer isolation from PostgreSQL");
         // S09-W04: actual persisted showcase state on the same synthetic
         // completed collection fixture. Only an opaque alias and chosen artwork.
         var social=new SocialProfileStore(cs);var ct=CancellationToken.None;

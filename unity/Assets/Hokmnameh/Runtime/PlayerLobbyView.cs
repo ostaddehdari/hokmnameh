@@ -12,7 +12,7 @@ namespace Hokmnameh.Unity
     public sealed partial class PlayerLobbyView : MonoBehaviour
     {
         private const string LanguagePreference = "Hokmnameh.Lobby.Persian";
-        private enum LobbyOverlay { None, Dashboard, Legacy, CrownPreview, HallPreview, Rules, LuckyCard, RankedPreview, RoyalRehearsal }
+        private enum LobbyOverlay { None, Dashboard, Legacy, CrownPreview, HallPreview, Rules, LuckyCard, RankedPreview, RoyalRehearsal, RoyalAccount }
         private RectTransform _safe, _home, _academy, _homeFa, _academyFa, _dashboard, _dashboardFa;
         private RectTransform _legacy, _legacyFa, _rules, _rulesFa;
         private RectTransform _crown, _crownFa, _hall, _hallFa, _lucky, _luckyFa;
@@ -119,7 +119,8 @@ namespace Hokmnameh.Unity
                 if (_overlay == LobbyOverlay.RoyalRehearsal) RoyalBack();
                 else
 #endif
-                if (_overlay == LobbyOverlay.CrownPreview || _overlay == LobbyOverlay.HallPreview) BackToLegacy();
+                if (_overlay == LobbyOverlay.RoyalAccount) BackFromRoyalAccount();
+                else if (_overlay == LobbyOverlay.CrownPreview || _overlay == LobbyOverlay.HallPreview) BackToLegacy();
                 else if (_overlay == LobbyOverlay.LuckyCard) BackFromLuckyCard();
                 else if (_overlay == LobbyOverlay.RankedPreview) BackFromRankedPreview();
                 else if (_overlay == LobbyOverlay.Legacy) BackToDashboard();
@@ -157,6 +158,7 @@ namespace Hokmnameh.Unity
                 return;
             }
 #endif
+            if(_overlay==LobbyOverlay.RoyalAccount){Focus(_royalAccountFirst);return;}
             Focus(_overlay == LobbyOverlay.Dashboard ? (_persian ? _dashboardCloseFa : _dashboardClose) :
                 _overlay == LobbyOverlay.Legacy ? (_persian ? _crownEntryFa : _crownEntry) :
                 _overlay == LobbyOverlay.CrownPreview ? (_persian ? _crownPlayFa : _crownPlay) :
@@ -179,6 +181,7 @@ namespace Hokmnameh.Unity
                 case LobbyOverlay.Rules: return _persian ? _rulesFa : _rules;
                 case LobbyOverlay.RankedPreview: return _persian ? _rankedFa : _ranked;
                 case LobbyOverlay.LuckyCard: return _persian ? _luckyFa : _lucky;
+                case LobbyOverlay.RoyalAccount: return _royalAccountRoot;
 #if UNITY_EDITOR
                 case LobbyOverlay.RoyalRehearsal: return _royalRoot;
 #endif
@@ -339,6 +342,7 @@ namespace Hokmnameh.Unity
         private void ShowPage()
         {
             EnsureActiveOverlay();
+            if(_overlay!=LobbyOverlay.RoyalAccount)ClearRoyalAccountPanel();
             if (_overlay != LobbyOverlay.CrownPreview) ResetCrownPreview();
             else DrawCrownPreview();
             _home.gameObject.SetActive(!_persian && !_academyOpen);
@@ -399,6 +403,7 @@ namespace Hokmnameh.Unity
         private void OpenLegacyDetail(bool hall)
         {
             if (_overlay != LobbyOverlay.Legacy) return;
+            if(RoyalAccountData!=null){OpenRoyalAccount(hall);return;}
             _overlay = hall ? LobbyOverlay.HallPreview : LobbyOverlay.CrownPreview;
             ShowPage();
             Focus(hall ? (_persian ? _hallBackFa : _hallBack) : (_persian ? _crownPlayFa : _crownPlay));
@@ -870,6 +875,7 @@ namespace Hokmnameh.Unity
             RenderProfileStrip(_profileParts,false);
             RenderProfileStrip(_profilePartsFa,true);
             RenderLuckyAccountLines();
+            if(_overlay==LobbyOverlay.RoyalAccount)RenderRoyalAccountPanel();
         }
 
         private void RenderLuckyAccountLines()

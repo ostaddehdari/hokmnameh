@@ -15,6 +15,7 @@ namespace Hokmnameh.Unity
         public int cups, missions, level, reputation;
         public long coins, diamonds, leagueVersion, avatarVersion, reputationVersion;
         public LobbyLuckySample lucky;
+        public RoyalPlayerSample royal;
 
         internal bool ValidFor(Guid actor)
         {

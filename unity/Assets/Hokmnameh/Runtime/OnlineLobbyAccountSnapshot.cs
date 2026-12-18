@@ -7,6 +7,24 @@ namespace Hokmnameh.Unity
 {
     public sealed partial class OnlineClient
     {
+        [Serializable] private sealed class RoyalFocusBody
+        {
+            public string collectionId,revision;
+            public long expectedVersion;
+        }
+        internal bool SelectRoyalFocus(RoyalPlayerCollectionSample entry,long version,Action completed,Func<bool> stillCurrent)
+        {
+            if(_stopped||!DevPhoneEndpointGuard.IsLocalDevelopmentUrl(_baseUrl)||entry==null||!entry.Valid()||
+                !entry.canSelect||entry.focused||version<0||!Guid.TryParse(_accountId,out var actor)||actor==Guid.Empty||string.IsNullOrEmpty(_token))return false;
+            string account=_accountId,bearer=_token;
+            bool Current()=>!_stopped&&_accountId==account&&_token==bearer&&stillCurrent();
+            // Server compare-and-swap; both success and stale/error cause a new
+            // read, never optimistic local selection or automatic mutation retry.
+            _runner.StartCoroutine(Request("PUT","/api/v1/royal/focus",JsonUtility.ToJson(new RoyalFocusBody{
+                collectionId=entry.collectionId,revision=entry.revision,expectedVersion=version}),
+                _=>completed(),onFailure:completed,quiet:true,isCurrent:Current));
+            return true;
+        }
         // A lobby visit may read a remembered local test session, but never
         // creates/refreshes an account, writes ledger or joins a queue.
         internal bool ReadLobbyAccountSnapshot(Action<LobbyAccountSample> completed,Func<bool> stillCurrent)
