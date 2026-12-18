@@ -50,6 +50,10 @@ underlying receipts before signing this envelope. A short restore command durati
 The verifier hashes the APK
 locally, verifies both envelope signatures, compares timestamps and thresholds,
 and checks that the four distinct device receipts name the precise artifact.
+All nine evidence receipt digests (build, crash, four devices, security,
+restore and rollback) must be pairwise distinct. An envelope cannot reuse a
+receipt for a different acceptance category, even if correctly signed. This
+checks receipt identity only, not truthfulness or reviewer independence.
 It does not unpack APK signatures or independently verify the underlying test
 receipts. Device aliases exclude serial numbers, accounts and fingerprints.
 Only one signed APK is accepted for the candidate and device cohort.

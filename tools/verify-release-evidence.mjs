@@ -153,6 +153,11 @@ function validateEvidence(evidence, candidate, policy, interval, policyDigest, a
     return time;
   }
 
+  const receiptIdentities = new Set();
+  const claimReceipt = digest => {
+    require(!receiptIdentities.has(digest), 'evidence_receipt_reused');
+    receiptIdentities.add(digest);
+  };
   const android = evidence.android;
   keys(android, ['applicationId', 'unityEditor', 'versionName', 'versionCode', 'targetApi', 'apkSha256',
     'releaseSigningVerified', 'signedAt', 'buildReceiptSha256'], 'android_evidence_schema');
@@ -162,6 +167,7 @@ function validateEvidence(evidence, candidate, policy, interval, policyDigest, a
     integer(android.targetApi, policy.android.minTargetApi, 100) && android.apkSha256 === apkDigest &&
     android.releaseSigningVerified === true && sha256(android.buildReceiptSha256), 'android_evidence_rejected');
   const signed = fresh(android.signedAt, 'android_build_time');
+  claimReceipt(android.buildReceiptSha256);
 
   const crash = evidence.crash;
   keys(crash, ['apkSha256', 'windowStart', 'windowEnd', 'sessions', 'crashedSessions', 'receiptSha256'], 'crash_evidence_schema');
@@ -173,6 +179,7 @@ function validateEvidence(evidence, candidate, policy, interval, policyDigest, a
     integer(crash.crashedSessions, 0, crash.sessions) &&
     crash.crashedSessions * 10000 <= crash.sessions * policy.crash.maxCrashRateBps &&
     sha256(crash.receiptSha256), 'crash_acceptance');
+  claimReceipt(crash.receiptSha256);
 
   require(Array.isArray(evidence.devices) && evidence.devices.length === 4, 'four_devices_required');
   const deviceAliases = new Set();
@@ -189,6 +196,7 @@ function validateEvidence(evidence, candidate, policy, interval, policyDigest, a
     'device_acceptance');
     deviceAliases.add(device.alias);
     deviceReceipts.add(device.receiptSha256);
+    claimReceipt(device.receiptSha256);
   }
 
   const security = evidence.security;
@@ -198,6 +206,7 @@ function validateEvidence(evidence, candidate, policy, interval, policyDigest, a
   require(sha256(security.receiptSha256) &&
     ['permissionIsolation', 'replayResistance', 'rateLimits', 'telemetryReview', 'dependencyReview']
       .every(name => security[name] === true), 'security_acceptance');
+  claimReceipt(security.receiptSha256);
 
   const recovery = evidence.recovery;
   keys(recovery, ['backupSha256', 'restoreReceiptSha256', 'rollbackReceiptSha256', 'encryptedOffHostVerified',
@@ -218,6 +227,8 @@ function validateEvidence(evidence, candidate, policy, interval, policyDigest, a
     restored - failure <= policy.recovery.maxRestoreSeconds * 1000 &&
     typeof recovery.rollbackImageDigest === 'string' && /^sha256:[0-9a-f]{64}$/.test(recovery.rollbackImageDigest),
   'recovery_acceptance');
+  claimReceipt(recovery.restoreReceiptSha256);
+  claimReceipt(recovery.rollbackReceiptSha256);
 
   return { devices: deviceAliases.size, crashSessions: crash.sessions,
     crashRateBps: Math.ceil(crash.crashedSessions * 10000 / crash.sessions),

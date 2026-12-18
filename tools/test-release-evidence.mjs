@@ -73,6 +73,13 @@ try{
   check({...evidence,recovery:{...evidence.recovery,restoredAt:at(-1100),restoreDurationSeconds:40}},'recovery_acceptance');
   check({...evidence,devices:evidence.devices.map((x,i)=>i===0?{...x,receiptSha256:evidence.devices[1].receiptSha256}:x)},'device_acceptance');
   check({...evidence,android:{...evidence.android,signedAt:at(-7300)}},'android_build_time');
+  // Even correctly signed cross-category duplicates must not stand for independent receipts.
+  check({...evidence,crash:{...evidence.crash,receiptSha256:evidence.android.buildReceiptSha256}},'evidence_receipt_reused');
+  check({...evidence,devices:evidence.devices.map((x,i)=>i===0?{...x,receiptSha256:evidence.crash.receiptSha256}:x)},'evidence_receipt_reused');
+  check({...evidence,security:{...evidence.security,receiptSha256:evidence.devices[0].receiptSha256}},'evidence_receipt_reused');
+  check({...evidence,recovery:{...evidence.recovery,restoreReceiptSha256:evidence.security.receiptSha256}},'evidence_receipt_reused');
+  check({...evidence,recovery:{...evidence.recovery,rollbackReceiptSha256:evidence.recovery.restoreReceiptSha256}},'evidence_receipt_reused');
+  console.log('PASS: S12-W03-T03 cross-category receipt identity fence; synthetic only');
   const ambiguousPolicy=Buffer.from(JSON.stringify(policy).replace('"minSessions":100','"minSessions":1,"minSessions":100'));
   writeFileSync(file('policy.json'),ambiguousPolicy);writeFileSync(file('policy.sig'),sign(null,ambiguousPolicy,policyKey.privateKey));
   check({...evidence,policySha256:sha(ambiguousPolicy)},'policy_duplicate_json_key');
