@@ -11,12 +11,6 @@ using Hokmnameh.Unity;
 namespace UnityEngine
 {
     internal static class Time { internal static double realtimeSinceStartupAsDouble; }
-    internal static class JsonUtility
-    {
-        private static readonly JsonSerializerOptions Options=new(){IncludeFields=true};
-        internal static T FromJson<T>(string s)=>JsonSerializer.Deserialize<T>(s,Options);
-        internal static string ToJson(object value)=>JsonSerializer.Serialize(value,Options);
-    }
     internal static class GUI { internal static bool enabled=true; }
     internal static class GUIUtility { internal static string systemCopyBuffer; }
     internal enum EventType { Layout }
