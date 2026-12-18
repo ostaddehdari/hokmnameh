@@ -18,16 +18,23 @@ namespace Hokmnameh.Unity
         private readonly ReactionAuthorityFence _reactionFence = new ReactionAuthorityFence();
         internal long ReactionPanelGeneration => _reactionFence.Generation;
         private bool _reactionOpen, _reactionPending, _reactionUnavailable;
-        private double _reactionRefreshAt, _reactionDeadline;
+        private double _reactionRefreshAt;
+        private readonly ReactionWindowFence _reactionWindow = new ReactionWindowFence();
         private ResultReactionView _reactionView;
 
         internal bool ResultReactionsOpen => ReactionDeliveryEnabled && IsCurrentReactionRoom(_reactionScope) && _reactionOpen;
         internal bool ResultReactionsPending => ResultReactionsOpen && _reactionPending;
         internal bool ResultReactionsUnavailable => ResultReactionsOpen && _reactionUnavailable;
-        internal ResultReactionView ResultReactions =>
-            ResultReactionsOpen && _reactionView != null &&
-            (_reactionView.phase == ResultReactionView.Closed || Time.realtimeSinceStartupAsDouble < _reactionDeadline)
-                ? _reactionView : null;
+        internal ResultReactionView ResultReactions
+        {
+            get
+            {
+                if(!ResultReactionsOpen||_reactionView==null)return null;
+                if(_reactionWindow.Visible(_reactionView.phase,Time.realtimeSinceStartupAsDouble))return _reactionView;
+                if(_reactionWindow.ClockFault){_reactionView=null;_reactionUnavailable=true;}
+                return null;
+            }
+        }
 
         internal void DiscoverResultReactions()
         {
@@ -45,7 +52,8 @@ namespace Hokmnameh.Unity
             _reactionOpen = open;
             _reactionPending = _reactionUnavailable = false;
             _reactionView = null;
-            _reactionRefreshAt = _reactionDeadline = 0;
+            _reactionRefreshAt = 0;
+            _reactionWindow.Reset();
         }
 
         private void InvalidateReactionAuthority()
@@ -54,7 +62,8 @@ namespace Hokmnameh.Unity
             _reactionFence.Invalidate();
             _reactionPending = _reactionUnavailable = false;
             _reactionView = null;
-            _reactionRefreshAt = _reactionDeadline = 0;
+            _reactionRefreshAt = 0;
+            _reactionWindow.Reset();
             // Preserve explicit open intent in this room only. Upon a fresh
             // authoritative snapshot, perform GET; never auto-repeat a write.
         }
@@ -150,18 +159,17 @@ namespace Hokmnameh.Unity
                 ResultReactionView incoming = null;
                 if (method == "GET" && request.responseCode == 200 && request.result == UnityWebRequest.Result.Success)
                     incoming=download.Decode();
-                if (incoming == null || !incoming.IsValidFor(_roomSeat))
+                var now = Time.realtimeSinceStartupAsDouble;
+                if (incoming == null || !incoming.IsValidFor(_roomSeat) || !_reactionWindow.Accept(incoming,sentAt,now))
                 {
                     _reactionView = null;
                     _reactionUnavailable = true;
                     yield break;
                 }
                 _reactionView = incoming;
-                _reactionDeadline = sentAt + incoming.remainingMilliseconds / 1000d;
-                var now = Time.realtimeSinceStartupAsDouble;
                 _reactionRefreshAt = incoming.phase == ResultReactionView.Choosing
-                    ? Math.Max(now + .75d, _reactionDeadline)
-                    : Math.Max(now + .75d, Math.Min(_reactionDeadline, now + 5d));
+                    ? Math.Max(now + .75d, _reactionWindow.Deadline)
+                    : Math.Max(now + .75d, Math.Min(_reactionWindow.Deadline, now + 5d));
             }
         }
     }
