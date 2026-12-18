@@ -895,7 +895,7 @@ namespace Hokmnameh.Unity
             {
                 var labels=lang==0?_metricValues:_metricValuesFa;
                 var values=LobbyAccountPresentation.Metrics(snapshot,lang==1);
-                for(int i=0;i<labels.Length;i++)if(labels[i]!=null)labels[i].text=values[i];
+                for(int i=0;i<labels.Length;i++)if(labels[i]!=null)LegacyPersianFont.Assign(labels[i],_font,values[i]);
             }
             RenderProfileStrip(_profileParts,false);
             RenderProfileStrip(_profilePartsFa,true);
@@ -910,7 +910,7 @@ namespace Hokmnameh.Unity
                 var lines=lang==0?_luckyAccountLines:_luckyAccountLinesFa;
                 if(lines==null)continue;
                 var values=LobbyLuckyPresentation.Lines(_accountSnapshot,lang==1);
-                for(int i=0;i<lines.Length;i++)lines[i].text=values[i];
+                for(int i=0;i<lines.Length;i++)LegacyPersianFont.Assign(lines[i],_font,values[i]);
             }
         }
 
@@ -951,9 +951,9 @@ namespace Hokmnameh.Unity
         {
             if(parts==null)return;
             var sample=_accountSnapshot;
-            parts.Name.text=LobbyAccountPresentation.Nickname(sample);
-            parts.Level.text=LobbyAccountPresentation.Level(sample,persian);
-            parts.Trust.text=LobbyAccountPresentation.Trust(sample,persian);
+            LegacyPersianFont.Assign(parts.Name,_font,LobbyAccountPresentation.Nickname(sample),limit:64);
+            LegacyPersianFont.Assign(parts.Level,_font,LobbyAccountPresentation.Level(sample,persian));
+            LegacyPersianFont.Assign(parts.Trust,_font,LobbyAccountPresentation.Trust(sample,persian));
             int avatar=LobbyAccountPresentation.Avatar(sample);
             parts.Avatar.texture=avatar==0?null:StarterAvatarPreview.Get(avatar);
             parts.Avatar.enabled=avatar>0;parts.AvatarUnknown.enabled=avatar==0;
@@ -1030,7 +1030,7 @@ namespace Hokmnameh.Unity
             return button;
         }
 
-        private void Label(RectTransform node, string value, Color tint, int size, FontStyle style = FontStyle.Normal)
+        private void Label(RectTransform node, string value, Color tint, int size, FontStyle style = FontStyle.Normal,string preferredLogical=null)
         {
             RectInt crop = default;
             Texture2D atlas = null;
@@ -1064,10 +1064,8 @@ namespace Hokmnameh.Unity
                 return;
             }
             var text = node.gameObject.AddComponent<Text>();
-            text.font = _font;
-            text.text = value;
-            text.supportRichText = false;
             text.fontStyle = style;
+            LegacyPersianFont.Assign(text,_font,preferredLogical??value,preferredLogical!=null?value:null);
             text.color = tint;
             text.alignment = TextAnchor.MiddleCenter;
             text.resizeTextForBestFit = true;
