@@ -57,6 +57,42 @@ namespace Hokmnameh.Unity
         internal bool ValidFor(RoyalHallSample sample)=>sample?.Valid()==true&&sample.status=="Available"&&
             puzzleId==sample.puzzleId&&revision==sample.revision&&(status=="Incorrect"||status=="Solved");
     }
+    // Solved is a terminal command receipt, not an entitlement or claim.
+    // Keep that pending-refresh fence across modal navigation and transient
+    // missing snapshots; never carry it across authenticated session scopes.
+    internal sealed class RoyalHallSolvedFence
+    {
+        private Guid _scope;
+        private string _owner,_puzzle,_revision;
+        private bool _sealed;
+        internal void SetScope(Guid scope)
+        {
+            if(scope==_scope)return;
+            _scope=scope;ClearKey();
+        }
+        internal bool IsScope(Guid scope)=>scope!=Guid.Empty&&scope==_scope;
+        private void ClearKey(){_owner=_puzzle=_revision=null;_sealed=false;}
+        private bool Matches(string owner,RoyalHallSample hall)=>_scope!=Guid.Empty&&
+            !string.IsNullOrEmpty(owner)&&_owner==owner&&hall?.Valid()==true&&
+            hall.puzzleId==_puzzle&&hall.revision==_revision;
+        internal void Observe(string owner,RoyalHallSample hall)
+        {
+            if(_scope==Guid.Empty||string.IsNullOrEmpty(owner))return;
+            if(_owner!=owner){ClearKey();_owner=owner;}
+            // Missing/malformed projections cannot reopen a solved attempt.
+            if(hall?.Valid()!=true)return;
+            if(!Matches(owner,hall)){_puzzle=hall.puzzleId;_revision=hall.revision;_sealed=false;}
+            if(hall.status=="Solved")_sealed=true;
+        }
+        internal bool Record(Guid scope,string owner,RoyalHallSample hall,RoyalHallAttemptSample receipt)
+        {
+            if(!IsScope(scope)||!Matches(owner,hall)||
+                receipt?.ValidFor(hall)!=true||receipt.status!="Solved")return false;
+            _sealed=true;return true;
+        }
+        internal bool Pending(string owner,RoyalHallSample hall)=>_sealed&&Matches(owner,hall)&&hall.status=="Available";
+    }
+
     // Native accessibility callbacks can arrive after the old modal was replaced,
     // hidden by a safe-area change, or its button disabled.
     internal static class RoyalPanelInputPolicy
