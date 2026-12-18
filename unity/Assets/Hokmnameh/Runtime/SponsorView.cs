@@ -12,7 +12,7 @@ namespace Hokmnameh.Unity
         internal const string Revision = "sponsor-skin-presentation-v1";
         internal bool ValidFor(Guid expected)
         {
-            if (expected==Guid.Empty || revision!=Revision || !Guid.TryParse(matchId,out var actual) ||
+            if (expected==Guid.Empty || revision!=Revision || !Guid.TryParseExact(matchId,"D",out var actual) ||
                 actual!=expected || slots==null || slots.Length>4) return false;
             var prior=-1;
             foreach(var slot in slots)

@@ -250,7 +250,11 @@ namespace Hokmnameh.Unity
 
             internal CoachReport Decode()
             {
-                try { return JsonUtility.FromJson<CoachReport>(Utf8.GetString(_body, 0, _size)); }
+                try
+                {
+                    var json=Utf8.GetString(_body,0,_size);
+                    return RealtimeEnvelope.TryCoachReportJson(json)?JsonUtility.FromJson<CoachReport>(json):null;
+                }
                 catch (ArgumentException) { return null; }
             }
         }

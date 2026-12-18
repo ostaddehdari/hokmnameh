@@ -251,20 +251,53 @@ namespace Hokmnameh.Unity
             return true;
         }
 
+        // Optional read-only projections must also reject missing fields before
+        // JsonUtility can fabricate defaults (seat/card zero, false, 0.0).
+        private static readonly Dictionary<string,char> SponsorFields=new Dictionary<string,char>(StringComparer.Ordinal)
+        {["revision"]='s',["matchId"]='s',["slots"]='S'};
+        private static readonly Dictionary<string,char> SponsorSlotFields=new Dictionary<string,char>(StringComparer.Ordinal)
+        {["seat"]='i',["skinId"]='s'};
+        internal static bool TrySponsorSkinJson(string text)=>ExactWireObject(text,SponsorFields,2048);
+        private static readonly Dictionary<string,char> CoachFields=new Dictionary<string,char>(StringComparer.Ordinal)
+        {["modelVersion"]='s',["observationVersion"]='s',["status"]='s',["expiresAt"]='s',
+            ["observed"]='i',["inspected"]='i',["summaries"]='D'};
+        private static readonly Dictionary<string,char> CoachWaitingFields=new Dictionary<string,char>(StringComparer.Ordinal)
+        {["modelVersion"]='s',["observationVersion"]='s',["status"]='s',["expiresAt"]='s',
+            ["observed"]='z',["inspected"]='z',["summaries"]='z'};
+        private static readonly Dictionary<string,char> CoachDecisionFields=new Dictionary<string,char>(StringComparer.Ordinal)
+        {["beforeSequence"]='i',["round"]='i',["kind"]='i',["model"]='s',["samples"]='i',
+            ["chosenEstimate"]='d',["bestEstimate"]='d',["chosenLower"]='d',["chosenUpper"]='d'};
+        private static readonly Dictionary<string,char> CoachDecisionOptional=new Dictionary<string,char>(StringComparer.Ordinal)
+        {["quality"]='Q'};
+        private static readonly Dictionary<string,char> CoachQualityFields=new Dictionary<string,char>(StringComparer.Ordinal)
+        {["beforeSequence"]='i',["round"]='i',["kind"]='i',["horizon"]='i',["model"]='s',["samples"]='i',
+            ["options"]='O',["headroom"]='E',["sensitivity"]='v'};
+        private static readonly Dictionary<string,char> CoachQualityOptional=new Dictionary<string,char>(StringComparer.Ordinal)
+        {["coach"]='C'};
+        private static readonly Dictionary<string,char> CoachOptionFields=new Dictionary<string,char>(StringComparer.Ordinal)
+        {["ordinal"]='i',["chosen"]='b',["best"]='b',["winRate"]='E'};
+        private static readonly Dictionary<string,char> CoachEstimateFields=new Dictionary<string,char>(StringComparer.Ordinal)
+        {["estimate"]='d',["lower"]='d',["upper"]='d'};
+        private static readonly Dictionary<string,char> CoachChoiceFields=new Dictionary<string,char>(StringComparer.Ordinal)
+        {["selectedValue"]='i',["modelBestValue"]='i',["tip"]='i'};
+        internal static bool TryCoachReportJson(string text)=>
+            ExactWireObject(text,CoachFields,40960)||ExactWireObject(text,CoachWaitingFields,40960);
+
         private static readonly Dictionary<string,char> LanPacketFields = new Dictionary<string,char>(StringComparer.Ordinal)
         { ["type"]='s',["seat"]='i',["card"]='i',["suit"]='i',["cutIndex"]='i',["cutSeat"]='i',
             ["round"]='i',["commitment"]='s',["version"]='i',["replacementMask"]='i',["state"]='s',["message"]='s' };
         internal static bool TryLanPacketJson(string text) => ExactWireObject(text,LanPacketFields);
         internal static bool TryPrivateGameJson(string text) => ExactWireObject(text,GameFields);
-        private static bool ExactWireObject(string text,Dictionary<string,char> fields)
+        private static bool ExactWireObject(string text,Dictionary<string,char> fields,int limit=LanSecureChannel.MaxPayload)
         {
-            if(string.IsNullOrEmpty(text)||text.Length>LanSecureChannel.MaxPayload)return false;
+            if(string.IsNullOrEmpty(text)||text.Length>limit)return false;
             int i=0;White(text,ref i);
             if(!RequiredObject(text,ref i,fields,1,true))return false;
             White(text,ref i);return i==text.Length;
         }
 
-        private static bool RequiredObject(string text,ref int i,Dictionary<string,char> required,int depth,bool exact=false)
+        private static bool RequiredObject(string text,ref int i,Dictionary<string,char> required,int depth,bool exact=false,
+            Dictionary<string,char>? optional=null)
         {
             if(depth>64||!Take(text,ref i,'{'))return false;
             var keys=new HashSet<string>(StringComparer.Ordinal);
@@ -278,6 +311,8 @@ namespace Hokmnameh.Unity
                 White(text,ref i);
                 if(required.TryGetValue(key,out var type))
                 { if(!TypedValue(text,ref i,type,depth+1))return false; }
+                else if(optional!=null&&optional.TryGetValue(key,out var optionalType))
+                { if(!TypedValue(text,ref i,optionalType,depth+1))return false; }
                 else if(exact||!SkipValue(text,ref i,depth+1))return false;
                 White(text,ref i);
                 if(Take(text,ref i,'}'))break;
@@ -296,7 +331,33 @@ namespace Hokmnameh.Unity
             if(type=='n')return first=='n'?Literal(text,ref i,"null"):Quoted(text,ref i,out _,out _);
             if(type=='b')return first=='t'?Literal(text,ref i,"true"):Literal(text,ref i,"false");
             if(type=='a')return first=='['&&SkipValue(text,ref i,depth);
+            if(type=='d')return Number(text,ref i);
+            if(type=='z')return Literal(text,ref i,"null");
+            if(type=='v')return SkipValue(text,ref i,depth);
+            if(type=='S')return ObjectArray(text,ref i,SponsorSlotFields,4,depth);
+            if(type=='D')return ObjectArray(text,ref i,CoachDecisionFields,8,depth,CoachDecisionOptional);
+            if(type=='O')return ObjectArray(text,ref i,CoachOptionFields,13,depth);
+            if(type=='E')return RequiredObject(text,ref i,CoachEstimateFields,depth,true);
+            if(type=='Q')return RequiredObject(text,ref i,CoachQualityFields,depth,true,CoachQualityOptional);
+            if(type=='C')return RequiredObject(text,ref i,CoachChoiceFields,depth,true);
             return false;
+        }
+
+        private static bool ObjectArray(string text,ref int i,Dictionary<string,char> fields,int limit,int depth,
+            Dictionary<string,char>? optional=null)
+        {
+            if(depth>64||!Take(text,ref i,'['))return false;
+            White(text,ref i);
+            if(Take(text,ref i,']'))return true;
+            int count=0;
+            while(true)
+            {
+                White(text,ref i);
+                if(++count>limit||!RequiredObject(text,ref i,fields,depth+1,true,optional))return false;
+                White(text,ref i);
+                if(Take(text,ref i,']'))return true;
+                if(!Take(text,ref i,','))return false;
+            }
         }
 
         private static bool ReadInteger(string text,ref int i,out long value)
