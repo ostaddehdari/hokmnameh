@@ -102,7 +102,8 @@ namespace Hokmnameh.Unity
                 if(CanEdit())
                     for(int i=0;i<hall.symbols.Length;i++)
                     {
-                        string symbol=hall.symbols[i];float left=.08f+RoyalPanelInputPolicy.VisualColumn(i,_persian)*.28f;
+                        string symbol=hall.symbols[i];// Card itself mirrors the logical coordinate in Persian.
+                        float left=.08f+i*.28f;
                         bool available=Array.IndexOf(chosen,symbol)<0;
                         var b=Act(symbol,left,.73f,left+.265f,.805f,()=>Add(symbol),available);
                         if(available)b.gameObject.AddComponent<RoyalHallSymbolDrag>().Bind(drop,pane,()=>Add(symbol));

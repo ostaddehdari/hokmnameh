@@ -18,6 +18,8 @@ namespace Hokmnameh.Unity
         {
             if(!isActiveAndEnabled||_target==null||!_target.gameObject.activeInHierarchy||_layer==null||
                 _append==null||e==null||!_fence.Begin(e.pointerId,e.button==PointerEventData.InputButton.Left))return;
+            // Unity's Button and drag handler share a GameObject; do not also fire the tap on drop.
+            e.eligibleForClick=false;
             _ghost=new GameObject("Symbol drag preview",typeof(RectTransform),typeof(Image),typeof(CanvasGroup)).GetComponent<RectTransform>();
             _ghost.SetParent(_layer,false);_ghost.SetAsLastSibling();
             _ghost.sizeDelta=((RectTransform)transform).rect.size;
