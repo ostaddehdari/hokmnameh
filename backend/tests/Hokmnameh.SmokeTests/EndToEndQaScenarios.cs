@@ -23,6 +23,7 @@ internal static class EndToEndQaScenarios
         Console.WriteLine("S13-W01 practice control, economy, season and reactions");
         LocalizedLayout();
         DeviceCapturePolicy();
+        InstalledArtifactPolicy();
         CandidateBindingPolicy();
         Console.WriteLine("S13-W01 Persian/English HUD layout contract");
     }
@@ -405,6 +406,29 @@ internal static class EndToEndQaScenarios
             "actual build must match custom signing configuration");
         Console.WriteLine("PASS: S13-W02-T01/T02 candidate profile rejects debug signing, wrong key configuration and production non-AAB or diagnostics; synthetic policy only");
         Console.WriteLine("PASS: S13-W02-T01 shared Android candidate binding rejects mixed channels, ambiguous endpoint, stale candidate; no real endpoint or build");
+    }
+
+    private static void InstalledArtifactPolicy()
+    {
+        var folder=Path.Combine(Path.GetTempPath(),"hokm-s13-hash-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            string path=Path.Combine(folder,"fixture.apk");
+            byte[] bytes=System.Text.Encoding.UTF8.GetBytes("synthetic opaque APK hash fixture; not a package");
+            string expected=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+            File.WriteAllBytes(path,bytes);
+            Check(QaInstalledArtifact.Matches(path,expected),"exact opaque artifact SHA matches");
+            Check(!QaInstalledArtifact.Matches(path,new string('0',64)),"different expected APK fails");
+            Check(!QaInstalledArtifact.Matches(path,expected.ToUpperInvariant()),"noncanonical expected SHA fails");
+            Check(!QaInstalledArtifact.Matches(Path.Combine(folder,"missing.apk"),expected),"missing artifact fails");
+            File.Copy(path,Path.Combine(folder,"fixture.obb"));
+            Check(!QaInstalledArtifact.Matches(Path.Combine(folder,"fixture.obb"),expected),"non-APK path fails closed");
+            File.WriteAllText(path,"changed bytes");
+            Check(!QaInstalledArtifact.Matches(path,expected),"changed installed file fails");
+            Console.WriteLine("PASS: S13-W01-T03 standalone installed artifact digest comparison; opaque local fixture only");
+        }
+        finally { Directory.Delete(folder,true); } // Only this isolated fixture directory.
     }
 
     private static void DeviceCapturePolicy()

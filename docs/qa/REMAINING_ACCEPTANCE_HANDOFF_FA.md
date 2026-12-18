@@ -62,14 +62,14 @@ calibration یا مجوز تجاری استفاده نشود.
 | Task | گام واقعی باقی‌مانده |
 |---|---|
 | S12-W03-T03 (تعریف تکمیل؛ اجرای واقعی در S13) | شرط crash/version/security، چهار دستگاه و بازیابی/rollback در [دروازهٔ مستقل](S12_RELEASE_EVIDENCE.md) تعریف شده است؛ برای توزیع AAB، اتصال امضاشده به APK واقعی مشتق‌شده نیز اجباری است. پذیرش واقعی و تصویب انتشار در S13-W01/W02 باقی می‌ماند. |
-| S12-W04-T03 | مرجع مستقل preallocation و custody، ثبت حادثه و selective abort، بازبینی محدودیت اثبات commitment؛ رسید آزمایشی جایگزین تخصیص مستقل نیست. |
+| S12-W04-T03 (تعریف تکمیل؛ اجرای مستقل در پذیرش انتشار) | مدل تهدید، ثبت حادثه، selective abort و حدود اثبات commitment تعریف و با PostgreSQL ایزوله آزموده شده است. مرجع مستقل preallocation/custody و ممیزی عملیاتی هنوز لازم است؛ رسید آزمایشی جایگزین تخصیص مستقل نیست. |
 | S12-W04-T04 | چهار FPS متفاوت، Skip و بازسازی همان Deck/Turn/Hand State از روی authority. |
 | S12-W06-T02 | دادهٔ adjudication واقعی و thresholds مصوب بردزنی/forfeit/ربات جانشین؛ مشارکت انسانی و عدم پاداش نامعتبر. |
 | S13-W01-T01 | اجرای online، LAN، bot replacement/reclaim، پایان بازی و فصل با مجوز governance؛ از نتیجهٔ جلسهٔ ۱ و رسیدهای رسمی استفاده کنید. |
-| S13-W01-T03 | چهار دستگاه، 30/60 FPS واقعی، باتری Discharging، تغییر شبکه، فارسی/انگلیسی و pause/resume. QA overlay و verifier فقط شکل/ارتباط شواهد را می‌سنجند؛ دستگاه و بازبین مستقل لازم‌اند. |
+| S13-W01-T03 | چهار دستگاه، 30/60 FPS واقعی، باتری Discharging، تغییر شبکه، فارسی/انگلیسی و pause/resume. QA overlay v2 تطبیق هش APK مستقل نصب‌شده را پیش از ثبت می‌خواهد؛ دستگاه، بررسی نصب و بازبین مستقل لازم‌اند. |
 | S13-W02-T01 | staging از production جدا، بررسی binding و Build Profile، ساخت خروجی واقعی APK آزمایشی/AAB مورد انتشار و تأیید نسخهٔ نصب‌شده. |
 | S13-W02-T02 | Keystore مالک بیرون Git، بازیابی امن، certificate واقعی و رضایت/انصراف privacy در همان کاندید. |
-| S13-W02-T03 | نهایی‌کردن [Release Notes](S13_CLOSED_BETA_RELEASE_NOTES.md) بر پایهٔ artifact دقیق و تصویب مستقل. شمار رسمی کنترل شود؛ انتشار خودسرانه ممنوع. |
+| S13-W02-T03 | نهایی‌کردن [Release Notes](S13_CLOSED_BETA_RELEASE_NOTES.md) بر پایهٔ artifact دقیق و تصویب مستقل، از جمله شواهد مرجع مستقل ممیزی E-04. شمار رسمی کنترل شود؛ انتشار خودسرانه ممنوع. |
 
 مسیر فنی [Android preflight](../stages/S13_W02_RELEASE_PREFLIGHT.md) و روش
 [ثبت دستگاه](../planning/S13_W01_RECONNECT_AND_CAPTURE_EVIDENCE.md) را اجرا کنید.

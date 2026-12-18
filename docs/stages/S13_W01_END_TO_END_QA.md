@@ -27,7 +27,14 @@ dotnet run --project backend/tests/Hokmnameh.SmokeTests -- --s13-qa
    component is opt-in and excluded from ordinary retail compilation. Editor
    captures are available for rehearsal and are rejected by the device verifier.
 2. Use the same candidate commit, installed-artifact SHA-256 and Unity version
-   on four physical devices. Select a distinct `device-a` through `device-d`
+   on four physical devices. For v2 captures, independently inspect installation
+   and confirm a standalone, single QA APK (not split packages or an OBB). Enter
+   its digest and select **Verify installed APK**. The QA overlay reads and hashes
+   the platform-provided Android `Application.dataPath` APK outside measured
+   windows. If the path is not a readable standalone APK or the digest differs,
+   stop that capture rather than substituting a manual assertion. Editor captures
+   remain rehearsal-only. The device verifier requires the Android match flag;
+   v1 manual-hash captures are historical, not current cohort evidence. Select a distinct `device-a` through `device-d`
    alias per device. Do not use a device serial, model string, phone, account,
    IP address, or LAN invitation as an identifier.
 3. Measure both 30 and 60 FPS targets with the device unplugged and in the
@@ -55,8 +62,12 @@ node tools/verify-s13-device-cohort.mjs "$CANDIDATE_SHA" /secure/qa/hokmnameh.ap
 ```
 
 `CAPTURE_SHAPE_VALID` binds four bounded observations to the same APK hash
-and source candidate. It does not verify the app signature, physical
-identity, or actual installation. An independent reviewer checks provenance
+and source candidate. It does not independently verify the app signature, split-package status,
+physical identity, actual installation or the truth of the runtime match flag.
+Future capture timestamps are rejected; freshness and performance thresholds
+remain under independent review. A development QA APK is not the distribution
+AAB-derived candidate; a development capture may supplement review, but cannot
+substitute for actual release-candidate evidence. An independent reviewer checks provenance
 and performance/battery criteria and separately verifies installation, LAN,
 online play, reconnect and resume. Their reviewed receipt may contribute to
 the [S12 signed release evidence](../qa/S12_RELEASE_EVIDENCE.md). The
