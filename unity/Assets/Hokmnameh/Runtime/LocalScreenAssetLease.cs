@@ -5,6 +5,17 @@ using System.Runtime.CompilerServices;
 
 namespace Hokmnameh.Unity
 {
+    internal static class LocalAssetKeyPolicy
+    {
+        internal static bool Valid(string key)
+        {
+            if(string.IsNullOrEmpty(key)||key.Length>80||!key.StartsWith("hokm.local.",StringComparison.Ordinal)||
+                key.EndsWith(".",StringComparison.Ordinal)||key.Contains(".."))return false;
+            foreach(char c in key)if(!(c>='a'&&c<='z'||c>='0'&&c<='9'||c=='-'||c=='.'))return false;
+            return true;
+        }
+    }
+
     // Each provider acquisition transfers a distinct one-shot handle object.
     // Weak keys retain the transfer fence without retaining abandoned assets.
     internal static class LocalScreenAssetHandleOwnership
@@ -44,15 +55,8 @@ namespace Hokmnameh.Unity
             if(reviewedLocalKeys==null)throw new ArgumentNullException(nameof(reviewedLocalKeys));
             foreach(string key in reviewedLocalKeys)
             {
-                if(!ValidKey(key)||!_allowed.Add(key))throw new ArgumentException("Local asset allowlist");
+                if(!LocalAssetKeyPolicy.Valid(key)||!_allowed.Add(key))throw new ArgumentException("Local asset allowlist");
             }
-        }
-        private static bool ValidKey(string key)
-        {
-            if(string.IsNullOrEmpty(key)||key.Length>80||!key.StartsWith("hokm.local.",StringComparison.Ordinal)||
-                key.EndsWith(".",StringComparison.Ordinal)||key.Contains(".."))return false;
-            foreach(char c in key)if(!(c>='a'&&c<='z'||c>='0'&&c<='9'||c=='-'||c=='.'))return false;
-            return true;
         }
         internal Ticket Begin(string key)
         {

@@ -37,6 +37,7 @@
     <Compile Include="../../src/Hokmnameh.Api/DecisionReportEndpoints.cs" Link="Api/DecisionReportEndpoints.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/ProfileHudLayout.cs" Link="Ui/ProfileHudLayout.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LocalScreenAssetLease.cs" Link="Ui/LocalScreenAssetLease.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LocalBundleGraphPolicy.cs" Link="Ui/LocalBundleGraphPolicy.cs" />
     <EmbeddedResource Include="../../../unity/Assets/Hokmnameh/Resources/Hokmnameh/HokmnamehLobbySans.ttf" LogicalName="Hokmnameh.Ui.LobbyFont" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LegacyPersianVisual.cs" Link="Ui/LegacyPersianVisual.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/ProfileHudText.cs" Link="Ui/ProfileHudText.cs" />

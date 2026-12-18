@@ -11,8 +11,54 @@ internal static class PresentationAssetSmoke
         public Action? OnRelease;
         public void Dispose(){Releases++;OnRelease?.Invoke();}
     }
+    private static void BundleGraph(Action<bool,string> assert)
+    {
+        const string key="hokm.local.royal.preview",asset="Assets/Hokmnameh/Art/fixture.png";
+        const string root="/fixture/StreamingAssets/aa",apk="jar:file:///data/app/~~fixture==/base.apk!/assets/aa";
+        var approved=new[]{"Android/portrait.bundle","Android/shared.bundle","Android/material.bundle"};
+        LocalBundleLocation[] Graph(string prefix)=>new[]{
+            new LocalBundleLocation(key,asset,LocalBundleGraphPolicy.AssetProvider,new[]{1,3}),
+            new LocalBundleLocation("ignored",prefix+"/"+approved[0],LocalBundleGraphPolicy.BundleProvider,new[]{2}),
+            new LocalBundleLocation("ignored",prefix+"/"+approved[1],LocalBundleGraphPolicy.BundleProvider,Array.Empty<int>()),
+            new LocalBundleLocation("ignored",prefix+"/"+approved[2],LocalBundleGraphPolicy.BundleProvider,new[]{2})};
+        bool Check(string path,LocalBundleLocation[] nodes,string[]? allowed=null,string expected=asset)=>
+            LocalBundleGraphPolicy.Valid(path,key,expected,allowed??approved,nodes);
+        foreach(string path in new[]{root,apk,"C:/Build Folder/StreamingAssets/aa","file:///C:/Build/StreamingAssets/aa"})
+            assert(Check(path,Graph(path)),"exact trusted local roots and shared transitive dependency shape");
+        foreach(string path in new[]{"https://host/StreamingAssets/aa","file://host/StreamingAssets/aa",
+            "//host/StreamingAssets/aa","/fixture/../StreamingAssets/aa","jar:file:///data/app/base.apk!/assets/aa?query",
+            "jar:file://host/base.apk!/assets/aa","/fixture/%2e%2e/StreamingAssets/aa"})
+            assert(!Check(path,Graph(path)),"remote or ambiguous root blocked");
+        foreach(string id in new[]{"https://host/a.bundle",root+"-evil/"+approved[0],
+            root+"/../portrait.bundle",root+"/Android/%2e%2e/portrait.bundle",root+"/"+approved[0]+"?x",
+            root+"/Android/Portrait.bundle",root+"/"+approved[1]})
+        {
+            var graph=Graph(root);graph[1]=new("ignored",id,LocalBundleGraphPolicy.BundleProvider,new[]{2});
+            assert(!Check(root,graph),"exact transitive path and distinct identity required");
+        }
+        var remote=Graph(root);remote[2]=new("ignored","https://host/shared.bundle",LocalBundleGraphPolicy.BundleProvider,Array.Empty<int>());
+        assert(!Check(root,remote),"deep descendant cannot download");
+        var custom=Graph(root);custom[2]=new("ignored",root+"/"+approved[1],"CustomProvider",Array.Empty<int>());
+        assert(!Check(root,custom),"unexpected provider identifier blocked");
+        var cycle=Graph(root);cycle[2]=new("ignored",root+"/"+approved[1],LocalBundleGraphPolicy.BundleProvider,new[]{1});
+        assert(!Check(root,cycle),"transitive cycle blocked");
+        var orphan=Graph(root);orphan[0]=new(key,asset,LocalBundleGraphPolicy.AssetProvider,new[]{1});
+        assert(!Check(root,orphan),"unreachable bundle blocked");
+        foreach(int[] edges in new[]{new[]{1,1,3},new[]{99},new[]{0},Array.Empty<int>()})
+        {
+            var graph=Graph(root);graph[0]=new(key,asset,LocalBundleGraphPolicy.AssetProvider,edges);
+            assert(!Check(root,graph),"invalid root edge/duplicate blocked");
+        }
+        var wrongAsset=Graph(root);wrongAsset[0]=new(key,"Assets/Hokmnameh/Art/other.png",LocalBundleGraphPolicy.AssetProvider,new[]{1,3});
+        assert(!Check(root,wrongAsset)&&!Check(root,Graph(root),new[]{approved[0],approved[0],approved[2]}),
+            "exact reviewed asset and unique complete bundle set");
+        var supplied=new[]{1,3};var frozen=Graph(root);frozen[0]=new(key,asset,LocalBundleGraphPolicy.AssetProvider,supplied);
+        supplied[0]=99;assert(Check(root,frozen),"location edge snapshot detached from provider array mutation");
+        Console.WriteLine("PASS: S06-W01-T01 exact local bundle path, full dependency graph and provider identifier fences; synthetic only");
+    }
     internal static void Run(Action<bool,string> assert)
     {
+        BundleGraph(assert);
         const string key="hokm.local.royal.preview";
         var lease=new LocalScreenAssetLease<string>(new[]{key});
         var old=lease.Begin(key);var oldHandle=new Handle();
