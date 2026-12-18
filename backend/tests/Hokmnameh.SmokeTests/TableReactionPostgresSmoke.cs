@@ -44,6 +44,23 @@ internal static class TableReactionPostgresSmoke
         assert(before is {Phase:TableReactionPhase.Choosing,CanChoose:true,OwnChoice:null}&&before.Items.Count==0&&
             before.RemainingMilliseconds is >0 and <=30000&&own is {OwnChoice:"gg",CanChoose:false}&&own.Items.Count==0,
             "before deadline no other choices, count, ordering or click-time payload");
+        // Hold the exact shared rows used by peer mutations. The private
+        // pre-release projection must not queue behind either lock.
+        using(var lockTx=db.BeginTransaction())
+        {
+            using(var matchLock=new NpgsqlCommand("SELECT id FROM recorded_matches WHERE id=@m FOR UPDATE",db,lockTx))
+            { matchLock.Parameters.AddWithValue("m",choosing);matchLock.ExecuteScalar(); }
+            using(var windowLock=new NpgsqlCommand("SELECT match_id FROM table_reaction_windows_v1 WHERE match_id=@m FOR UPDATE",db,lockTx))
+            { windowLock.Parameters.AddWithValue("m",choosing);windowLock.ExecuteScalar(); }
+            var reads=Task.WhenAll(Task.Run(()=>delivery.Read(choosing,accounts[0])),
+                Task.Run(()=>delivery.Read(choosing,accounts[2])));
+            bool independent=await Task.WhenAny(reads,Task.Delay(TimeSpan.FromSeconds(3)))==reads;
+            lockTx.Rollback();
+            var views=await reads;
+            assert(independent&&views[0] is {Phase:TableReactionPhase.Choosing,OwnChoice:"gg"}&&
+                views[1] is {Phase:TableReactionPhase.Choosing,OwnChoice:null}&&views.All(v=>v!.Items.Count==0),
+                "multiple participant reads do not wait for peer match/window locks or expose peer choices");
+        }
         assert(delivery.Report(choosing,accounts[2],0,"suspected-signaling")==TableReactionResult.Closed,
             "no reporting or exposure during choice phase");
         // Released fixture choices are DB snapshots, not actual choices submitted late.

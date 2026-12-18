@@ -190,7 +190,13 @@ internal sealed class TableReactionDelivery(string connectionString, TableReacti
     // released batch has at most four entries in canonical seat order.
     internal TableReactionView? Read(Guid matchId, Guid authenticatedAccount)
     {
-        using var c = Open(); using var tx = c.BeginTransaction();
+        if (!policy.Valid || matchId == Guid.Empty || authenticatedAccount == Guid.Empty) return null;
+        using var c = Open();
+        // Do not contend on shared match/window locks while choices are hidden.
+        // One MVCC statement observes only the caller's own authorized state.
+        // Once released, the existing locked path records authorized exposure.
+        if (ReadChoosing(c, matchId, authenticatedAccount) is { } choosing) return choosing;
+        using var tx = c.BeginTransaction();
         var w = Context(c, tx, matchId, authenticatedAccount);
         if (w == null) return null;
         if (w.Phase == TableReactionPhase.Closed)
@@ -232,6 +238,41 @@ internal sealed class TableReactionDelivery(string connectionString, TableReacti
         return new(TableReactionCatalog.View.Revision, w.Phase, w.Seat,
             w.MaySend && own == null && w.Phase == TableReactionPhase.Choosing,
             remaining, own, muted, items.AsReadOnly(), reported);
+    }
+
+    private TableReactionView? ReadChoosing(NpgsqlConnection c, Guid matchId, Guid account)
+    {
+        using var query = new NpgsqlCommand("""
+            SELECT s.seat,s.may_send,w.release_at,statement_timestamp(),
+              (SELECT ch.preset_id FROM table_reaction_choices_v1 ch
+               WHERE ch.match_id=w.match_id AND ch.sender_seat=s.seat),
+              ARRAY(SELECT m.muted_seat FROM table_reaction_mutes_v1 m
+               WHERE m.match_id=w.match_id AND m.viewer_seat=s.seat ORDER BY m.muted_seat)
+            FROM table_reaction_windows_v1 w
+            JOIN recorded_matches r ON r.id=w.match_id AND r.audit_sequence=w.terminal_sequence AND r.game_mode='free'
+            JOIN table_reaction_seats_v1 s ON s.match_id=w.match_id AND s.account_id=@account
+            JOIN match_participants p ON p.match_id=s.match_id AND p.seat=s.seat AND p.account_id=s.account_id
+            JOIN accounts a ON a.id=s.account_id AND a.status='active'
+            WHERE w.match_id=@match AND w.policy_revision=@policy
+              AND w.release_at=w.terminal_at+(@choose * interval '1 second')
+              AND w.expires_at=w.release_at+(@read * interval '1 second')
+              AND statement_timestamp()>=w.terminal_at AND statement_timestamp()<w.release_at
+            """, c);
+        query.Parameters.AddWithValue("account",account);
+        query.Parameters.AddWithValue("match",matchId);
+        query.Parameters.AddWithValue("policy",policy.Revision);
+        query.Parameters.AddWithValue("choose",policy.ChooseSeconds);
+        query.Parameters.AddWithValue("read",policy.ReadSeconds);
+        using var row=query.ExecuteReader();
+        if(!row.Read())return null;
+        int seat=row.GetInt16(0);bool maySend=row.GetBoolean(1);
+        var release=row.GetFieldValue<DateTimeOffset>(2);var now=row.GetFieldValue<DateTimeOffset>(3);
+        string? own=row.IsDBNull(4)?null:row.GetString(4);
+        if(own!=null&&TableReactionCatalog.Find(own)==null)return null;
+        var muted=row.GetFieldValue<short[]>(5).Select(x=>(int)x).ToArray();
+        if(row.Read())return null;
+        return new(TableReactionCatalog.View.Revision, TableReactionPhase.Choosing, seat,
+            maySend&&own==null, (int)Math.Ceiling((release-now).TotalMilliseconds),own,muted,[],[]);
     }
 
     // One immutable report per previously exposed other-seat receipt, no
