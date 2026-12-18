@@ -414,7 +414,7 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
     {
         using var guard = new NpgsqlCommand("""
             SELECT audit_sequence FROM recorded_matches
-            WHERE id=@id AND game_mode=@mode AND ruleset_version=@ruleset FOR UPDATE
+            WHERE id=@id AND game_mode=@mode AND ruleset_version=@ruleset AND (game_mode<>'ranked' OR ended_at IS NULL) FOR UPDATE
             """, c, tx);
         guard.Parameters.AddWithValue("id", roomId);
         guard.Parameters.AddWithValue("mode", _mode);
@@ -820,6 +820,12 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
         var bundle = LoadReplay(c, tx, matchId);
         try { tx.Commit(); return bundle; }
         catch { bundle.Dispose(); throw; }
+    }
+
+    internal ReplayBundleV1 LoadRankedTerminalReplay(NpgsqlConnection c,NpgsqlTransaction tx,Guid matchId)
+    {
+        if(!IsRankedWorker)throw new GameRuleException("Ranked terminal worker required");
+        return LoadReplay(c,tx,matchId);
     }
 
     private ReplayBundleV1 LoadReplay(NpgsqlConnection c, NpgsqlTransaction tx, Guid matchId)

@@ -39,7 +39,7 @@ internal sealed class PostgresMatchSoftCoinBudget(string connectionString)
             authorizedAmount<=0||authorizedDailyLimit<=0||qualified.AdjudicatedAt.Ticks%10!=0)
             return new(MatchSoftCoinDecision.Conflict);
         var day=DateOnly.FromDateTime(qualified.AdjudicatedAt.UtcDateTime);
-        if(!await MatchVerified(c,tx,evidence.Result,ct)) return new(MatchSoftCoinDecision.Conflict);
+        if(!RankedTerminalProducer.MatchesResult(c,tx,evidence.Result,bot:evidence.BotEverControlledSeat)||!await MatchVerified(c,tx,evidence.Result,ct)) return new(MatchSoftCoinDecision.Conflict);
         if(!coordinated)
         {
             await using var settled=new NpgsqlCommand("SELECT EXISTS(SELECT 1 FROM ranked_settlement_batches_v1 WHERE match_id=@match)",c,tx);

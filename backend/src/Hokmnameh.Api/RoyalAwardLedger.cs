@@ -345,6 +345,7 @@ internal sealed class RoyalAwardLedger(string connectionString)
 
     internal static bool MatchesRecordedRoster(NpgsqlConnection c, NpgsqlTransaction tx, RoyalAdjudicatedMatch result)
     {
+        if(!RankedTerminalProducer.MatchesResult(c,tx,result))return false;
         using (var match = Command(c, tx, """
             SELECT EXISTS (SELECT 1 FROM recorded_matches
                 WHERE id=@match AND game_mode='ranked' AND started_at=@started

@@ -45,9 +45,17 @@ internal sealed class RoyalParticipationStore(string cs,IRoyalParticipationAutho
     internal async Task<RoyalPublicationDecision> RecordAsync(RoyalParticipationProof p,CancellationToken ct=default)
     {
         if(!Valid(p)||!await authority.VerifyProofAsync(p,ct))return RoyalPublicationDecision.Conflict;
+        await using var c=new NpgsqlConnection(cs);await c.OpenAsync(ct);await using var tx=await c.BeginTransactionAsync(ct);
+        var decision=await RecordVerifiedInTransactionAsync(c,tx,p,ct);
+        if(decision==RoyalPublicationDecision.InsertRevision)await tx.CommitAsync(ct);
+        return decision;
+    }
+    // Only the trusted replay producer, after verified terminal provenance and explicit final approval, may call this adapter.
+    internal static async Task<RoyalPublicationDecision> RecordVerifiedInTransactionAsync(NpgsqlConnection c,NpgsqlTransaction tx,RoyalParticipationProof p,CancellationToken ct)
+    {
+        if(!Valid(p))return RoyalPublicationDecision.Conflict;
         p=p with{Seats=p.Seats.OrderBy(x=>x.AccountId).ToArray()};
         string json=JsonSerializer.Serialize(p);var hash=SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(json));
-        await using var c=new NpgsqlConnection(cs);await c.OpenAsync(ct);await using var tx=await c.BeginTransactionAsync(ct);
         await using(var guard=new NpgsqlCommand("""
             SELECT m.id FROM recorded_matches m JOIN royal_participation_policies_v1 v ON v.version=@policy AND v.approved_at<=m.started_at
             WHERE m.id=@m AND m.game_mode='ranked' AND m.ended_at IS NOT NULL AND m.audit_sequence=@seq AND m.audit_checksum=@checksum
@@ -69,7 +77,7 @@ internal sealed class RoyalParticipationStore(string cs,IRoyalParticipationAutho
             add.Parameters.AddWithValue("m",p.MatchId);add.Parameters.AddWithValue("r",p.ResultId);add.Parameters.AddWithValue("e",p.EvidenceId);
             add.Parameters.AddWithValue("v",p.PolicyVersion);add.Parameters.AddWithValue("seq",p.AuditSequence);
             add.Parameters.AddWithValue("checksum",p.AuditChecksum);add.Parameters.Add("body",NpgsqlDbType.Jsonb).Value=json;add.Parameters.AddWithValue("hash",hash);
-            if(await add.ExecuteNonQueryAsync(ct)==1){await tx.CommitAsync(ct);return RoyalPublicationDecision.InsertRevision;}
+            if(await add.ExecuteNonQueryAsync(ct)==1)return RoyalPublicationDecision.InsertRevision;
         }
         await using var prior=new NpgsqlCommand("SELECT body_sha256 FROM royal_participation_receipts_v1 WHERE match_id=@m",c,tx);
         prior.Parameters.AddWithValue("m",p.MatchId);
