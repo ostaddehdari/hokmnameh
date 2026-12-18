@@ -528,6 +528,22 @@ internal static class EndToEndQaScenarios
         Check(stalled.Begin(60,0)&&stalled.Tick(100,true,out _)==QaFrameSampleStatus.Pending&&
             stalled.Tick(121,true,out _)==QaFrameSampleStatus.Pending&&
             stalled.Tick(130,true,out _)==QaFrameSampleStatus.Invalid,"late warmup is not a reason to bypass maximum capture duration");
+        var battery=new QaBatteryEvidenceFence();
+        Check(battery.Begin(10,true,80)&&!battery.Due(10.99)&&battery.Due(11)&&
+            battery.Observe(11,true,79)&&battery.Valid&&!battery.Due(11.5),
+            "QA battery cadence remains bounded with valid discharging observations");
+        Check(!battery.Observe(12,false,79)&&!battery.Valid&&!battery.Observe(13,true,78),
+            "observed charging/unavailable status permanently retires the current sample, even after unplug");
+        Check(battery.Begin(20,true,80)&&!battery.Observe(21,true,-1)&&
+            !battery.Observe(22,true,80),"lost battery level cannot recover within the same sample");
+        Check(battery.Begin(30,true,80)&&battery.Observe(31,true,80)&&
+            battery.Due(30.5)&&!battery.Observe(30.5,true,80),"backward monotonic battery observation invalidates sample");
+        Check(!battery.Begin(1,true,float.NaN)&&!battery.Begin(double.PositiveInfinity,true,80)&&
+            !battery.Begin(1,false,80),"invalid initial battery reports are not evidence");
+        Check(battery.Begin(40,true,80),"new explicit sample may start normally");
+        battery.Invalidate();Check(!battery.Valid&&!battery.Observe(41,true,79),"disabled capture cannot reuse old battery proof");
+        battery.Reset();Check(!battery.Valid&&!battery.Observe(42,true,79),"reset does not manufacture evidence");
+        Console.WriteLine("PASS: S06-W01-T03/S13-W01-T03 observed charging or unavailable battery invalidates current physical capture; synthetic only");
         var geometry=new QaGeometrySnapshot(1080,2400,0,32,1080,2350,420);
         Check(geometry.Valid&&geometry.Matches(new QaGeometrySnapshot(1080,2400,0,32,1080,2350,420))&&
             !geometry.Matches(new QaGeometrySnapshot(1080,2400,0,32,1080,2350,421))&&

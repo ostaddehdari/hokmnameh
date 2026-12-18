@@ -74,3 +74,6 @@ the [S12 signed release evidence](../qa/S12_RELEASE_EVIDENCE.md). The
 capture verifier does not emit a signed approval or create a release.
 No suite, Android build, physical-device session or deployment was executed
 for this work.
+
+## Follow-up: observed battery continuity
+Physical Android capture now requires an available discharging battery at start, samples status/level on a one-second monotonic cadence during active foreground processing and rechecks at measurement, focus, pause/resume and export boundaries. Any observed charging/unknown status, unavailable level or invalid clock permanently invalidates that in-memory sample; disabling the QA component also invalidates it. A new explicit sample is required, and no existing export is deleted. This retains v2 capture/sidecar shape and avoids presenting an intervening known charge as a valid unplugged sample. The portable synthetic fixture tests the sticky guard. Polling cannot establish continuous battery status between samples or while the OS suspends execution, device or actual performance acceptance; independent reviewer still confirms the physical drill.
