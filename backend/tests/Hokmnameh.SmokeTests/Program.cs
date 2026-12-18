@@ -805,6 +805,7 @@ RankedQueuePolicySmoke.Run(Assert);
 RankedSkillShadowSmoke.Run(Assert);
 RankedPolicyRegistrySmoke.Run(Assert);
 await LanHostLossSmoke.RunAsync();
+await LanFullMatchSmoke.RunAsync();
 await E04AcceptanceScenarios.RunLanParityAsync();
 var lanGame = new HokmGame();
 lanGame.StartRound(0);
