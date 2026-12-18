@@ -98,6 +98,20 @@ internal static class RankedClientGlueSmoke
         using var duo=JsonDocument.Parse(partyClient.Sent[^1].Body);
         assert(partyClient.Sent[^1].Path.EndsWith("/party/"+party.party.partyId+"/queue")&&duo.RootElement.GetProperty("expectedVersion").GetInt64()==3,
             "local intact Duo queue binds current party version");
+        var cancelClient=new OnlineClient("http://localhost:5081/hokmnameh",actor);At(50);
+        cancelClient.ToggleRankedPlayerStatus();cancelClient.Sent[^1].Reply(Json(queued));cancelClient.RankedCancel();
+        assert(cancelClient.Sent[^1].Method=="DELETE"&&cancelClient.Sent[^1].Path.EndsWith("/tickets/"+ticket)&&
+            cancelClient.Sent[^1].Body==null,"valid own queue cancels exact ticket, no MMR or peer data");
+        var cmd=cancelClient.Sent[^1];cmd.HttpFailure(409);cmd.Error();
+        assert(cancelClient.RankedPending&&cancelClient.RankedNotice.Contains("changed")&&cancelClient.Sent[^1].Method=="GET",
+            "409 cancel conflict is not a success and triggers authoritative refresh");
+        var refresh=cancelClient.Sent[^1];refresh.Error();
+        assert(cancelClient.RankedSample==null&&!cancelClient.RankedQueue.CanCancel&&!cancelClient.RankedReady.CanAnswer&&
+            !cancelClient.RankedPending,"disconnected/failed refresh removes actionable state");
+        int sent=cancelClient.Sent.Count;cancelClient.RankedCancel();cancelClient.RankedJoinSolo();
+        assert(cancelClient.Sent.Count==sent,"network loss never retries a gameplay command automatically");
+        At(54);cancelClient.PumpRankedPlayerStatus();cancelClient.Sent[^1].Reply(Json(Idle()));
+        assert(cancelClient.RankedSample?.queue.state=="idle","reconnect uses new authoritative own snapshot");
         Console.WriteLine("PASS: runtime ranked request glue headless compile, exact bodies, refresh, stale and identity fences");
     }
 }
