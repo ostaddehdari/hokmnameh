@@ -92,7 +92,18 @@ internal static class SocialProfileHttpSmoke
             var actualBoard=SocialPlayerData.Parse(boardQuery,board.Json!.Value.GetRawText());
             assert(actualBoard?.Board.rows.Length==1&&actualBoard.Board.rows[0].Format(false).WinRate=="75.0%"&&
                 actualBoard.Board.rows[0].Format(true).Cups=="۱۲۳","S09-W01-T03 actual authenticated board maps to Unity localized metric rows");
-            var lease=new SocialPlayerReadLease();lease.Begin(boardQuery,10);
+            foreach(var key in new[]{"wins","played","cups","hasWinPercent","displayWinPercent"})
+            {
+                var altered=System.Text.Json.Nodes.JsonNode.Parse(board.Json.Value.GetRawText())!;
+                altered["rows"]!.AsArray()[0]!.AsObject().Remove(key);
+                assert(SocialPlayerData.Parse(boardQuery,altered.ToJsonString())==null,"missing ranking metric rejected before default");
+            }
+            string duplicateBoard=board.Json.Value.GetRawText().Replace("\"cups\":","\"cups\":0,\"Cups\":");
+            assert(SocialPlayerData.Parse(boardQuery,duplicateBoard)==null,"duplicate case-ambiguous ranking metric rejected");
+            Console.WriteLine("PASS: S09-W01-T03 actual authenticated leaderboard denies incomplete or ambiguous metric wire");
+            var lease=new SocialPlayerReadLease();lease.Begin(boardQuery,double.NaN);
+            assert(!lease.Accept(boardQuery,actualBoard,10),"invalid monotonic lease baseline denied");
+            lease.Begin(boardQuery,10);
             assert(lease.Accept(boardQuery,actualBoard,10.1)&&lease.Current(10.1)==actualBoard&&lease.Current(50)==null,
                 "social read lease expires rather than exposing stale ranking");
             var otherQuery=SocialPlayerQuery.Rankings(SocialLeaderboardPresentation.Scope.City,SocialLeaderboardPresentation.Metric.Wins);
@@ -138,6 +149,9 @@ internal static class SocialProfileHttpSmoke
                 "recipient sees incoming alias only, even when requester profile is private");
             var friendQuery=SocialPlayerQuery.List(SocialPlayerPage.Friends);
             var friendPage=SocialPlayerData.Parse(friendQuery,inbox.Json!.Value.GetRawText());
+            var missingBlock=System.Text.Json.Nodes.JsonNode.Parse(inbox.Json.Value.GetRawText())!.AsArray();
+            missingBlock[0]!.AsObject().Remove("blockedByMe");
+            assert(SocialPlayerData.Parse(friendQuery,missingBlock.ToJsonString())==null,"missing relationship blocking flag cannot default false");
             assert(friendPage?.Friends.Length==1&&friendPage.Friends[0].connection=="incoming"&&Guid.Parse(friendPage.Friends[0].publicProfileId)==aa,
                 "S09-W01-T03 actual relationship JSON maps to Unity incoming public alias");
             var incomingDetail=await Send(Relation(aa),HttpMethod.Get,b.AccessToken);

@@ -93,6 +93,13 @@ internal static class SocialClubHttpSmoke
             var clubList=SocialPlayerData.Parse(clubQuery,inbox.Json!.Value.GetRawText());
             var detailQuery=SocialPlayerQuery.Detail(SocialPlayerPage.Club,club.ToString("D"));
             var previewView=SocialPlayerData.Parse(detailQuery,preview.Json!.Value.GetRawText());
+            var incompleteClub=System.Text.Json.Nodes.JsonNode.Parse(preview.Json.Value.GetRawText())!.AsObject();
+            incompleteClub.Remove("invitations");
+            assert(SocialPlayerData.Parse(detailQuery,incompleteClub.ToJsonString())==null&&
+                SocialPlayerData.Parse(SocialPlayerQuery.Consent(),"{\"known\":true}")==null&&
+                SocialPlayerData.Parse(SocialPlayerQuery.Consent(),"{\"known\":true,\"enabled\":false}")?.Consent.enabled==false,
+                "missing club roster or consent field rejected; explicit false remains valid");
+            Console.WriteLine("PASS: S09-W01-T03 actual club projection and explicit consent wire fail closed on omission");
             assert(clubList?.Clubs.Length==1&&clubList.Clubs[0].role=="invitee"&&previewView?.Club.members.Length==0&&
                 Guid.Parse(previewView.Club.invitationId)==invitation,"S09-W01-T03 actual club list and invited-only roster map to Unity");
             assert(await Consent(b.AccessToken,false)==200&&(await Send("",HttpMethod.Get,b.AccessToken)).Json!.Value.GetArrayLength()==0&&

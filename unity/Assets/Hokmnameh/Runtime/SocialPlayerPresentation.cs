@@ -151,7 +151,7 @@ namespace Hokmnameh.Unity
         internal static string ShortAlias(string value)=>Alias(value)?value.Substring(0,8):"—";
         internal static SocialPlayerData Parse(SocialPlayerQuery q,string json)
         {
-            if(q==null||string.IsNullOrWhiteSpace(json)||json.Length>250000)return null;
+            if(q==null||!RealtimeEnvelope.TrySocialProjectionJson(json,q.Page))return null;
             var data=new SocialPlayerData(q);
             try
             {
@@ -193,14 +193,16 @@ namespace Hokmnameh.Unity
         private SocialPlayerQuery _query;
         private double _started;
         private SocialPlayerData _value;
-        internal void Begin(SocialPlayerQuery query,double now){_query=query;_started=now;_value=null;}
+        internal void Begin(SocialPlayerQuery query,double now)
+        {_query=Finite(now)&&now>=0?query:null;_started=now;_value=null;}
+        private static bool Finite(double value)=>!double.IsNaN(value)&&!double.IsInfinity(value);
         internal bool Accept(SocialPlayerQuery q,SocialPlayerData data,double now)
         {
-            if(!ReferenceEquals(q,_query)||data==null||!ReferenceEquals(data.Query,q)||double.IsNaN(now)||
+            if(q==null||_value!=null||!ReferenceEquals(q,_query)||data==null||!ReferenceEquals(data.Query,q)||!Finite(now)||!Finite(_started)||
                 now<_started||now-_started>12||now-_started>=data.Lifetime)return false;
             _value=data;return true;
         }
-        internal SocialPlayerData Current(double now)=>_value!=null&&now>=_started&&now-_started<_value.Lifetime?_value:null;
+        internal SocialPlayerData Current(double now)=>_value!=null&&Finite(now)&&now>=_started&&now-_started<_value.Lifetime?_value:null;
         internal void Clear(){_query=null;_value=null;_started=0;}
     }
 }
