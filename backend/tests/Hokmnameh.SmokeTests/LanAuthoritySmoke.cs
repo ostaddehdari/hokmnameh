@@ -59,6 +59,7 @@ internal static class LanAuthoritySmoke
             finally { Array.Clear(secret, 0, secret.Length); }
         }
         internal void Send(LanPacket packet) => channel.Write(JsonUtility.ToJson(packet));
+        internal void SendMalformed(string payload) => channel.Write(payload);
         internal byte[] SendRecorded(LanPacket packet)
         {
             transport.BeginCapture();
@@ -251,6 +252,9 @@ internal static class LanAuthoritySmoke
         Require(host.Game.Round == 1 && host.Game.CutIndex == 23 && host.Game.Trump == -1 &&
             host.Game.Score.Sum() == 0 && host.Game.Tricks.Sum() == 0 && host.Game.WinnerTeam == -1,
             "forged result never mutates host");
+        g1.SendMalformed(JsonUtility.ToJson(new LanPacket{type="ping"}).Replace("\"type\":\"ping\"","\"type\":\"ping\",\"type\":\"ping\""));
+        Require(await PumpUntil(host,g1.ClosedByHost()),"authenticated duplicate guest command rejected");
         Console.WriteLine("PASS: S05-W01-T03 unknown code, duplicate seat, stale command, exact frame replay and forged result rejected");
+        Console.WriteLine("PASS: S05-W04-T03 canonical authenticated LAN guest command fence");
     }
 }
