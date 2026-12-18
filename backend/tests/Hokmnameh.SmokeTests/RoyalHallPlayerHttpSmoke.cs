@@ -1,6 +1,8 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using Hokmnameh.Api;
+using Hokmnameh.Unity;
+using UnityEngine;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.RateLimiting;
@@ -82,9 +84,27 @@ internal static class RoyalHallPlayerHttpSmoke
             assert(peer.Code==200&&otherView.GetProperty("status").GetString()=="Locked"&&otherView.GetProperty("completed").GetInt32()==0&&
                 otherView.GetProperty("hintEn").ValueKind==JsonValueKind.Null&&otherView.GetProperty("symbols").GetArrayLength()==0,
                 "peer cannot read owner clues or completion");
+            // Deserialize the actual HTTP wire using the same field DTOs used by
+            // runtime Unity and drive the local sequence state without an answer.
+            var player=JsonUtility.FromJson<RoyalHallSample>(ownView.GetRawText());
+            var locked=JsonUtility.FromJson<RoyalHallSample>(otherView.GetRawText());
+            assert(player.Valid()&&locked.Valid()&&player.status=="Available"&&locked.status=="Locked","Unity wire accepts available and locked player-only Hall states");
+            var sequence=new RoyalHallSequence();
+            assert(!sequence.Ready&&!sequence.Add("Other")&&sequence.Add("Wave")&&!sequence.Add("Wave")&&
+                sequence.Add("Root")&&sequence.Add("Wind")&&sequence.Ready&&!sequence.Add("Root")&&
+                sequence.Values.SequenceEqual(new[]{"Wave","Root","Wind"}),"tap and drop append distinct canonical symbols in user order");
+            var localCopy=sequence.Values;localCopy[0]="Other";
+            assert(sequence.Ready&&sequence.Values[0]=="Wave","sequence copy cannot mutate local selection");
+            sequence.Clear();assert(!sequence.Ready&&sequence.Values.Length==0,"clear removes local sequence without mutation");
+            player.hintEn="<invalid>";assert(!player.Valid(),"unsafe hint fails closed");
+            player=JsonUtility.FromJson<RoyalHallSample>(ownView.GetRawText());
+            locked.hintEn="private";assert(!locked.Valid(),"locked wire cannot reveal a hint");
             var wrong=await Send(http,HttpMethod.Post,"/attempt",ownerToken,Guess(answer.Reverse().ToArray()));
             assert(wrong.Code==200&&wrong.Body!.Value.GetProperty("status").GetString()=="Incorrect"&&
                 hall.ReadPending(200).All(x=>x.AccountId!=owner),"wrong attempt no grant");
+            var receipt=JsonUtility.FromJson<RoyalHallAttemptSample>(wrong.Body!.Value.GetRawText());
+            assert(receipt.ValidFor(player)&&receipt.status=="Incorrect","runtime receives incorrect answer without local grant");
+            receipt.revision="stale";assert(!receipt.ValidFor(player),"stale puzzle receipt rejected by client");
             assert((await Send(http,HttpMethod.Post,"/attempt",otherToken,Guess(answer))).Code==409&&
                 (await Send(http,HttpMethod.Post,"/attempt",ownerToken,Guess(answer,"other-revision"))).Code==409&&
                 (await Send(http,HttpMethod.Post,"/attempt",ownerToken,Guess([answer[0],answer[0],answer[1]]))).Code==400,
@@ -98,6 +118,10 @@ internal static class RoyalHallPlayerHttpSmoke
                 solved.Body.Value.GetProperty("rewardStatus").GetString()=="Pending"&&
                 solved.Body.Value.GetProperty("hintEn").ValueKind==JsonValueKind.Null,
                 "solved receipt read independently from cosmetic delivery");
+            var solvedSample=JsonUtility.FromJson<RoyalHallSample>(solved.Body!.Value.GetRawText());
+            assert(solvedSample.Valid()&&solvedSample.rewardStatus=="Pending"&&!receipt.ValidFor(solvedSample),"solved wire is read-only pending cosmetic; no further command");
+            solvedSample.rewardStatus="Unavailable";assert(!solvedSample.Valid(),"contradictory solved reward fails closed");
+            Console.WriteLine("PASS: S06-W06-T05 actual Hall HTTP wire -> runtime DTO, canonical drag/tap sequence input and stale receipt rejection");
             authority.Current=null;
             assert((await Send(http,HttpMethod.Get,"/own",ownerToken)).Body!.Value.GetProperty("status").GetString()=="Solved",
                 "historical unlock survives release withdrawal");

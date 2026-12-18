@@ -1,0 +1,135 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Accessibility;
+using UnityEngine.UI;
+
+namespace Hokmnameh.Unity
+{
+    public sealed partial class PlayerLobbyView
+    {
+        private bool _royalAccountPuzzle,_hallBusy,_hallHintShown,_hallUnknown;
+        private string _hallOwner;
+        private RoyalHallSample _hallKey;
+        private RoyalHallAttemptSample _hallReceipt;
+        private readonly RoyalHallSequence _hallSequence=new RoyalHallSequence();
+        private Func<LobbyAccountSample,RoyalHallSample,string[],bool> _submitRoyalHall;
+        internal void BindRoyalHall(Func<LobbyAccountSample,RoyalHallSample,string[],bool> action)=>_submitRoyalHall=action;
+        private void ResetRoyalPuzzle()
+        {
+            _hallOwner=null;_hallKey=null;_hallReceipt=null;_hallBusy=_hallHintShown=_hallUnknown=false;_hallSequence.Clear();
+        }
+        private void SyncRoyalPuzzle(LobbyAccountSample snapshot)
+        {
+            if(!_royalAccountPuzzle)return;
+            var hall=snapshot?.royal?.Valid()==true?snapshot.royal.Hall:null;
+            // A transient refresh hides all content. The receipt is scoped to the
+            // same authenticated account AND exact immutable puzzle key below.
+            if(snapshot==null){_hallSequence.Clear();_hallHintShown=false;_hallBusy=false;return;}
+            if(hall==null||_hallOwner!=snapshot.accountId||_hallKey?.Same(hall)!=true)
+            {
+                ResetRoyalPuzzle();_hallOwner=snapshot.accountId;_hallKey=hall;
+            }
+            else if(hall.status!="Available"){_hallSequence.Clear();_hallHintShown=false;_hallBusy=false;_hallReceipt=null;_hallUnknown=false;}
+            else { _hallUnknown=false;if(_hallReceipt?.status=="Solved")_hallReceipt=null; }
+        }
+        private void OpenRoyalPuzzle()
+        {
+            if(_overlay!=LobbyOverlay.Legacy)return;
+            ResetRoyalPuzzle();_royalAccountPuzzle=true;_royalAccountHall=true;_royalAccountShowcase=false;
+            SyncRoyalPuzzle(_accountSnapshot);_overlay=LobbyOverlay.RoyalAccount;ShowPage();RenderRoyalAccountPanel();
+        }
+        internal void ReceiveRoyalHallAttempt(LobbyAccountSample account,RoyalHallSample hall,RoyalHallAttemptSample receipt)
+        {
+            if(!_royalAccountPuzzle||_overlay!=LobbyOverlay.RoyalAccount||
+                !ReferenceEquals(account,_accountSnapshot)||_hallOwner!=account.accountId||_hallKey?.Same(hall)!=true)return;
+            _hallBusy=false;_hallSequence.Clear();_hallReceipt=receipt?.ValidFor(hall)==true?receipt:null;_hallUnknown=_hallReceipt==null;
+            RenderRoyalAccountPanel();
+        }
+        private void RenderRoyalPuzzle(RectTransform pane)
+        {
+            var buttons=new List<Button>();
+            void Line(string value,float lo,float hi,int size=25,string spoken=null)
+            {
+                var line=Place(pane,"Hall text",.06f,lo,.94f,hi);
+                Label(line,value,Paper,size,FontStyle.Bold);
+                RoyalAccountAccessible(line,spoken??value,AccessibilityRole.StaticText);
+            }
+            Button Act(string title,float x0,float y0,float x1,float y1,Action action)
+            {
+                var b=Card(pane,title,null,x0,y0,x1,y1,action);buttons.Add(b);
+                RoyalAccountAccessible((RectTransform)b.transform,title,AccessibilityRole.Button,action);return b;
+            }
+            Line("Secret room",.90f,.98f,36);
+            var hall=RoyalAccountData?.Hall;
+            if(hall==null)Line("Progress and rewards are not live",.45f,.65f);
+            else if(hall.status=="Locked")
+            {
+                Line("Locked",.78f,.89f,34);
+                Line("Restore the Crown and all three portraits",.61f,.78f);
+                Line(LobbyAccountPresentation.DisplayNumber(hall.completed,_persian)+" / 4",.48f,.60f);
+                Line(LobbyAccountPresentation.DisplayNumber(hall.clues,_persian)+" / 3",.37f,.48f);
+            }
+            else if(hall.status=="Solved")
+            {
+                Line("View puzzle result",.77f,.89f,32);
+                Line("Solved",.60f,.77f,34);
+                Line(hall.rewardStatus+" · cosmetic only",.44f,.59f);
+            }
+            else
+            {
+                bool Current()=>_overlay==LobbyOverlay.RoyalAccount&&_royalAccountPuzzle&&ReferenceEquals(RoyalAccountData?.Hall,hall);
+                bool CanEdit()=>Current()&&!_hallBusy&&!_hallUnknown&&_hallReceipt?.status!="Solved";
+                void Add(string symbol)
+                {
+                    if(CanEdit()&&_hallSequence.Add(symbol)){_hallReceipt=null;RenderRoyalAccountPanel();}
+                }
+                Line("Choose symbols in order, or drag to the sequence",.81f,.89f,22);
+                var drop=Place(pane,"Sequence drop region",.08f,.56f,.92f,.72f);
+                Paint(drop,Ink);
+                var chosen=_hallSequence.Values;
+                for(int i=0;i<3;i++)
+                {
+                    int col=_persian?2-i:i;float left=col/3f;
+                    var slot=Place(drop,"Sequence slot",left+.015f,.09f,left+1f/3f-.015f,.91f);
+                    Paint(slot,Muted);string symbol=i<chosen.Length?chosen[i]:"Empty";
+                    Label(slot,symbol,Paper,25,FontStyle.Bold);RoyalAccountAccessible(slot,symbol,AccessibilityRole.StaticText);
+                }
+                if(CanEdit())
+                    for(int i=0;i<hall.symbols.Length;i++)
+                    {
+                        string symbol=hall.symbols[i];float left=.08f+i*.28f;
+                        var b=Act(symbol,left,.73f,left+.265f,.805f,()=>Add(symbol));
+                        if(Array.IndexOf(chosen,symbol)>=0)b.interactable=false;
+                        else b.gameObject.AddComponent<RoyalHallSymbolDrag>().Bind(drop,pane,()=>Add(symbol));
+                    }
+                if(_hallReceipt?.status=="Incorrect")
+                {
+                    Line("Sequence did not match",.47f,.555f);
+                    Line("Try again without spending pieces or coins",.405f,.47f,22);
+                }
+                else if(_hallBusy||_hallUnknown||_hallReceipt?.status=="Solved")
+                    Line("Progress and rewards are not live",.415f,.555f);
+                else if(_hallHintShown)Line(hall.hintEn,.385f,.555f,23,_persian?hall.hintFa:hall.hintEn);
+                if(CanEdit())
+                {
+                    Act(_hallHintShown?"Hide clue":"Free clue",.08f,.27f,.49f,.38f,()=>
+                    {if(!CanEdit())return;_hallReceipt=null;_hallHintShown=!_hallHintShown;RenderRoyalAccountPanel();});
+                    Act("Clear sequence",.51f,.27f,.92f,.38f,()=>
+                    {if(!CanEdit())return;_hallSequence.Clear();_hallReceipt=null;RenderRoyalAccountPanel();});
+                    if(_hallSequence.Ready&&_submitRoyalHall!=null)
+                        Act("Check sequence",.08f,.13f,.92f,.25f,()=>
+                        {
+                            if(!CanEdit()||!_hallSequence.Ready)return;
+                            _hallBusy=true;
+                            if(!_submitRoyalHall(_accountSnapshot,hall,_hallSequence.Values))_hallBusy=false;
+                            RenderRoyalAccountPanel();
+                        });
+                }
+            }
+            Act("Return to Hall",.12f,.02f,.88f,.105f,BackFromRoyalAccount);
+            buttons.RemoveAll(b=>!b.interactable);LinkVertical(buttons.ToArray());_royalAccountFirst=buttons[0];
+            _royalAccountRoot.gameObject.SetActive(true);Focus(_royalAccountFirst);UpdateRoyalAccountAccessibility();
+        }
+    }
+}

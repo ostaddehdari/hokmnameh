@@ -12,6 +12,8 @@ namespace Hokmnameh.Unity
         public long focusVersion;
         public bool claimCommandEnabled;
         public RoyalOwnShowcaseSample showcase;
+        public RoyalHallSample hall;
+        internal RoyalHallSample Hall=>hall?.Valid()==true?hall:null;
         internal RoyalOwnShowcaseSample Showcase=>showcase?.Valid()==true?showcase:null;
         public RoyalPlayerCollectionSample[] collections;
         internal bool Valid()
@@ -27,6 +29,47 @@ namespace Hokmnameh.Unity
         }
     }
 
+    [Serializable] internal sealed class RoyalHallSample
+    {
+        public string puzzleId,revision,status,hintFa,hintEn,rewardStatus;
+        public int completed,clues;
+        public string[] symbols;
+        internal static bool Id(string s)=>!string.IsNullOrEmpty(s)&&s.Length<=128&&
+            s.All(c=>c>='a'&&c<='z'||c>='A'&&c<='Z'||c>='0'&&c<='9'||c=='-'||c=='_'||c=='.');
+        internal static bool Symbol(string s)=>s=="Root"||s=="Wave"||s=="Wind";
+        private static bool Hint(string s)=>!string.IsNullOrWhiteSpace(s)&&s.Length<=240&&
+            !s.Any(c=>char.IsControl(c)||c=='<'||c=='>'||c>='\u202a'&&c<='\u202e'||c>='\u2066'&&c<='\u2069');
+        internal static bool Sequence(string[] values)=>values!=null&&values.Length==3&&values.All(Symbol)&&values.Distinct().Count()==3;
+        internal bool Same(RoyalHallSample other)=>other!=null&&puzzleId==other.puzzleId&&revision==other.revision;
+        internal bool Valid()
+        {
+            if(!Id(puzzleId)||!Id(revision)||completed<0||completed>4||clues<0||clues>3||symbols==null)return false;
+            if(status=="Available")return completed==4&&clues==3&&symbols.SequenceEqual(new[]{"Root","Wave","Wind"})&&
+                Hint(hintFa)&&Hint(hintEn)&&rewardStatus=="Unavailable";
+            if(symbols.Length!=0||!string.IsNullOrEmpty(hintFa)||!string.IsNullOrEmpty(hintEn))return false;
+            return status=="Locked"&&rewardStatus=="Unavailable"||
+                status=="Solved"&&completed==4&&clues==3&&(rewardStatus=="Pending"||rewardStatus=="Claimed");
+        }
+    }
+    [Serializable] internal sealed class RoyalHallAttemptSample
+    {
+        public string puzzleId,revision,status;
+        internal bool ValidFor(RoyalHallSample sample)=>sample?.Valid()==true&&sample.status=="Available"&&
+            puzzleId==sample.puzzleId&&revision==sample.revision&&(status=="Incorrect"||status=="Solved");
+    }
+    // No answer or reward logic. A drag and a tap feed the same bounded input.
+    internal sealed class RoyalHallSequence
+    {
+        private readonly List<string> _values=new List<string>(3);
+        internal string[] Values=>_values.ToArray();
+        internal bool Ready=>RoyalHallSample.Sequence(Values);
+        internal bool Add(string symbol)
+        {
+            if(!RoyalHallSample.Symbol(symbol)||_values.Count>=3||_values.Contains(symbol))return false;
+            _values.Add(symbol);return true;
+        }
+        internal void Clear()=>_values.Clear();
+    }
     [Serializable] internal sealed class RoyalShowcaseKeySample
     {
         public string id,revision;
@@ -79,4 +122,5 @@ namespace Hokmnameh.Unity
         internal bool Owns(int index)=>index>=0&&index<pieces.Length&&ownedPieces.Contains(pieces[index]);
     }
 }
+
 
