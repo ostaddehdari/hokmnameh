@@ -22,6 +22,16 @@ internal static class RankedStartPostgresSmoke
         public Task<RankedStartPermit?> ResolveAsync(Guid actor,Guid candidateId,Guid reservationId,CancellationToken ct)=>
             Task.FromResult(actor==Actor&&Permit is { } p&&p.CandidateId==candidateId&&p.ReservationId==reservationId?p:null);
     }
+    private sealed class FinalAuthority(string policy):IRankedFinalAdjudicationAuthority,IRoyalParticipationAuthority
+    {
+        internal bool Clear;
+        internal Guid Evidence=Guid.NewGuid();
+        internal RoyalParticipationPolicy? Approved;
+        public Task<bool> VerifyPolicyAsync(RoyalParticipationPolicy p,CancellationToken ct)=>Task.FromResult(p==Approved);
+        public Task<bool> VerifyProofAsync(RoyalParticipationProof p,CancellationToken ct)=>Task.FromResult(false);
+        public Task<RankedFinalPermit?> ApproveAsync(RankedTerminalFacts facts,CancellationToken ct)=>
+            Task.FromResult(Clear?new RankedFinalPermit(Evidence,policy,facts.EndedAt):null);
+    }
     internal static async Task RunAsync(string cs,Action<bool,string> assert)
     {
         var cfg=new NpgsqlConnectionStringBuilder(cs);
@@ -30,6 +40,29 @@ internal static class RankedStartPostgresSmoke
         var auth=new AuthService(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{["ConnectionStrings:Postgres"]=cs}).Build());
         var people=await Task.WhenAll(Enumerable.Range(0,6).Select(_=>auth.CreateGuestAsync(CancellationToken.None)));
         var users=people.Take(4).Select(p=>p.AccountId).ToArray();var authority=new Authority{Actor=people[4].AccountId};
+        // Published synthetic content and policy are never production approvals.
+        var policy="fixture-terminal-participation-v1";var finalAuthority=new FinalAuthority(policy);
+        finalAuthority.Approved=new(policy,8500,Guid.NewGuid(),now.AddSeconds(-1));
+        assert(await new RoyalParticipationStore(cs,finalAuthority).PublishAsync(finalAuthority.Approved!)==RoyalPublicationDecision.InsertRevision,
+            "terminal fixture participation policy published");
+        var stories=new RoyalStoryRegistryStore(cs);var registry=new PostgresRoyalRegistry(cs);
+        RoyalContentApproval Approval(RoyalContentRevision k)=>new(k,Guid.NewGuid(),now);
+        var ch=new RoyalCharacterDefinition(new("fixture-terminal-character","1"),new("شخصیت آزمایشی","Fixture character"),new("خیالی","Fiction"),null);
+        var art=new RoyalStoryAsset(new("fixture-terminal-art","1"),"fixture_art");
+        var story=new RoyalStoryDefinition(new("fixture-terminal-story","1"),new("داستان آزمایشی","Fixture story"),new("متن آزمایشی","Fixture narrative"),new("خیالی","Fiction"),ch.Key,art.Key);
+        assert(stories.PublishCharacter(ch,Approval(ch.Key))==RoyalPublicationDecision.InsertRevision&&
+            stories.PublishArtwork(art,Approval(art.Key))==RoyalPublicationDecision.InsertRevision&&
+            stories.PublishStory(story,Approval(story.Key))==RoyalPublicationDecision.InsertRevision,"synthetic terminal story");
+        var keyContent=new RoyalContentRevision("CROWN_GOLD_01","fixture-terminal-1");
+        var gift=new RoyalCosmeticDefinition(new("fixture-terminal-reward","1"),RoyalCosmeticKind.Frame,"fixture_frame");
+        var definition=new RoyalPublishedCollection(keyContent.Id,keyContent.Revision,RoyalCollectionDraftRegistry.Get().First().Pieces,story.Key,gift.Reference);
+        assert(registry.Publish(definition,gift,Approval(keyContent))==RoyalPublicationDecision.InsertRevision&&
+            new PostgresRoyalSchedule(cs).Publish(new(keyContent,new("fixture-terminal-schedule","1"),RoyalCollectionPeriod.Permanent,null,null,true),
+                Approval(keyContent))==RoyalPublicationDecision.InsertRevision&&
+            registry.ChangeAvailability(keyContent,authority.Actor,Guid.NewGuid(),"synthetic terminal activation",1,RoyalContentStatus.Active).Status==RoyalContentChangeStatus.Proposed,
+            "synthetic terminal collection active");
+        foreach(var u in users)assert(registry.Select(u,0,keyContent).Status==RoyalFocusStatus.Proposed,"fixture selects published Focus");
+        var raw=DateTimeOffset.UtcNow;now=new DateTimeOffset(raw.Ticks-raw.Ticks%10,TimeSpan.Zero);clock.Current=now;
         var key=Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)); // disposable synthetic audit key; never logged
         var store=PostgresMatchStore.ForRankedWorker(cs,key);var starter=new RankedSessionStarter(cs,store,authority,clock);
         var queue=new PostgresRankedQueueStore(cs);
@@ -144,6 +177,8 @@ internal static class RankedStartPostgresSmoke
             }
             finally{await host.StopAsync();}
         }
+        var producer=new RankedTerminalProducer(cs,store,finalAuthority);
+        assert(await producer.FinalizeAsync(started.MatchId)==null,"nonterminal replay cannot issue RankedMatchAdjudicated");
         var recovered=store.LoadRecovery(started.MatchId)??throw new Exception("post-deal ranked restore missing");
         using(recovered.Bundle)
         {
@@ -151,8 +186,84 @@ internal static class RankedStartPostgresSmoke
             assert(game.Cut(seatOwners[3].AccountId,new(17,action,0)).Replayed&&
                 recovered.Bundle.Events.Count==8&&recovered.Bundle.Rounds.Single().Commitment==started.FirstCommitment,
                 "restart replays exact E04 cut, deal and control history without another event");
+            // Drive a real complete game using only committed versioned human
+            // commands (offline fixture seats). The earlier explicit leave is
+            // still in immutable history even after reclaim.
+            var jsonOptions=new JsonSerializerOptions(JsonSerializerDefaults.Web){IncludeFields=true};
+            JsonElement State(int seat)=>JsonSerializer.SerializeToElement(game.State(seatOwners[seat].AccountId),jsonOptions);
+            int steps=0;
+            while(steps++<1000)
+            {
+                var state=State(0);var snapshot=state.GetProperty("game");
+                int phase=snapshot.ValueKind==JsonValueKind.Null?(int)GamePhase.Waiting:snapshot.GetProperty("phase").GetInt32();
+                if(phase==(int)GamePhase.Finished)break;
+                clock.Current=clock.Current.AddTicks(10);
+                long version=state.GetProperty("stateVersion").GetInt64();
+                if(state.GetProperty("cutStateVersion").ValueKind!=JsonValueKind.Null)
+                {
+                    int seat=Enumerable.Range(0,4).Single(i=>State(i).GetProperty("isYourCut").GetBoolean());
+                    game.Cut(seatOwners[seat].AccountId,new(17,Guid.NewGuid(),version));continue;
+                }
+                if(phase==(int)GamePhase.Waiting){assert(game.Tick(),"terminal fixture opens next sealed round");continue;}
+                int actor=phase==(int)GamePhase.ChoosingTrump?snapshot.GetProperty("hakem").GetInt32():snapshot.GetProperty("turn").GetInt32();
+                if(phase==(int)GamePhase.ChoosingTrump)
+                    game.ChooseTrump(seatOwners[actor].AccountId,new VersionedTrumpRequest(1,Guid.NewGuid(),version));
+                else
+                {
+                    var view=State(actor).GetProperty("game");var hand=view.GetProperty("hand").EnumerateArray().Select(x=>x.GetInt32()).ToArray();
+                    int card=ClassicRules.LegalCards(hand,view.GetProperty("ledSuit").GetInt32())[0];
+                    game.Play(seatOwners[actor].AccountId,new VersionedPlayRequest(card,Guid.NewGuid(),version));
+                }
+            }
+            assert(steps<1000&&State(0).GetProperty("game").GetProperty("phase").GetInt32()==(int)GamePhase.Finished,
+                "actual committed ranked match reaches final winner");
             game.DisconnectActorSockets();
         }
+        assert(await producer.FinalizeAsync(started.MatchId)==null&&
+            await Count("SELECT count(*) FROM ranked_match_adjudications_v1 WHERE match_id=@m")==0,
+            "completed rules replay pending independent approval cannot issue final result");
+        finalAuthority.Clear=true;
+        var final=await producer.FinalizeAsync(started.MatchId)??throw new Exception("terminal fixture final receipt unavailable");
+        assert(final.Event=="RankedMatchAdjudicated"&&final.BotEverControlledSeat&&
+            final.Result.Seats.Count(s=>s.ParticipationApproved&&!s.DeliberateLeave)==3&&
+            final.Result.Seats.Single(s=>s.DeliberateLeave).AccountId==seatOwners[2].AccountId&&
+            await Count("SELECT count(*) FROM royal_participation_receipts_v1 WHERE match_id=@m")==1&&
+            await Count("SELECT count(*) FROM ranked_match_adjudications_v1 WHERE match_id=@m")==1,
+            "actual replay binds four humans, terminal winner, participation proof and permanent explicit-leave exclusion");
+        finalAuthority.Clear=false;
+        assert((await producer.FinalizeAsync(started.MatchId))?.Result.ResultId==final.Result.ResultId,
+            "durable terminal replay uses prior exact result without reapproval");
+        var season=RankedSeasonPolicy.WindowContaining(final.Result.StartedAt);
+        async Task<object?> Scalar(string sql,params (string Name,object Value)[] args)
+        {await using var q=new NpgsqlCommand(sql,db);foreach(var a in args)q.Parameters.AddWithValue(a.Name,a.Value);return await q.ExecuteScalarAsync();}
+        const string defaultRating="synthetic-club-rating-v1",reviewPolicy="fixture-terminal-review";
+        await Scalar("INSERT INTO ranked_rating_seasons_v1(season_id,starts_at,ends_before,policy_version) VALUES(@s,@at,@end,@p) ON CONFLICT DO NOTHING",
+            ("s",season.Id),("at",season.StartsAt),("end",season.EndsBefore),("p",defaultRating));
+        string ratingPolicy=(string)(await Scalar("SELECT policy_version FROM ranked_rating_seasons_v1 WHERE season_id=@s",("s",season.Id)))!;
+        foreach(var a in users)await Scalar("INSERT INTO ranked_rating_ladders_v1(season_id,account_id,cups) VALUES(@s,@a,100) ON CONFLICT DO NOTHING",("s",season.Id),("a",a));
+        var changes=new List<RankedRatingChange>();
+        foreach(var seat in final.Result.Seats)
+        {
+            int cups=(int)(await Scalar("SELECT cups FROM ranked_rating_ladders_v1 WHERE season_id=@s AND account_id=@a",("s",season.Id),("a",seat.AccountId)))!;
+            changes.Add(new(seat.AccountId,cups,cups+(seat.Team==final.Result.WinningTeam?5:-5)));
+        }
+        var settlement=new RankedSettlementInput(final.Result,final.BotEverControlledSeat,
+            RankedRatingReceipt.FromAdjudicatedMatch(final.Result.MatchId,final.Result.ResultId,season,ratingPolicy,changes),
+            "fixture-terminal-coin",2,30,reviewPolicy,final.Result.Seats.Select(s=>new RankedSettlementSeatEvidence(s.AccountId,Guid.NewGuid(),
+                new(Guid.NewGuid(),final.Result.MatchId,final.Result.ResultId,s.AccountId,reviewPolicy,RoyalReviewSignal.BotSubstitution,
+                    RoyalReviewDisposition.Cleared,final.Result.AdjudicatedAt))).ToArray(),ParticipationPolicy:policy);
+        var coordinator=new RankedSettlementCoordinator(cs);
+        assert((await coordinator.ApplyAsync(settlement with{ParticipationPolicy=null})).Status==RankedSettlementStatus.Conflict&&
+            (await coordinator.ApplyAsync(settlement with{BotEverControlledSeat=false})).Status==RankedSettlementStatus.Conflict&&
+            (await coordinator.ApplyAsync(settlement with{Result=final.Result with{Seats=final.Result.Seats.Select(s=>s with{DeliberateLeave=false,ParticipationApproved=true}).ToArray()}})).Status==RankedSettlementStatus.Conflict,
+            "actual start requires official adjudication, exact policy, participation and bot evidence");
+        int winners=final.Result.Seats.Count(s=>s.Team==final.Result.WinningTeam&&s.ParticipationApproved);
+        var outcome=await coordinator.ApplyAsync(settlement);
+        assert(outcome.Status==RankedSettlementStatus.Committed&&outcome.RoyalAwards==winners&&outcome.WalletPosts==0&&
+            await Count("SELECT count(*) FROM royal_piece_awards_v1 WHERE match_id=@m")==winners&&
+            (await coordinator.ApplyAsync(settlement)).Status==RankedSettlementStatus.Replay,
+            "real ranked adjudication settles exactly one piece per eligible winner, no bot coin, replay no duplicates");
+        Console.WriteLine("PASS: S08-W05-T01 authoritative terminal E04 replay, explicit approval, exact participation and real Royal settlement");
         clock.Current=now.AddSeconds(31);
         assert(await starter.StartAsync(authority.Actor,cId,rId)==started&&
             await readyStore.ExpireAsync(rId,strategy.Fence,strategy.Revision,clock.Current)==null,

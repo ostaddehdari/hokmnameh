@@ -60,7 +60,7 @@ internal sealed class PostgresRoyalVictoryLedger(string connectionString)
             if(lockMatch.ExecuteScalar() is not Guid)return RoyalVictoryDecision.Conflict;
         using(var lockAccount=Cmd(c,tx,"SELECT id FROM accounts WHERE id=@a AND status='active' FOR UPDATE",("a",account)))
             if(lockAccount.ExecuteScalar() is not Guid)return RoyalVictoryDecision.Conflict;
-        if(!RoyalAwardLedger.MatchesRecordedRoster(c,tx,match)||!PolicyPublished(c,tx,policy,match.StartedAt))return RoyalVictoryDecision.Conflict;
+        if(!RankedTerminalProducer.MatchesResult(c,tx,match,bot:false)||!RoyalAwardLedger.MatchesRecordedRoster(c,tx,match)||!PolicyPublished(c,tx,policy,match.StartedAt))return RoyalVictoryDecision.Conflict;
         if(!coordinated)
         {
             using var settled=Cmd(c,tx,"SELECT EXISTS(SELECT 1 FROM ranked_settlement_batches_v1 WHERE match_id=@m)",("m",match.MatchId));

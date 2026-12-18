@@ -64,7 +64,8 @@ internal sealed class RankedSettlementCoordinator(string connectionString)
                 guard.Parameters.AddWithValue("m",result.MatchId);
                 if(await guard.ExecuteScalarAsync(ct) is not Guid)return new(RankedSettlementStatus.Conflict);
             }
-            if(!await PostgresMatchSoftCoinBudget.MatchVerified(c,tx,result,ct)||
+            if(!RankedTerminalProducer.MatchesResult(c,tx,result,input.ParticipationPolicy,input.BotEverControlledSeat,requirePolicy:true)||
+                !await PostgresMatchSoftCoinBudget.MatchVerified(c,tx,result,ct)||
                 input.ParticipationPolicy is { } participation&&!await RoyalParticipationStore.MatchesAsync(c,tx,result,participation,ct))
                 return new(RankedSettlementStatus.Conflict);
             Guid? oldResult=null;byte[]? oldDigest=null;int oldWallet=0,oldRoyal=0,oldVictory=0;string? oldVictoryPolicy=null;

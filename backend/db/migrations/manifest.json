@@ -296,6 +296,11 @@
       "version": "059_ranked_match_start",
       "file": "059_ranked_match_start.sql",
       "sha256": "8898cd5ef6db29564ca5a931baa450832c8149fb4a13254118df4e4269e7bca1"
+    },
+    {
+      "version": "060_ranked_match_adjudication",
+      "file": "060_ranked_match_adjudication.sql",
+      "sha256": "dfc1d17f87e7d21c370ae462c070fbaf4a47e9d9d0c633b5d0cc3454251b100b"
     }
   ]
 }
