@@ -14,9 +14,10 @@ namespace Hokmnameh.Unity
         private readonly RoyalHallDragFence _fence=new RoyalHallDragFence();
         internal void Bind(RectTransform target,RectTransform layer,Action append)
         {_target=target;_layer=layer;_append=append;}
+        private bool CanDrag()=>isActiveAndEnabled&&TryGetComponent<Button>(out var button)&&button.IsInteractable();
         public void OnBeginDrag(PointerEventData e)
         {
-            if(!isActiveAndEnabled||_target==null||!_target.gameObject.activeInHierarchy||_layer==null||
+            if(!CanDrag()||_target==null||!_target.gameObject.activeInHierarchy||_layer==null||
                 _append==null||e==null||!_fence.Begin(e.pointerId,e.button==PointerEventData.InputButton.Left))return;
             // Unity's Button and drag handler share a GameObject; do not also fire the tap on drop.
             e.eligibleForClick=false;
@@ -42,12 +43,14 @@ namespace Hokmnameh.Unity
         public void OnEndDrag(PointerEventData e)
         {
             if(e==null||!_fence.Owns(e.pointerId))return;
-            bool inside=isActiveAndEnabled&&_ghost!=null&&_target!=null&&_target.gameObject.activeInHierarchy&&
+            bool inside=CanDrag()&&_ghost!=null&&_target!=null&&_target.gameObject.activeInHierarchy&&
                 RectTransformUtility.RectangleContainsScreenPoint(_target,e.position,e.pressEventCamera);
             bool accepted=_fence.End(e.pointerId,inside);
             Cleanup();if(accepted)_append?.Invoke();
         }
         private void Cleanup(){_fence.Cancel();if(_ghost!=null){_ghost.gameObject.SetActive(false);Destroy(_ghost.gameObject);}_ghost=null;}
         private void OnDisable()=>Cleanup();
+        private void OnApplicationFocus(bool focused){if(!focused)Cleanup();}
+        private void OnApplicationPause(bool paused){if(paused)Cleanup();}
     }
 }

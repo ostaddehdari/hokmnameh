@@ -49,18 +49,29 @@ namespace Hokmnameh.Unity
         private void RenderRoyalPuzzle(RectTransform pane)
         {
             var buttons=new List<Button>();
-            void Line(string value,float lo,float hi,int size=25,string spoken=null)
+            var hierarchy=_royalAccountAccessibility;
+            bool CurrentPanel()=>RoyalPanelInputPolicy.CanInvokeAction(
+                ReferenceEquals(hierarchy,_royalAccountAccessibility),_overlay==LobbyOverlay.RoyalAccount&&_royalAccountPuzzle,
+                isActiveAndEnabled&&pane!=null&&pane.gameObject.activeInHierarchy,true);
+            void Line(string value,float lo,float hi,int size=25,string spoken=null,bool approvedTranslation=false)
             {
                 var line=Place(pane,"Hall text",.06f,lo,.94f,hi);
-                Label(line,value,Paper,size,FontStyle.Bold);
+                Label(line,value,Paper,size,FontStyle.Bold,approvedTranslation&&_persian?spoken:null);
                 RoyalAccountAccessible(line,spoken??value,AccessibilityRole.StaticText);
             }
             Button Act(string title,float x0,float y0,float x1,float y1,Action action,bool enabled=true)
             {
-                var b=Card(pane,title,null,x0,y0,x1,y1,action);buttons.Add(b);
+                Button b=null;
+                Action guarded=()=>
+                {
+                    if(RoyalPanelInputPolicy.CanInvokeAction(ReferenceEquals(hierarchy,_royalAccountAccessibility),
+                        _overlay==LobbyOverlay.RoyalAccount&&_royalAccountPuzzle,CurrentPanel(),
+                        b!=null&&b.IsInteractable()&&b.gameObject.activeInHierarchy))action();
+                };
+                b=Card(pane,title,null,x0,y0,x1,y1,guarded);buttons.Add(b);
                 b.interactable=enabled;
                 RoyalAccountAccessible((RectTransform)b.transform,title,
-                    enabled?AccessibilityRole.Button:AccessibilityRole.StaticText,enabled?action:null);return b;
+                    enabled?AccessibilityRole.Button:AccessibilityRole.StaticText,enabled?guarded:null);return b;
             }
             Line("Secret room",.90f,.98f,36);
             var hall=RoyalAccountData?.Hall;
@@ -80,7 +91,7 @@ namespace Hokmnameh.Unity
             }
             else
             {
-                bool Current()=>_overlay==LobbyOverlay.RoyalAccount&&_royalAccountPuzzle&&ReferenceEquals(RoyalAccountData?.Hall,hall);
+                bool Current()=>CurrentPanel()&&ReferenceEquals(RoyalAccountData?.Hall,hall);
                 bool CanEdit()=>Current()&&!_hallBusy&&!_hallUnknown&&_hallReceipt?.status!="Solved";
                 void Add(string symbol)
                 {
@@ -115,7 +126,7 @@ namespace Hokmnameh.Unity
                 }
                 else if(_hallBusy||_hallUnknown||_hallReceipt?.status=="Solved")
                     Line("Progress and rewards are not live",.415f,.555f);
-                else if(_hallHintShown)Line(hall.hintEn,.385f,.555f,23,_persian?hall.hintFa:hall.hintEn);
+                else if(_hallHintShown)Line(hall.hintEn,.385f,.555f,23,_persian?hall.hintFa:hall.hintEn,true);
                 if(CanEdit())
                 {
                     Act(_hallHintShown?"Hide clue":"Free clue",.08f,.27f,.49f,.38f,()=>

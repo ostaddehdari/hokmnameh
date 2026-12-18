@@ -96,6 +96,16 @@ internal static class RoyalPresentationSmoke
             RoyalPanelInputPolicy.SlotLabel(1,"wrong",true)=="خانه ۲: خالی","RTL spatial and spoken order");
         assert(UiDesignSystem.Contrast(UiDesignSystem.Ink,UiDesignSystem.Brass)>=4.5&&
             UiDesignSystem.Contrast(UiDesignSystem.Ink,UiDesignSystem.Muted)>=4.5,"puzzle slot foreground contrast");
+        int puzzleCases=0;
+        foreach(bool same in new[]{false,true})foreach(bool mode in new[]{false,true})
+        foreach(bool pane in new[]{false,true})foreach(bool enabled in new[]{false,true})
+        {
+            assert(RoyalPanelInputPolicy.CanInvokeAction(same,mode,pane,enabled)==(same&&mode&&pane&&enabled),
+                "rebuilt or disabled Royal puzzle callback cannot change sequence or submit");
+            puzzleCases++;
+        }
+        assert(puzzleCases==16,"complete puzzle callback matrix");
+        Console.WriteLine("PASS: Royal live puzzle callback hierarchy and interactability fence (headless)");
         var drag=new RoyalHallDragFence();
         assert(!drag.Begin(19,false)&&drag.Begin(7,true)&&!drag.Begin(8,true)&&
             !drag.Owns(8)&&!drag.End(8,true)&&drag.Owns(7)&&drag.End(7,true)&&!drag.End(7,true),
