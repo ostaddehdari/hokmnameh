@@ -9,6 +9,8 @@ internal sealed record RankedDashboardReport(DateTimeOffset From,DateTimeOffset 
     IReadOnlyList<RankedCalibrationKpi> Calibration,int UnversionedCalibrationReceipts);
 internal sealed class RankedDashboardWindowTooLargeException:InvalidOperationException
 {}
+internal sealed class RankedDashboardReceiptInvalidException:InvalidOperationException
+{}
 
 // Only trusted in-process receipt producers can append. No user or admin HTTP
 // writer, no synthetic default data. Receipts are terminal observations, not
@@ -51,19 +53,46 @@ internal sealed class PostgresRankedKpiStore(string connectionString)
         var queue=await ReadAsync<RankedQueueMetric>(c,tx,"ranked_queue_kpi_receipts_v1","ticket_id",from,until,ct);
         var calibration=await ReadAsync<RankedCalibrationReceipt>(c,tx,"ranked_calibration_kpi_receipts_v1","match_id",from,until,ct);
         await tx.CommitAsync(ct);
-        return new(from,until,queue.Count,calibration.Count,RankedPolicyTelemetry.Queue(queue),
-            RankedPolicyTelemetry.Calibrate(calibration),calibration.Count(x=>!RankedPolicyTelemetry.HasCalibrationVersions(x)));
+        try
+        {
+            return new(from,until,queue.Count,calibration.Count,RankedPolicyTelemetry.Queue(queue),
+                RankedPolicyTelemetry.Calibrate(calibration),calibration.Count(x=>!RankedPolicyTelemetry.HasCalibrationVersions(x)));
+        }
+        catch(ArgumentException){throw new RankedDashboardReceiptInvalidException();}
     }
     private static async Task<List<T>> ReadAsync<T>(NpgsqlConnection c,NpgsqlTransaction tx,string table,string key,
         DateTimeOffset from,DateTimeOffset until,CancellationToken ct) where T:class
     {
-        await using var cmd=new NpgsqlCommand($"SELECT body::text FROM {table} WHERE observed_at>=@from AND observed_at<@until ORDER BY observed_at,{key} LIMIT @limit",c,tx);
+        await using var cmd=new NpgsqlCommand($"SELECT {key},observed_at,body::text FROM {table} WHERE observed_at>=@from AND observed_at<@until ORDER BY observed_at,{key} LIMIT @limit",c,tx);
         cmd.Parameters.AddWithValue("from",from);cmd.Parameters.AddWithValue("until",until);cmd.Parameters.AddWithValue("limit",Limit+1);
         var rows=new List<T>();await using var reader=await cmd.ExecuteReaderAsync(ct);
         while(await reader.ReadAsync(ct))
         {
             if(rows.Count==Limit)throw new RankedDashboardWindowTooLargeException();
-            rows.Add(JsonSerializer.Deserialize<T>(reader.GetString(0))??throw new InvalidOperationException("Invalid telemetry receipt."));
+            try
+            {
+                using var document=JsonDocument.Parse(reader.GetString(2));
+                var body=document.RootElement;
+                if(body.ValueKind!=JsonValueKind.Object)throw new RankedDashboardReceiptInvalidException();
+                // Do not turn missing required fields into default evidence. Legacy
+                // calibration receipts deliberately may omit both version fields.
+                string[] required=typeof(T)==typeof(RankedQueueMetric)?
+                    ["TicketId","QueueType","Region","League","EnqueuedAt","ObservedUntil"]:
+                    ["MatchId","Kind","SkillBand","PredictedTeam0Win","WinningTeam"];
+                if(required.Any(name=>!body.TryGetProperty(name,out var value)||value.ValueKind==JsonValueKind.Null))
+                    throw new RankedDashboardReceiptInvalidException();
+                var row=body.Deserialize<T>()??throw new RankedDashboardReceiptInvalidException();
+                var id=reader.GetGuid(0);
+                if(row is RankedQueueMetric q)
+                {
+                    if(q.TicketId!=id||q.ObservedUntil!=reader.GetFieldValue<DateTimeOffset>(1))
+                        throw new RankedDashboardReceiptInvalidException();
+                }
+                else if(row is not RankedCalibrationReceipt cal||cal.MatchId!=id)
+                    throw new RankedDashboardReceiptInvalidException();
+                rows.Add(row);
+            }
+            catch(JsonException){throw new RankedDashboardReceiptInvalidException();}
         }
         return rows;
     }

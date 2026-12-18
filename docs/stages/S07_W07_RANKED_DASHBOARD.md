@@ -16,3 +16,6 @@ body extension; no old data is updated or deleted. Version labels are trusted
 producer metadata, not proof of actual model provenance, approval or accuracy.
 Isolated synthetic data/DB/HTTP tests are not the required real adjudicated
 cohort, calibration or policy approval.
+
+### Durable receipt integrity (candidate)
+The read window binds each JSON receipt ID to its database primary key and each queue terminal timestamp to `observed_at`. Required non-null fields must be present before deserialization, so an absent adjudicated outcome or probability cannot become a default observation. A malformed, misbound or semantically invalid receipt rejects the entire selected window with a non-cacheable `503 telemetry_invalid`; no partial aggregate or row identity is exposed. Calibration observation time is trusted database metadata: there is no corresponding payload field to compare. Existing unversioned receipts with complete historical core fields remain counted separately, not rewritten or treated as versioned. Isolated PostgreSQL/HTTP fixtures do not prove genuine adjudication or calibration.
