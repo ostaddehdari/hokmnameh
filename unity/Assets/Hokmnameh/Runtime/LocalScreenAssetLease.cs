@@ -1,9 +1,27 @@
 #nullable disable
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 
 namespace Hokmnameh.Unity
 {
+    // Each provider acquisition transfers a distinct one-shot handle object.
+    // Weak keys retain the transfer fence without retaining abandoned assets.
+    internal static class LocalScreenAssetHandleOwnership
+    {
+        private static readonly ConditionalWeakTable<IDisposable,object> Seen =
+            new ConditionalWeakTable<IDisposable,object>();
+        private static readonly object Marker = new object();
+        internal static bool TryTransfer(IDisposable handle)
+        {
+            lock(Seen)
+            {
+                if(Seen.TryGetValue(handle,out _))return false;
+                Seen.Add(handle,Marker);return true;
+            }
+        }
+    }
+
     // Candidate driver-independent ownership contract for LOCAL per-screen art.
     // Unity/Addressables callers must run it on the main thread, attach their
     // owned handle before observing completion, and never cache the asset
@@ -38,9 +56,14 @@ namespace Hokmnameh.Unity
         }
         internal Ticket Begin(string key)
         {
-            Close();
-            if(key==null||!_allowed.Contains(key))return null;
-            return _current=new Ticket(this,key);
+            // Establish the next screen before releasing the old one: a
+            // provider's Dispose can synchronously navigate again or close.
+            // That newer navigation wins rather than leaking its handle.
+            var old=_current;
+            var next=key!=null&&_allowed.Contains(key)?new Ticket(this,key):null;
+            _current=next;
+            Retire(old);
+            return Current(next)?next:null;
         }
         private bool Current(Ticket ticket)=>ticket!=null&&ReferenceEquals(ticket,_current)&&!ticket.Cancelled;
         // Transfer one distinct owned handle from the provider. A stale
@@ -49,12 +72,12 @@ namespace Hokmnameh.Unity
         internal bool Attach(Ticket ticket,IDisposable handle)
         {
             if(handle==null)throw new ArgumentNullException(nameof(handle));
-            if(ticket==null||!ReferenceEquals(ticket.Owner,this)){handle.Dispose();return false;}
-            if(ticket.Handle!=null)
-            {
-                if(!ReferenceEquals(ticket.Handle,handle))handle.Dispose();
-                return false;
-            }
+            // Fence repeated delivery even after rejecting it, on another
+            // ticket or through another lease instance. A handle object is
+            // never a reusable acquisition, including after failed disposal.
+            if(!LocalScreenAssetHandleOwnership.TryTransfer(handle))return false;
+            if(ticket==null||!ReferenceEquals(ticket.Owner,this)||ticket.Handle!=null)
+            {handle.Dispose();return false;}
             ticket.Handle=handle;
             if(Current(ticket))return true;
             Release(ticket);return false;
@@ -76,11 +99,15 @@ namespace Hokmnameh.Unity
             if(ticket.Handle==null||ticket.Released)return;
             ticket.Released=true;ticket.Handle.Dispose();
         }
+        private static void Retire(Ticket old)
+        {
+            if(old==null)return;
+            old.Cancelled=true;Release(old);
+        }
         internal void Close()
         {
             var old=_current;_current=null;
-            if(old==null)return;
-            old.Cancelled=true;Release(old);
+            Retire(old);
         }
     }
 }
