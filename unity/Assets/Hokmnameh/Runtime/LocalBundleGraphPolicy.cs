@@ -52,17 +52,30 @@ namespace Hokmnameh.Unity
         {
             if(string.IsNullOrEmpty(path))return false;
             int at;
-            if(path[0]=='/')at=1;
+            bool windows=path[0]!='/';
+            if(!windows)at=1;
             else if(path.Length>3&&(path[0]>='A'&&path[0]<='Z'||path[0]>='a'&&path[0]<='z')&&
                 path[1]==':'&&path[2]=='/')at=3;
             else return false;
             foreach(string part in path.Substring(at).Split('/'))
             {
-                if(part.Length==0||part=="."||part==".."||part.Trim()!=part||part.EndsWith(".",StringComparison.Ordinal))return false;
+                if(part.Length==0||part=="."||part==".."||part.Trim()!=part||part.EndsWith(".",StringComparison.Ordinal)||
+                    windows&&ReservedDeviceSegment(part))return false;
                 foreach(char ch in part)
                     if(char.IsControl(ch)||char.IsSurrogate(ch)||":?#%!\\<>|*\"".IndexOf(ch)>=0)return false;
             }
             return true;
+        }
+
+        // Conservative portable-asset naming rule: do not let an ordinary
+        // filename or folder resolve to a legacy Windows device instead.
+        private static bool ReservedDeviceSegment(string part)
+        {
+            int dot=part.IndexOf('.');
+            string stem=(dot<0?part:part.Substring(0,dot)).TrimEnd(' ').ToUpperInvariant();
+            if(stem=="CON"||stem=="PRN"||stem=="AUX"||stem=="NUL"||stem=="CONIN$"||stem=="CONOUT$")return true;
+            return stem.Length==4&&(stem.StartsWith("COM",StringComparison.Ordinal)||stem.StartsWith("LPT",StringComparison.Ordinal))&&
+                (stem[3]>='1'&&stem[3]<='9'||stem[3]=='\u00b9'||stem[3]=='\u00b2'||stem[3]=='\u00b3');
         }
 
         // Catalog-relative bundle paths: ASCII only, case-exact, no alternate
@@ -73,7 +86,7 @@ namespace Hokmnameh.Unity
             if(string.IsNullOrEmpty(path)||path.Length>240)return false;
             foreach(string part in path.Split('/'))
             {
-                if(part.Length==0||part=="."||part==".."||part.EndsWith(".",StringComparison.Ordinal))return false;
+                if(part.Length==0||part=="."||part==".."||part.EndsWith(".",StringComparison.Ordinal)||ReservedDeviceSegment(part))return false;
                 foreach(char ch in part)
                     if(!(ch>='a'&&ch<='z'||ch>='A'&&ch<='Z'||ch>='0'&&ch<='9'||ch=='.'||ch=='_'||ch=='-'))return false;
             }
@@ -99,8 +112,14 @@ namespace Hokmnameh.Unity
                 reviewedRelativeBundles==null||graph==null||graph.Count<2||graph.Count>MaximumNodes||
                 reviewedRelativeBundles.Count!=graph.Count-1)return false;
             var approved=new HashSet<string>(StringComparer.Ordinal);
+            // Exact catalog matching remains case-sensitive, but the reviewed
+            // build must also be portable to a case-insensitive filesystem.
+            var portable=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach(string path in reviewedRelativeBundles)
-                if(!Relative(path)||!path.EndsWith(".bundle",StringComparison.Ordinal)||!approved.Add(path))return false;
+                if(!Relative(path)||!path.EndsWith(".bundle",StringComparison.Ordinal)||!approved.Add(path)||!portable.Add(path))return false;
+            foreach(string path in approved)
+                for(int slash=path.IndexOf('/');slash>=0;slash=path.IndexOf('/',slash+1))
+                    if(portable.Contains(path.Substring(0,slash)))return false; // bundle cannot also be a directory
             string prefix=streamingRoot+"/";
             int edges=0;
             var used=new HashSet<string>(StringComparer.Ordinal);
