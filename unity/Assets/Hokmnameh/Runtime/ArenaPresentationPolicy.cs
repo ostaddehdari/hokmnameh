@@ -16,8 +16,17 @@ namespace Hokmnameh.Unity
                 ArenaActionKind.Pass=>value==-1,
                 _=>false
             });
+        // Confirmation displays only an explicitly selected and still legal
+        // card in the caller's private seat projection, never another hand.
+        internal static bool TryConfirmationCard(ArenaSeatSnapshot view,int seat,int revision,ArenaActionKind kind,int value,out int card)
+        {
+            card=-1;
+            if((kind!=ArenaActionKind.PlayCard&&kind!=ArenaActionKind.BreakSuit)||
+                !CanConfirm(view,seat,revision,kind,value))return false;
+            card=value;return true;
+        }
         internal static int SecondsRemaining(ArenaSeatSnapshot view)=>
-            view==null||view.Phase==ArenaPhase.Finished||view.RemainingMs<=0?0:(int)Math.Min(30,(view.RemainingMs+999)/1000);
+            view==null||view.Phase==ArenaPhase.Finished||view.RemainingMs<=0?0:(int)((Math.Min(30000L,view.RemainingMs)+999)/1000);
         internal static bool IsPower(ArenaActionKind kind)=>kind==ArenaActionKind.VetoTrump||kind==ArenaActionKind.DelegateTrump||
             kind==ArenaActionKind.TransferLead||kind==ArenaActionKind.BreakSuit;
     }
@@ -32,11 +41,14 @@ namespace Hokmnameh.Unity
         internal void Reset(){revision=-1;until=0;clock=-1;active=null;}
         internal void Observe(int currentRevision,ArenaActionReceipt? action,long now)
         {
-            if(now<clock||now<0||currentRevision<revision){active=null;until=0;return;}
+            if(now<clock||now<0||currentRevision<revision||currentRevision<1){active=null;until=0;return;}
             clock=now;
             if(currentRevision==revision)return;
+            bool contiguous=revision>=1&&(long)currentRevision==(long)revision+1;
             revision=currentRevision;active=null;until=0;
-            if(action is ArenaActionReceipt receipt&&receipt.Revision==currentRevision&&!receipt.IsTimeout&&
+            // First view/resume and skipped revisions establish a baseline;
+            // a retained public receipt is not a newly observed action.
+            if(contiguous&&action is ArenaActionReceipt receipt&&receipt.Revision==currentRevision&&!receipt.IsTimeout&&
                 ArenaPresentationPolicy.IsPower(receipt.Kind)&&now<=long.MaxValue-500)
             {active=receipt.Kind;until=now+500;}
         }

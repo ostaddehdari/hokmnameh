@@ -164,6 +164,12 @@ internal static class ArenaRulesScenarios
             "separate own-seat projection for follow and break options");
         Need(other.LegalCards.Length == 0 && other.BreakSuitCards.Length == 0 &&
             other.AvailableActions.Length == 0, "other seat cannot inspect acting seat's choices");
+        Need(ArenaPresentationPolicy.TryConfirmationCard(own,1,own.Revision,ArenaActionKind.PlayCard,1,out int ordinary)&&ordinary==1&&
+            ArenaPresentationPolicy.TryConfirmationCard(own,1,own.Revision,ArenaActionKind.BreakSuit,13,out int breaking)&&breaking==13&&
+            !ArenaPresentationPolicy.TryConfirmationCard(own,2,own.Revision,ArenaActionKind.BreakSuit,13,out var hidden)&&hidden==-1&&
+            !ArenaPresentationPolicy.TryConfirmationCard(own,1,own.Revision,ArenaActionKind.PlayCard,13,out _)&&
+            !ArenaPresentationPolicy.TryConfirmationCard(own,1,own.Revision-1,ArenaActionKind.BreakSuit,13,out _),
+            "confirmation preview carries only valid exact selected own card; no foreign, off-suit or stale preview");
         Need(Take(round, 1, 105, ArenaActionKind.PlayCard, 13).Status == ArenaActionStatus.NotAllowed &&
             Take(round, 1, 106, ArenaActionKind.BreakSuit, 1).Status == ArenaActionStatus.NotAllowed &&
             round.Snapshot(1, Start).YourCharges == 2, "ordinary off-suit and same-suit Break are both refused");
@@ -192,7 +198,11 @@ internal static class ArenaRulesScenarios
         Need(!ArenaPresentationPolicy.CanConfirm(next,0,view.Revision,ArenaActionKind.DelegateTrump,-1)&&
             ArenaPresentationPolicy.CanConfirm(round.Snapshot(2,Start),2,next.Revision,ArenaActionKind.ChooseTrump,1),
             "stale selection closed on revision and correct delegated seat");
-        var cue=new ArenaPowerCue();cue.Observe(next.Revision,next.LastAction,Start);
+        var cue=new ArenaPowerCue();cue.Observe(view.Revision,view.LastAction,Start);
+        cue.Observe(next.Revision,next.LastAction,Start);
+        var lateCue=new ArenaPowerCue();
+        lateCue.Observe(next.Revision,next.LastAction,Start);
+        Need(!lateCue.Highlight(next.Revision,next.LastAction,Start,true,false),"initial retained action never replays");
         foreach(int seat in Enumerable.Range(0,4))
         {
             var own=round.Snapshot(seat,Start);
@@ -203,6 +213,21 @@ internal static class ArenaRulesScenarios
         }
         Need(!cue.Highlight(next.Revision,next.LastAction,Start+500,true,false)&&
             !cue.Highlight(next.Revision,next.LastAction,Start+1,true,false),"expired cue cannot replay on clock rollback");
+        // Skip over genuine public authority revisions, then observe the next
+        // contiguous action: only the latter may have an animated highlight.
+        RequireAccepted(Take(round,2,91,ArenaActionKind.ChooseTrump,1),"delegated proposal");
+        RequireAccepted(Take(round,1,92,ArenaActionKind.VetoTrump),"opponent veto after proposal");
+        var skipped=round.Snapshot(0,Start);
+        lateCue.Observe(skipped.Revision,skipped.LastAction,Start);
+        Need(!lateCue.Highlight(skipped.Revision,skipped.LastAction,Start,true,false),"power after skipped revision is baseline, not replay");
+        RequireAccepted(Take(round,2,93,ArenaActionKind.ChooseTrump,2),"alternative trump");
+        var observed=round.Snapshot(0,Start);
+        lateCue.Observe(observed.Revision,observed.LastAction,Start);
+        RequireAccepted(Take(round,0,94,ArenaActionKind.TransferLead),"subsequent exact lead transfer");
+        var transferred=round.Snapshot(0,Start);
+        lateCue.Observe(transferred.Revision,transferred.LastAction,Start);
+        Need(lateCue.Highlight(transferred.Revision,transferred.LastAction,Start,true,false),"new contiguous public power appears");
+        Console.WriteLine("PASS: S14-W02-T01/T02/T03 exact private card confirmation and no replay of retained or skipped public power cues");
         Console.WriteLine("PASS: S14-W02-T01/T02/T03 tactical selection exact revision/seat/deadline, public-only optional cue and reduced motion; synthetic");
     }
 
