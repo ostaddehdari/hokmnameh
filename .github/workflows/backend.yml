@@ -280,6 +280,12 @@ jobs:
           docker compose restart api
           ./deploy/scripts/check.sh
           node tools/test-match-audit.mjs
+      - name: Exercise actual disposable database and loopback proxy loss
+        run: |
+          set -euo pipefail
+          docker compose restart api
+          ./deploy/scripts/check.sh
+          node tools/test-isolated-chaos.mjs
       - name: Verify health alert delivery
         run: node tools/test-health-monitor.mjs
       - name: Clean up operations drill
