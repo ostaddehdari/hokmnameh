@@ -263,6 +263,37 @@ internal static class RankedStartPostgresSmoke
             await Count("SELECT count(*) FROM royal_piece_awards_v1 WHERE match_id=@m")==winners&&
             (await coordinator.ApplyAsync(settlement)).Status==RankedSettlementStatus.Replay,
             "real ranked adjudication settles exactly one piece per eligible winner, no bot coin, replay no duplicates");
+        foreach(var user in users)
+        {
+            assert(await queue.ReadOwnAsync(user)==null&&await starter.ReadOwnAsync(user)==null,
+                "settled match no longer owns active queue or allocation claim");
+            assert(await starter.ReadOwnAsync(user,started.MatchId)==started,"historical start remains own-account readable");
+        }
+        assert(await Scalar("SELECT count(*) FROM ranked_queue_tickets_v1 WHERE reservation_id=@r AND state='completed'",("r",rId)) is long done&&done==4,
+            "consumed four solo tickets preserved as completed, not cancelled");
+        async Task<RankedQueueWrite> EnterAgain(Guid account,Guid ticket)
+        {
+            var retryAt=now.AddSeconds(31);
+            return await queue.EnqueueAsync(account,ticket,null,null,
+                [new(account,true,true,true,false,new RankedSkill(100,.1),RankedParticipation.None,true)],
+                [new(account,"fixture",retryAt,5,40,5,.01)],
+                new("fixture-ranked-start",TimeSpan.FromMinutes(2),2,100,30,.05),"fixture",retryAt);
+        }
+        assert(await EnterAgain(users[0],tickets[0].TicketId)==RankedQueueWrite.Conflict,
+            "completed ticket cannot be reused");
+        var nextTickets=users.Select(_=>Guid.NewGuid()).ToArray();
+        var reentries=await Task.WhenAll(Enumerable.Range(0,4).Select(i=>EnterAgain(users[i],nextTickets[i])));
+        assert(reentries.All(x=>x==RankedQueueWrite.Appended),"same four accounts can actually reenter after terminal settlement");
+        assert(await EnterAgain(users[0],Guid.NewGuid())==RankedQueueWrite.Conflict&&
+            await EnterAgain(users[0],nextTickets[0])==RankedQueueWrite.AlreadyRecorded,
+            "new admission is still exclusive and exact retry is idempotent");
+        assert((await coordinator.ApplyAsync(settlement)).Status==RankedSettlementStatus.Replay,
+            "old settlement replay after new admission is a read-only replay");
+        for(int i=0;i<4;i++)
+            assert((await queue.ReadOwnAsync(users[i]))?.TicketId==nextTickets[i]&&
+                await starter.ReadOwnAsync(users[i],started.MatchId)==started,
+                "old settlement keeps fresh claim and historical result");
+        Console.WriteLine("PASS: completed ranked match retires active claims without deleting history; four actual reentries and replay isolation");
         Console.WriteLine("PASS: S08-W05-T01 authoritative terminal E04 replay, explicit approval, exact participation and real Royal settlement");
         clock.Current=now.AddSeconds(31);
         assert(await starter.StartAsync(authority.Actor,cId,rId)==started&&

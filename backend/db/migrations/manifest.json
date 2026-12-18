@@ -301,6 +301,11 @@
       "version": "060_ranked_match_adjudication",
       "file": "060_ranked_match_adjudication.sql",
       "sha256": "dfc1d17f87e7d21c370ae462c070fbaf4a47e9d9d0c633b5d0cc3454251b100b"
+    },
+    {
+      "version": "061_ranked_completed_reservation",
+      "file": "061_ranked_completed_reservation.sql",
+      "sha256": "38f58a1d417036538f56d8acf6003aaa7241b30ccee17abc12062f128253937b"
     }
   ]
 }
