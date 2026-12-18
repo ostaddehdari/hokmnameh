@@ -25,3 +25,6 @@ trusted chronological winner; held or participation-excluded receipts still
 retain their own explicit disposition and fence the contradictory observation.
 Disjoint cohorts may proceed. This is a conservative input-quality guard in
 shadow replay only; no rating writer or policy activation is introduced.
+
+## Follow-up: reproducible shadow calibration identity
+The internal shadow report now binds exact finite numerical parameters (IEEE-754 bit patterns and version), the sorted validated initial seed set (including UTC as-of), and the actual applied calibration cohort separately using domain-versioned SHA-256 fingerprints of typed canonical projections. Reordered input or seat lists do not alter the fingerprints; changed parameters under the same label, changes in seeds, outcome changes and different applied subsets can be distinguished. The cohort covers the applied evidence identifiers, terminal audit checksum/sequence, start/adjudication timestamps and outcome, participation policy and team roster, not the predictions. It identifies the actual Brier denominator, not all held/excluded inputs or a complete dataset provenance proof. Digests stay internal, are not anonymization, signatures or authorization, and no new public API or MMR writer is introduced. Synthetic cases validate separation only; real dataset, policy and human review remain outstanding.
