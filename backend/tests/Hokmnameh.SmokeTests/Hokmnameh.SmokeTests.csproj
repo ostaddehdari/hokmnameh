@@ -115,6 +115,7 @@
     <Compile Include="../../src/Hokmnameh.Api/RoyalPublishedCollections.cs" Link="Api/RoyalPublishedCollections.cs" />
     <Compile Include="../../src/Hokmnameh.Api/PostgresRoyalRegistry.cs" Link="Api/PostgresRoyalRegistry.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalFocusEndpoints.cs" Link="Api/RoyalFocusEndpoints.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalShowcaseEndpoints.cs" Link="Api/RoyalShowcaseEndpoints.cs" />
     <Compile Include="../../src/Hokmnameh.Api/PostgresRoyalSchedule.cs" Link="Api/PostgresRoyalSchedule.cs" />
     <Compile Include="../../src/Hokmnameh.Api/PostgresRoyalVictoryLedger.cs" Link="Api/PostgresRoyalVictoryLedger.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalStoryRegistryStore.cs" Link="Api/RoyalStoryRegistryStore.cs" />

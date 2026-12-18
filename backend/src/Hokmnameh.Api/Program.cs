@@ -202,6 +202,7 @@ api.MapDevelopmentSocialProfiles(app);
 api.MapDevelopmentSocialClubs(app);
 api.MapDevelopmentArena(app);
 api.MapDevelopmentRoyalFocus(app);
+api.MapDevelopmentRoyalShowcase(app);
 api.MapSponsoredSkinPresentation(app.Configuration);
 api.MapDecisionReports(app.Services);
 if (api.MapSponsoredTournaments(app.Configuration))
