@@ -246,6 +246,11 @@
       "version": "049_ranked_kpi_receipts",
       "file": "049_ranked_kpi_receipts.sql",
       "sha256": "efc1d68446cb50b744e199cb83a65aa6aa901d094d76c008a50aed8035edb412"
+    },
+    {
+      "version": "050_ranked_integrity_cases",
+      "file": "050_ranked_integrity_cases.sql",
+      "sha256": "739be43cc5054a2395a0fd832ef21678a12f23baf614c1825298e5462a3121b7"
     }
   ]
 }

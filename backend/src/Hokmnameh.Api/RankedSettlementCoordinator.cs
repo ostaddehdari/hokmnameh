@@ -114,6 +114,7 @@ internal sealed class RankedSettlementCoordinator(string connectionString)
                 insert.Parameters.AddWithValue("royal",royal);
                 if(await insert.ExecuteNonQueryAsync(ct)!=1)return new(RankedSettlementStatus.Conflict);
             }
+            await PostgresRankedIntegrityStore.RecordSettlementAsync(c,tx,result,input.BotEverControlledSeat==false,ct);
             await tx.CommitAsync(ct);
             return new(RankedSettlementStatus.Committed,wallet,royal);
         }
