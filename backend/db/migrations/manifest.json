@@ -281,6 +281,11 @@
       "version": "056_royal_health_evidence",
       "file": "056_royal_health_evidence.sql",
       "sha256": "f629a457c571328ab5a578c7f71ebfb7c3f8b09687e325e9d07657eca701c8b6"
+    },
+    {
+      "version": "057_ranked_recovery_approval",
+      "file": "057_ranked_recovery_approval.sql",
+      "sha256": "a8f32483ded6e868253eee2e390ab3697c86c1dfc166cb067da2a400fddb5f56"
     }
   ]
 }

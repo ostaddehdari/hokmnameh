@@ -64,6 +64,7 @@ internal sealed class PostgresRankedReadyStore(string connectionString)
             while(await r.ReadAsync(ct)) rows.Add((r.GetGuid(0),r.GetGuid(1),r.GetInt16(2),r.GetFieldValue<DateTimeOffset>(3),r.GetBoolean(4)));
         }
         if(rows.Count!=4||rows.Select(x=>x.Account).Distinct().Count()!=4) return null;
+        if(await RankedRecoveryGate.IsRestrictedAsync(c,tx,rows.Select(x=>x.Account).ToArray(),now,ct))return null;
         var tickets=ToTickets(rows);
         long fence;
         await using(var add=new NpgsqlCommand("""

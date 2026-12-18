@@ -139,6 +139,7 @@ internal sealed class PostgresRankedQueueStore(string connectionString)
         }
         var ids=ordered.Select(x=>x.AccountId).Order().ToArray();
         if(!await LockAccounts(c,tx,ids,true,ct)||await HasAllocation(c,tx,ids,ct)) return RankedQueueWrite.Conflict;
+        if(await RankedRecoveryGate.IsRestrictedAsync(c,tx,ids,now,ct))return RankedQueueWrite.AdmissionRejected;
         var fingerprint=SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {
             ticket,partyId,partyVersion,region,networkPolicy.Version,subjects=ordered,
             measurements=ordered.Select(s=>byAccount[s.AccountId]).ToArray()
