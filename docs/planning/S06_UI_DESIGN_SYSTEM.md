@@ -59,3 +59,14 @@ or independent device acceptance. All supplied automated fixtures are synthetic;
 actual Unity compilation/import, approved cohort, device runs and GPU/profile
 acceptance remain open. No user ID, device serial, private telemetry or credentials
 are captured in the sidecar.
+
+## Follow-up: impossible touch viewport
+
+A positive safe-area sliver still counts as measured geometry, but cannot enable
+interaction when even a single existing 48dp target is physically impossible.
+The IMGUI route checks the scaled hand width (including its reserved gaps) and
+height and cancels local drag/selection/hot control while hidden. The uGUI lobby
+hides when the clipped rectangle is smaller than one target and reevaluates
+visibility under a DPI-only change. The prior bounded DPI estimate/fallback is
+unchanged. This is a conservative necessary condition, not proof that all
+controls meet 48dp or that real Android geometry/visual acceptance passed.

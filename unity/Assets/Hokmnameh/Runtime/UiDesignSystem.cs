@@ -57,17 +57,44 @@ namespace Hokmnameh.Unity
     // unknown or implausible values use a reference-pixel fallback, not a device claim.
     public static class HandGridPolicy
     {
+        private const float Spacing = 8f, SideAllowance = 28f;
+        private static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
+
+        public static float TargetPixels(float dpi)
+        {
+            float target = UiDesignSystem.MinimumTouchDp;
+            if (Finite(dpi) && dpi >= 80f && dpi <= 640f)
+                target = Math.Max(target, UiDesignSystem.MinimumTouchDp * dpi / 160f);
+            return target;
+        }
+
+        // Necessary, not sufficient, for a usable device UI. Refuse an
+        // interactive viewport that cannot hold even one physical hit target,
+        // including the hand's existing horizontal scroll/gap allowance.
+        public static bool CanFitSingleTarget(SafeAreaFrame frame, float dpi)
+        {
+            if (!Finite(frame.X) || !Finite(frame.Y) || !Finite(frame.Width) ||
+                !Finite(frame.Height) || !Finite(frame.Scale) || frame.Scale <= 0f) return false;
+            double target = TargetPixels(dpi);
+            return (frame.Width - SideAllowance - Spacing) * (double)frame.Scale >= target
+                && frame.Height * (double)frame.Scale >= target;
+        }
+
+        public static bool CanFitSingleTarget(SafeScreenBounds bounds, float dpi)
+        {
+            double target = TargetPixels(dpi);
+            return Finite(bounds.Left) && Finite(bounds.Right) && Finite(bounds.Bottom) && Finite(bounds.Top)
+                && (double)bounds.Right - bounds.Left >= target && (double)bounds.Top - bounds.Bottom >= target;
+        }
+
         public static HandGridLayout Create(SafeAreaFrame frame, int count, float dpi)
         {
-            const float spacing = 8f, sideAllowance = 28f;
-            float target = UiDesignSystem.MinimumTouchDp;
-            if (!float.IsNaN(dpi) && !float.IsInfinity(dpi) && dpi >= 80f && dpi <= 640f)
-                target = Math.Max(target, UiDesignSystem.MinimumTouchDp * dpi / 160f);
+            float target = TargetPixels(dpi);
             if (!(frame.Scale > 0f) || float.IsInfinity(frame.Scale) ||
                 !(frame.Width > 0f) || float.IsInfinity(frame.Width))
                 return new HandGridLayout(1, 58f, target);
-            float cell = Math.Max(56f, target / frame.Scale) + spacing;
-            int capacity = (int)Math.Max(1f, Math.Min(7f, Math.Floor((frame.Width - sideAllowance) / cell)));
+            float cell = Math.Max(56f, target / frame.Scale) + Spacing;
+            int capacity = (int)Math.Max(1f, Math.Min(7f, Math.Floor((frame.Width - SideAllowance) / cell)));
             count = Math.Max(0, Math.Min(13, count));
             int rows = count > 0 ? (count + capacity - 1) / capacity : 1;
             int columns = Math.Max(1, (count + rows - 1) / rows);
@@ -95,9 +122,11 @@ namespace Hokmnameh.Unity
         private int width, height;
 
         public bool Refresh(int w, int h, float x, float y, float sw, float sh,
-            out SafeScreenBounds bounds, out bool visible)
+            out SafeScreenBounds bounds, out bool visible, float dpi = 0f)
         {
-            visible = SafeAreaLayout.TryClip(w, h, x, y, sw, sh, out bounds);
+            visible = SafeAreaLayout.TryClip(w, h, x, y, sw, sh, out bounds)
+                && HandGridPolicy.CanFitSingleTarget(bounds, dpi);
+            if (!visible) bounds = default;
             bool changed = !initialized || visible != valid || width != w || height != h
                 || (visible && (bounds.Left != previous.Left || bounds.Right != previous.Right
                     || bounds.Bottom != previous.Bottom || bounds.Top != previous.Top));

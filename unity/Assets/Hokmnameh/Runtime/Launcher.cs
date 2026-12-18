@@ -524,10 +524,13 @@ namespace Hokmnameh.Unity
                 return;
             }
             var safe = Screen.safeArea;
-            if (!SafeAreaLayout.TryCreate(Screen.width, Screen.height, safe.x, safe.y,
-                    safe.width, safe.height, out var frame))
+            if (!SafeAreaLayout.TryCreateInteractive(Screen.width, Screen.height, safe.x, safe.y,
+                    safe.width, safe.height, Screen.dpi, out var frame))
             {
                 _cutView.CancelDrag();
+                _matchTable.ClearSelection();
+                // Do not deliver a stale IMGUI press after a transient viewport.
+                GUIUtility.hotControl = 0;
                 return;
             }
 
