@@ -423,6 +423,8 @@ jobs:
         run: node tools/test-s06-ui-profile.mjs
       - name: Synthetic S06 package inventory binding and rejection
         run: node tools/test-s06-package-inventory.mjs
+      - name: S06 local bundle build exact-byte fixture and rejection
+        run: node tools/test-s06-local-bundle-build.mjs
 
   arena-synthetic-acceptance:
     name: S14 Arena rules and isolated pilot
