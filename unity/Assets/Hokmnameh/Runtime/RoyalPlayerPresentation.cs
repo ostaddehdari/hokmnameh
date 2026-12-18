@@ -61,10 +61,6 @@ namespace Hokmnameh.Unity
     // hidden by a safe-area change, or its button disabled.
     internal static class RoyalPanelInputPolicy
     {
-        internal static bool CanInvoke(bool currentHierarchy, bool activeModal, bool activeControl,
-            bool interactable, bool assistiveActive) =>
-            currentHierarchy && activeModal && activeControl && interactable && assistiveActive;
-
         internal static int VisualColumn(int logical, bool rtl) =>
             logical >= 0 && logical < 3 ? (rtl ? 2 - logical : logical) : -1;
 

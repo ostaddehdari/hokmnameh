@@ -53,7 +53,7 @@ namespace Hokmnameh.Unity
             {
                 bool visible=control!=null&&control.gameObject.activeInHierarchy;
                 bool enabled=visible&&control.TryGetComponent<Button>(out var button)&&button.IsInteractable();
-                if(!RoyalPanelInputPolicy.CanInvoke(ReferenceEquals(hierarchy,_royalAccountAccessibility),
+                if(!LobbyPresentationPolicy.CanInvokeAccessibility(ReferenceEquals(hierarchy,_royalAccountAccessibility),
                     _overlay==LobbyOverlay.RoyalAccount,visible,enabled,
                     AssistiveSupport.isScreenReaderEnabled&&ReferenceEquals(AssistiveSupport.activeHierarchy,hierarchy)))return false;
                 action();return true;
@@ -105,6 +105,7 @@ namespace Hokmnameh.Unity
             {
                 LoadRoyalAccountLabels();_royalAccountAccessibility=new AccessibilityHierarchy();
                 var data=RoyalAccountData;
+                var hierarchy=_royalAccountAccessibility;
                 _royalAccountRoot=OverlayFrame("Royal own account",_persian,out var pane);
                 void Line(string value,float lower,float upper,int size=25,string spoken=null)
                 {
@@ -114,8 +115,11 @@ namespace Hokmnameh.Unity
                 }
                 Button ActionCard(string title,float left,float lower,float right,float upper,Action action)
                 {
-                    var button=Card(pane,title,null,left,lower,right,upper,action);
-                    RoyalAccountAccessible((RectTransform)button.transform,title,AccessibilityRole.Button,action);
+                    Action guarded=()=>{if(LobbyPresentationPolicy.CanInvokeModalAction(
+                        ReferenceEquals(hierarchy,_royalAccountAccessibility),_overlay==LobbyOverlay.RoyalAccount,
+                        pane!=null&&pane.gameObject.activeInHierarchy))action();};
+                    var button=Card(pane,title,null,left,lower,right,upper,guarded);
+                    RoyalAccountAccessible((RectTransform)button.transform,title,AccessibilityRole.Button,guarded);
                     return button;
                 }
                 if(_royalAccountPuzzle)
