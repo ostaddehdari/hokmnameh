@@ -23,8 +23,9 @@ namespace Hokmnameh.Unity
         internal readonly MatchStatusFa Labels = new MatchStatusFa("ArenaPracticeFa", 5f);
         private readonly MatchStatusFa _numbers = new MatchStatusFa("MatchStatusFa", 5f);
         private ArenaRound _round;
-        private int _botRevision = -1, _shownRevision = -1, _pendingRevision = -1, _pendingValue;
-        private long _botAfter, _effectUntil;
+        private int _botRevision = -1, _pendingRevision = -1, _pendingValue;
+        private long _botAfter;
+        private readonly ArenaPowerCue _powerCue=new ArenaPowerCue();
         private ArenaActionKind? _pending;
         private bool _usingBreak, _showTutorial = true, _denied;
         private GUIStyle _copy, _cardDark, _cardRed;
@@ -47,8 +48,8 @@ namespace Hokmnameh.Unity
         private void ReturnToSelection()
         {
             _round = null;
-            _botRevision = _shownRevision = -1;
-            _effectUntil = 0;
+            _botRevision = -1;
+            _powerCue.Reset();
             ClearPending();
             _denied = false;
         }
@@ -84,13 +85,7 @@ namespace Hokmnameh.Unity
             long now = NowMs;
             _round.AdvanceTime(now);
             var player = _round.Snapshot(PlayerSeat, now);
-            if (player.Revision != _shownRevision)
-            {
-                _shownRevision = player.Revision;
-                if (player.LastAction is ArenaActionReceipt action &&
-                    !action.IsTimeout && IsPower(action.Kind))
-                    _effectUntil = now + 500;
-            }
+            _powerCue.Observe(player.Revision,player.LastAction,now);
             if (player.Phase == ArenaPhase.Finished) return;
             if (_botRevision != player.Revision)
             {
@@ -139,14 +134,14 @@ namespace Hokmnameh.Unity
             _round.Submit(bot.YourSeat, Guid.NewGuid(), bot.Revision, kind, value, now);
 
         private static bool Has(ArenaSeatSnapshot view, ArenaActionKind kind) =>
-            Array.IndexOf(view.AvailableActions, kind) >= 0;
+            ArenaPresentationPolicy.Has(view,kind);
 
         private static bool IsPower(ArenaActionKind kind) =>
-            kind == ArenaActionKind.VetoTrump || kind == ArenaActionKind.DelegateTrump ||
-            kind == ArenaActionKind.TransferLead || kind == ArenaActionKind.BreakSuit;
+            ArenaPresentationPolicy.IsPower(kind);
 
         private void Choose(ArenaSeatSnapshot view, ArenaActionKind kind, int value)
         {
+            if(!ArenaPresentationPolicy.CanConfirm(view,PlayerSeat,view.Revision,kind,value))return;
             _pending = kind;
             _pendingRevision = view.Revision;
             _pendingValue = value;
@@ -156,8 +151,12 @@ namespace Hokmnameh.Unity
         private void SendPending()
         {
             if (_round == null || !_pending.HasValue) return;
+            long now=NowMs;
+            var fresh=_round.Snapshot(PlayerSeat,now);
+            if(!ArenaPresentationPolicy.CanConfirm(fresh,PlayerSeat,_pendingRevision,_pending.Value,_pendingValue))
+            {_denied=true;ClearPending();return;}
             var result = _round.Submit(PlayerSeat, Guid.NewGuid(), _pendingRevision,
-                _pending.Value, _pendingValue, NowMs);
+                _pending.Value, _pendingValue, now);
             _denied = result.Status != ArenaActionStatus.Accepted;
             ClearPending();
         }
@@ -195,7 +194,8 @@ namespace Hokmnameh.Unity
             }
 
             var view = _round.Snapshot(PlayerSeat, NowMs);
-            if (_pendingRevision != -1 && _pendingRevision != view.Revision) ClearPending();
+            if (_pending.HasValue&&!ArenaPresentationPolicy.CanConfirm(view,PlayerSeat,_pendingRevision,_pending.Value,_pendingValue))
+            {_denied=true;ClearPending();}
             DrawPublicState(view, persian);
             if (view.Phase == ArenaPhase.Finished)
             {
@@ -244,7 +244,7 @@ namespace Hokmnameh.Unity
             NumberLine("charges", "Charges", view.YourCharges, persian);
             if (view.Phase != ArenaPhase.Finished)
             {
-                int seconds = (int)Math.Min(30, (view.RemainingMs + 999) / 1000);
+                int seconds = ArenaPresentationPolicy.SecondsRemaining(view);
                 NumberLine("seconds", "Seconds", seconds, persian);
             }
             if (view.ActiveSeat >= 0)
@@ -265,7 +265,7 @@ namespace Hokmnameh.Unity
                 Color old = GUI.contentColor;
                 try
                 {
-                    if (EffectsEnabled && !ReducedMotion && NowMs < _effectUntil)
+                    if (_powerCue.Highlight(view.Revision,view.LastAction,NowMs,EffectsEnabled,ReducedMotion))
                         GUI.contentColor = new Color32(134, 228, 220, 255);
                     Line(action.Kind.ToString(), ActionText(action.Kind), _copy, persian);
                 }
@@ -309,7 +309,8 @@ namespace Hokmnameh.Unity
                 for (int i = 0; i < count; i++)
                 {
                     int card = view.Hand[first + (persian ? count - 1 - i : i)];
-                    bool legal = Array.IndexOf(_usingBreak ? view.BreakSuitCards : view.LegalCards, card) >= 0;
+                    bool legal = ArenaPresentationPolicy.CanConfirm(view,PlayerSeat,view.Revision,
+                        _usingBreak?ArenaActionKind.BreakSuit:ArenaActionKind.PlayCard,card);
                     bool selected = _pendingRevision == view.Revision && _pendingValue == card &&
                         (_pending == ArenaActionKind.PlayCard || _pending == ArenaActionKind.BreakSuit);
                     Rect area = GUILayoutUtility.GetRect(0, 48, GUILayout.ExpandWidth(true));
@@ -343,7 +344,7 @@ namespace Hokmnameh.Unity
                 if (Button(action.ToString(), ActionText(action), persian))
                     Choose(view, action, -1);
             }
-            if (_pendingRevision != view.Revision || !_pending.HasValue) return;
+            if (!_pending.HasValue||!ArenaPresentationPolicy.CanConfirm(view,PlayerSeat,_pendingRevision,_pending.Value,_pendingValue)) return;
             var kind = _pending.Value;
             Line(kind.ToString(), ActionText(kind), _copy, persian);
             if (kind == ArenaActionKind.ChooseTrump)
