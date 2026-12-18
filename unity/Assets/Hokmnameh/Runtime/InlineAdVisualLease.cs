@@ -36,4 +36,29 @@ namespace Hokmnameh.Unity
             (value==Surface.Lobby || value==Surface.TournamentDirectory) ? !id.HasValue :
             value==Surface.CompletedResults && id.HasValue && id.Value!=Guid.Empty;
     }
+    // Local navigation epoch: an asynchronous creative response may not
+    // outlive the exact account-session, route, language or foreground frame.
+    // This opaque epoch is not an advertiser credential or billing receipt.
+    internal sealed class LobbyInlineAdRoute
+    {
+        private Guid scope,epoch;
+        private bool persian;
+        private double last=-1;
+        internal void Reset(){scope=epoch=Guid.Empty;last=-1;}
+        internal static bool Fits(double width,double height) =>
+            Finite(width)&&Finite(height)&&width>=144&&height>=72;
+        internal Guid Observe(Guid accountSession,bool safe,bool fa,double now)
+        {
+            if(accountSession==Guid.Empty||!safe||!Finite(now)||now<0||
+                (last>=0&&now<last)){Reset();return Guid.Empty;}
+            if(epoch==Guid.Empty||scope!=accountSession||persian!=fa||
+                last<0||now-last>.25d)epoch=Guid.NewGuid();
+            scope=accountSession;persian=fa;last=now;return epoch;
+        }
+        internal Guid Capture(double now) =>
+            epoch!=Guid.Empty&&Finite(now)&&now>=last&&now-last<=.25d?epoch:Guid.Empty;
+        internal bool Allows(Guid expected,double now) =>
+            expected!=Guid.Empty&&expected==Capture(now);
+        private static bool Finite(double v)=>!double.IsNaN(v)&&!double.IsInfinity(v);
+    }
 }

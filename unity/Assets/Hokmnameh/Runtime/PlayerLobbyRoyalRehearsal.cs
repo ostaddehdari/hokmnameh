@@ -103,11 +103,6 @@ namespace Hokmnameh.Unity
             _royalButtons.Clear();
         }
 
-        private void OnDisable()
-        {
-            if (_overlay == LobbyOverlay.RoyalRehearsal) CloseDashboard(false);
-        }
-
         private void RoyalBack()
         {
             switch (_royalPage)

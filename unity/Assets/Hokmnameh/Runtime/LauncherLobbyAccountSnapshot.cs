@@ -24,6 +24,7 @@ namespace Hokmnameh.Unity
             if(endpoint!=_lobbySnapshotEndpoint||account!=_lobbySnapshotAccount||bearer!=_lobbySnapshotBearer)
             {
                 ClearLobbySnapshot();_lobbySnapshotEndpoint=endpoint;_lobbySnapshotAccount=account;_lobbySnapshotBearer=bearer;
+                _lobby?.SetInlineAccountScope(Guid.NewGuid());
             }
             ShowLobbySnapshot(_lobbySnapshotTracker.Current(now));
             if(_lobbySnapshotClient!=null||now<_lobbySnapshotNext)return;
@@ -117,6 +118,7 @@ namespace Hokmnameh.Unity
 
         private void ClearLobbySnapshot()
         {
+            _lobby?.SetInlineAccountScope(Guid.Empty);
             _lobbyArchiveCache.Clear();_lobby?.SetRoyalArchive(null,false);
             if(_lobbySnapshotClient==null&&_lobbySnapshotEndpoint.Length==0&&_shownLobbySnapshot==null)return;
             var previous=_lobbySnapshotClient;_lobbySnapshotClient=null;previous?.Stop();
