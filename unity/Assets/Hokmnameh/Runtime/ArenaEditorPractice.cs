@@ -267,6 +267,7 @@ namespace Hokmnameh.Unity
                 {
                     if (_powerCue.Highlight(view.Revision,view.LastAction,NowMs,EffectsEnabled,ReducedMotion))
                         GUI.contentColor = new Color32(134, 228, 220, 255);
+                    NumberLine("seat", "Seat", action.Seat + 1, persian);
                     Line(action.Kind.ToString(), ActionText(action.Kind), _copy, persian);
                 }
                 finally { GUI.contentColor = old; }
@@ -349,6 +350,15 @@ namespace Hokmnameh.Unity
             Line(kind.ToString(), ActionText(kind), _copy, persian);
             if (kind == ArenaActionKind.ChooseTrump)
                 Line(SuitKeys[_pendingValue], SuitKeys[_pendingValue], _copy, persian);
+            else if (ArenaPresentationPolicy.TryConfirmationCard(view,PlayerSeat,_pendingRevision,kind,_pendingValue,out int card))
+            {
+                // Selection is not communicated solely by a color change in
+                // the possibly scrolled hand; retain the exact card here.
+                Rect preview=GUILayoutUtility.GetRect(0,56,GUILayout.ExpandWidth(true));
+                DrawFace(preview,card,true,true);
+                string suit=SuitKeys[HokmGame.SuitOf(card)];
+                Line(suit,suit,_copy,persian,27);
+            }
             if (Button("confirm", "Confirm selection", persian)) SendPending();
             if (Button("clear", "Clear selection", persian)) ClearPending();
         }
