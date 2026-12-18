@@ -25,6 +25,27 @@ namespace Hokmnameh.Unity
         internal bool Matches(QaGeometrySnapshot other)=>Valid&&other.Valid&&width==other.width&&height==other.height&&
             left==other.left&&bottom==other.bottom&&right==other.right&&top==other.top&&dpi==other.dpi;
     }
+    // Sticky observed-battery validity for a physical QA capture. Sampling
+    // at a bounded cadence is not proof of continuous charging state; an
+    // independent reviewer still confirms the unplugged device.
+    internal sealed class QaBatteryEvidenceFence
+    {
+        private double last;
+        internal bool Valid{get;private set;}
+        private static bool Finite(double value)=>!double.IsNaN(value)&&!double.IsInfinity(value);
+        private static bool Usable(double now,bool discharging,float percent)=>
+            Finite(now)&&now>=0&&discharging&&!float.IsNaN(percent)&&!float.IsInfinity(percent)&&percent>=0&&percent<=100;
+        internal bool Begin(double now,bool discharging,float percent)
+        {Reset();Valid=Usable(now,discharging,percent);last=now;return Valid;}
+        internal bool Due(double now)=>Valid&&(!Finite(now)||now<last||now-last>=1d);
+        internal bool Observe(double now,bool discharging,float percent)
+        {
+            if(!Valid||!Usable(now,discharging,percent)||now<last){Invalidate();return false;}
+            last=now;return true;
+        }
+        internal void Invalidate()=>Valid=false;
+        internal void Reset(){Valid=false;last=0;}
+    }
     // No Unity calls or personal data; exact sampler is used by the QA-only UI
     // and deterministic headless tests. A target is not a measured FPS claim.
     #pragma warning disable CS8632

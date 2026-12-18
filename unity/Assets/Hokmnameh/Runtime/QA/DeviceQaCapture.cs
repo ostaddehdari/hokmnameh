@@ -77,6 +77,7 @@ namespace Hokmnameh.Unity
         }
 
         private readonly QaFrameSampler sampler = new QaFrameSampler();
+        private readonly QaBatteryEvidenceFence batteryEvidence=new QaBatteryEvidenceFence();
         private readonly bool[] reviewed = new bool[4];
         private readonly QaFrameMeasurement[] windows = new QaFrameMeasurement[2];
         private readonly UiWindow[] uiWindows = new UiWindow[2];
@@ -99,6 +100,25 @@ namespace Hokmnameh.Unity
 
         private bool ArtifactReady => Application.platform != RuntimePlatform.Android ||
             (verifiedHash.Length == 64 && verifiedHash == apkSha256);
+
+        private bool BatteryEvidenceEligible=>Application.platform!=RuntimePlatform.Android||!started||batteryEvidence.Valid;
+        private const string BatteryInvalid="Observed battery state was not discharging/available. Unplug and clear the current sample.";
+        private bool ObserveBattery(bool force)
+        {
+            if(Application.platform!=RuntimePlatform.Android||!started)return true;
+            if(!batteryEvidence.Valid)return false;
+            double now=Time.realtimeSinceStartupAsDouble;
+            // Keep battery polling outside the per-frame hot path except for
+            // the inexpensive monotonic cadence test. Force at drill boundaries.
+            return !force&&!batteryEvidence.Due(now)||
+                batteryEvidence.Observe(now,SystemInfo.batteryStatus==BatteryStatus.Discharging,ReadBattery());
+        }
+        private void RejectBattery()
+        {
+            batteryEvidence.Invalidate();
+            if(activeTarget!=0)AbortWindow(BatteryInvalid);
+            else status=BatteryInvalid;
+        }
 
         private void VerifyArtifact()
         {
@@ -126,12 +146,19 @@ namespace Hokmnameh.Unity
             }
             if (!started)
             {
+                double now=Time.realtimeSinceStartupAsDouble;
+                float initialBattery=ReadBattery();
+                var initialStatus=SystemInfo.batteryStatus;
+                if(Application.platform==RuntimePlatform.Android&&
+                    !batteryEvidence.Begin(now,initialStatus==BatteryStatus.Discharging,initialBattery))
+                {status="Physical Android capture requires an available discharging battery.";return;}
                 started = true;
-                captureStarted = Time.realtimeSinceStartupAsDouble;
-                batteryStart = ReadBattery();
-                batteryStatusStart = SystemInfo.batteryStatus.ToString();
+                captureStarted = now;
+                batteryStart = initialBattery;
+                batteryStatusStart = initialStatus.ToString();
                 lastReachability = Application.internetReachability;
             }
+            else if(!ObserveBattery(true)){RejectBattery();return;}
             // Collect player frame intervals at both explicit settings; the
             // observed frame time still reflects device and platform limits.
             if (!restoreFrameRate) originalTarget = Application.targetFrameRate;
@@ -163,6 +190,8 @@ namespace Hokmnameh.Unity
                     "Installed artifact could not be matched. Use an independently verified standalone QA APK.";
             }
             if (!started) return;
+            if(Application.platform==RuntimePlatform.Android&&batteryEvidence.Valid&&!ObserveBattery(false))
+            {RejectBattery();return;}
             var reachability = Application.internetReachability;
             if (reachability != lastReachability)
             {
@@ -203,6 +232,7 @@ namespace Hokmnameh.Unity
             if (value == paused) return;
             paused = value;
             if (!started) return;
+            if(Application.platform==RuntimePlatform.Android&&batteryEvidence.Valid&&!ObserveBattery(true))RejectBattery();
             if (value)
             {
                 seenPause = true;
@@ -221,6 +251,7 @@ namespace Hokmnameh.Unity
 
         private void OnApplicationFocus(bool focused)
         {
+            if(started&&Application.platform==RuntimePlatform.Android&&batteryEvidence.Valid&&!ObserveBattery(true))RejectBattery();
             if(!focused&&activeTarget!=0)AbortWindow("Focus changed; capture the foreground window again.");
         }
         private void OnDisable()
@@ -228,6 +259,8 @@ namespace Hokmnameh.Unity
             if(activeTarget!=0)AbortWindow("Capture disabled; start the window again.");
             else RestoreFrameRate();
             verifiedHash="";artifactCheck=null;verifyingHash="";
+            if(started&&Application.platform==RuntimePlatform.Android)
+            {batteryEvidence.Invalidate();status="QA capture was disabled; clear the current physical sample.";}
         }
 
         // Explicit new sample: clear in-memory evidence and review ticks
@@ -235,7 +268,7 @@ namespace Hokmnameh.Unity
         private void ResetCapture()
         {
             if(activeTarget!=0||artifactCheck!=null)return;
-            sampler.Cancel();RestoreFrameRate();
+            sampler.Cancel();RestoreFrameRate();batteryEvidence.Reset();
             Array.Clear(windows,0,windows.Length);Array.Clear(uiWindows,0,uiWindows.Length);
             Array.Clear(reviewed,0,reviewed.Length);Array.Clear(uiReviewed,0,uiReviewed.Length);
             started=physical=seenPause=false;uiTier=pauseCycles=reachabilityChanges=0;
@@ -278,7 +311,7 @@ namespace Hokmnameh.Unity
                 GUI.enabled=artifactCheck==null && activeTarget==0 && IsHex(apkSha256,64);
                 if(GUILayout.Button(ArtifactReady?"Recheck installed APK":"Verify installed APK")) VerifyArtifact();
             }
-            GUI.enabled=artifactCheck==null && ArtifactReady;
+            GUI.enabled=artifactCheck==null && ArtifactReady && BatteryEvidenceEligible;
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Capture 30 FPS")) StartWindow(30);
             if (GUILayout.Button("Capture 60 FPS")) StartWindow(60);
@@ -298,7 +331,7 @@ namespace Hokmnameh.Unity
             GUI.enabled=true;
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Hide to perform the drill")) show = false;
-            GUI.enabled = windows[0] != null && windows[1] != null && activeTarget == 0 && artifactCheck==null && ArtifactReady;
+            GUI.enabled = windows[0] != null && windows[1] != null && activeTarget == 0 && artifactCheck==null && ArtifactReady && BatteryEvidenceEligible;
             if (GUILayout.Button("Export local evidence")) Export();
             GUI.enabled = true;
             GUILayout.EndHorizontal();
@@ -310,6 +343,7 @@ namespace Hokmnameh.Unity
         private void Export()
         {
             if(paused||!Application.isFocused||activeTarget!=0||windows[0]==null||windows[1]==null||artifactCheck!=null||!ArtifactReady)return;
+            if(!ObserveBattery(true)){RejectBattery();return;}
             var evidence = new Capture
             {
                 alias = Aliases[aliasIndex],
