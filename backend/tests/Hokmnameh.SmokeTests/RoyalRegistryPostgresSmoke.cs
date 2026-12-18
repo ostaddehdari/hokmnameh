@@ -1,5 +1,6 @@
 using Hokmnameh.Api;
 using Npgsql;
+using Microsoft.Extensions.Configuration;
 
 internal static class RoyalRegistryPostgresSmoke
 {
@@ -51,9 +52,11 @@ internal static class RoyalRegistryPostgresSmoke
         assert(Change(k1,1,RoyalContentStatus.Active)==RoyalContentChangeStatus.Proposed&&
             Change(k2,1,RoyalContentStatus.Active)==RoyalContentChangeStatus.Proposed,"explicit audited fixture activation");
         await RoyalFocusHttpSmoke.RunAsync(cs,k1,k2,assert);
-        var players=Enumerable.Range(0,4).Select(_=>Guid.NewGuid()).ToArray();var player=players[0];
+        var auth=new AuthService(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
+            ["ConnectionStrings:Postgres"]=cs}).Build());
+        var identities=await Task.WhenAll(Enumerable.Range(0,4).Select(_=>auth.CreateGuestAsync(CancellationToken.None)));
+        var players=identities.Select(x=>x.AccountId).ToArray();var player=players[0];
         using var c=new NpgsqlConnection(cs);c.Open();
-        foreach(var a in players){using var insert=new NpgsqlCommand("INSERT INTO accounts(id) VALUES(@a)",c);insert.Parameters.AddWithValue("a",a);insert.ExecuteNonQuery();}
         var choices=await Task.WhenAll(Task.Run(()=>store.Select(player,0,k1)),Task.Run(()=>store.Select(player,0,k2)));
         assert(choices.Count(x=>x.Status==RoyalFocusStatus.Proposed)==1&&choices.Count(x=>x.Status==RoyalFocusStatus.StaleVersion)==1&&
             choices.Single(x=>x.Status==RoyalFocusStatus.StaleVersion).Current?.Version==1,"two devices compete on initial version and stale device receives sync");
@@ -282,6 +285,7 @@ internal static class RoyalRegistryPostgresSmoke
             await showcase.ReadVisibleAsync(players[2],alias,false,ct)==null&&
             await showcase.ReplaceAsync(player,2,restored.Privacy.Version,selection,ct)==null,
             "hide clears selection and fences delayed enable");
+        await RoyalShowcaseHttpSmoke.RunAsync(cs,showcase,identities[0],identities[2],alias,restored.Privacy.Version,selection,assert);
         var fictionalStory=defs[1].Story;
         var newHistorical=new RoyalContentRevision("fixture-independent-history","1");
         var historyArt=new RoyalStoryAsset(new("fixture-independent-history-art","1"),"fixture_history_art");
