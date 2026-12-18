@@ -1,0 +1,58 @@
+import {createHash} from 'node:crypto';
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+const root=mkdtempSync(join(tmpdir(),'hokm-s06-package-fixture-'));
+try{
+  const project=join(root,'unity'),pkg=join(project,'Packages'),settings=join(project,'ProjectSettings');
+  mkdirSync(pkg,{recursive:true});mkdirSync(settings,{recursive:true});
+  const manifestPath=join(pkg,'manifest.json'),lockPath=join(pkg,'packages-lock.json'),pvPath=join(settings,'ProjectVersion.txt'),receiptPath=join(root,'receipt.json');
+  const ui='com.unity.ugui',addr='com.unity.addressables',tmp='com.unity.textmeshpro';
+  const baseManifest={dependencies:{[ui]:'2.0.0',[addr]:'2.10.3'}};
+  const baseLock={dependencies:{[ui]:{version:'2.0.0',depth:0,source:'builtin',dependencies:{}},
+    [addr]:{version:'2.10.3',depth:0,source:'registry',url:'https://packages.unity.com',dependencies:{}}}};
+  const hash=s=>createHash('sha256').update(s).digest('hex');
+  const baseReceipt={schemaVersion:'hokmnameh-s06-package-inventory-v1',editorVersion:'6000.3.0f1',
+    observedAtUtc:new Date(Date.now()-1000).toISOString().replace(/\.\d{3}Z$/,'Z'),uiType:true,tmpType:true,addressablesType:true,
+    packages:[{name:ui,version:'2.0.0',source:'BuiltIn'},{name:addr,version:'2.10.3',source:'Registry'}]};
+  const cases=[
+    ['PACKAGE_INVENTORY_SHAPE_VALID',()=>{}],
+    ['manifest-dependencies',m=>delete m.dependencies[addr]],
+    ['manifest-dependencies',m=>m.dependencies[addr]='latest'],
+    ['manifest-source',m=>m.enableLockFile=false],
+    ['manifest-source',m=>m.scopedRegistries=[{name:'fixture'}]],
+    ['package-resolution',(_m,l)=>l.dependencies[addr].version='2.9.0'],
+    ['package-resolution',(_m,l)=>l.dependencies[addr].depth=1],
+    ['package-resolution',(_m,l)=>l.dependencies[addr].url='https://invalid.example'],
+    ['package-resolution',(_m,l)=>delete l.dependencies[addr]],
+    ['inventory-binding',(_m,_l,r)=>r.editorVersion='6000.3.1f1'],
+    ['inventory-binding',(_m,_l,r)=>r.lockSha256='0'.repeat(64)],
+    ['inventory-shape',(_m,_l,r)=>r.observedAtUtc='2099-01-01T00:00:00Z'],
+    ['registered-package',(_m,_l,r)=>r.packages[1].source='Git'],
+    ['registered-package',(_m,_l,r)=>r.packages[1]=structuredClone(r.packages[0])],
+    ['type-availability',(_m,_l,r)=>r.tmpType=false],
+    ['type-availability',(_m,_l,r)=>r.addressablesType=false],
+    ['PACKAGE_INVENTORY_SHAPE_VALID',(m,l,r)=>{
+      m.dependencies[tmp]='3.0.9';l.dependencies[tmp]={version:'3.0.9',depth:0,source:'registry',url:'https://packages.unity.com',dependencies:{}};
+      r.packages.push({name:tmp,version:'3.0.9',source:'Registry'});
+    }],
+    ['package-resolution',(_m,l)=>l.dependencies[tmp]={version:'3.0.9',depth:1,source:'registry',url:'https://packages.unity.com',dependencies:{}}]
+  ];
+  for(const [expected,edit] of cases){
+    const m=structuredClone(baseManifest),l=structuredClone(baseLock),r=structuredClone(baseReceipt);
+    edit(m,l,r);const mb=JSON.stringify(m),lb=JSON.stringify(l);
+    r.manifestSha256??=hash(mb);r.lockSha256??=hash(lb);
+    writeFileSync(manifestPath,mb);writeFileSync(lockPath,lb);writeFileSync(pvPath,'m_EditorVersion: 6000.3.0f1\n');writeFileSync(receiptPath,JSON.stringify(r));
+    const result=spawnSync(process.execPath,['tools/verify-s06-package-inventory.mjs',project,receiptPath],{encoding:'utf8'});
+    const valid=expected==='PACKAGE_INVENTORY_SHAPE_VALID'?
+      result.status===0&&JSON.parse(result.stdout).result===expected:
+      result.status===1&&result.stderr.trim()==='BLOCKED '+expected;
+    if(!valid)throw Error('synthetic package inventory unexpected: '+expected+' '+result.stderr);
+    console.log('PASS: synthetic package inventory '+expected);
+  }
+  rmSync(lockPath);
+  const missing=spawnSync(process.execPath,['tools/verify-s06-package-inventory.mjs',project,receiptPath],{encoding:'utf8'});
+  if(missing.status!==1||missing.stderr.trim()!=='BLOCKED lock-file')throw Error('missing lock not blocked');
+  console.log('PASS: S06-W01-T01 exact package inventory binding, lock, registry and type availability; synthetic only');
+}finally{rmSync(root,{recursive:true,force:true});}
