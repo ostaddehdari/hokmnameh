@@ -271,6 +271,11 @@
       "version": "054_ranked_settlement_victory",
       "file": "054_ranked_settlement_victory.sql",
       "sha256": "e509a3acfd756b062dd8558f1436728c01d85d5e372b964eeb2d116842df1b45"
+    },
+    {
+      "version": "055_royal_cosmetic_equipment",
+      "file": "055_royal_cosmetic_equipment.sql",
+      "sha256": "eb0341e308b88b115f1670b5075b237844b3b2d255cb47fd83ee50783ca5a86e"
     }
   ]
 }
