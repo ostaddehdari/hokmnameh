@@ -57,6 +57,7 @@ internal static class BetaFunnelPostgresSmoke
         await store.RecordAsync(a,"hand-finished",ct);
         assert(!await store.HasAsync(a,ct) && await Count(a)==0 && await Count(b)==2,"withdrawal cascades and denies later collection without affecting other subject");
         await store.SetAsync(b,false,ct);
+        await OperatorFunnelHttpSmoke.FunnelAsync(database,assert);
         Console.WriteLine("PASS: Beta funnel PostgreSQL consent, deduplication, mature cohorts, retention and erasure");
     }
 }

@@ -69,6 +69,11 @@
     <Compile Include="../../src/Hokmnameh.Api/SponsoredSkinStore.cs" Link="Api/SponsoredSkinStore.cs" />
     <Compile Include="../../src/Hokmnameh.Api/SponsoredTournamentTerms.cs" Link="Api/SponsoredTournamentTerms.cs" />
     <Compile Include="../../src/Hokmnameh.Api/SponsoredTournamentStore.cs" Link="Api/SponsoredTournamentStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/SponsoredTournamentEndpoints.cs" Link="Api/SponsoredTournamentEndpoints.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/SponsorshipOperatorPage.cs" Link="Api/SponsorshipOperatorPage.cs" />
+    <EmbeddedResource Include="../../src/Hokmnameh.Api/wwwroot/sponsorship-ops/index.html" LogicalName="Hokmnameh.Api.SponsorshipOps.Html" />
+    <EmbeddedResource Include="../../src/Hokmnameh.Api/wwwroot/sponsorship-ops/sponsorship-ops.css" LogicalName="Hokmnameh.Api.SponsorshipOps.Css" />
+    <EmbeddedResource Include="../../src/Hokmnameh.Api/wwwroot/sponsorship-ops/sponsorship-ops.js" LogicalName="Hokmnameh.Api.SponsorshipOps.Js" />
     <Compile Include="../../src/Hokmnameh.Api/TournamentRegistration.cs" Link="Api/TournamentRegistration.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedBehaviorLedgerReceipt.cs" Link="Api/RankedBehaviorLedgerReceipt.cs" />
     <Compile Include="../../src/Hokmnameh.Api/PostgresRankedBehaviorLedger.cs" Link="Api/PostgresRankedBehaviorLedger.cs" />

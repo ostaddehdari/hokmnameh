@@ -84,6 +84,7 @@ internal static class SponsoredTournamentPostgresSmoke
             (await store.RegisterAsync(players[0],primary.Key,ct)).Status=="Withdrawn","withdrawal hides event, preserves receipt, denies new admissions");
         var admin=(await store.ReadTournamentsAsync(ct)).Single(x=>x.Terms.Key==primary.Key);
         assert(admin.Withdrawn&&admin.RegisteredPlayers==4&&admin.ReviewApproved==true,"operator historical aggregate preserved");
+        await OperatorFunnelHttpSmoke.SponsorAsync(cs,op,reviewer,attestor,players[0],assert);
         Exec(db,"UPDATE accounts SET status='restricted' WHERE id=@a",("a",op));
         assert(await store.ReadRoleAsync(op,ct)==null&&await store.ProposeCampaignAsync(op,campaign with {Key=new(Guid.NewGuid(),1)},ct)==SponsorTournamentChange.Unauthorized,
             "inactive configured operator cannot mutate");
