@@ -152,7 +152,7 @@ namespace Hokmnameh.Unity
             _tableFelt.Load();
             _lobby = PlayerLobbyView.Create(transform, StartOfflinePractice, StartOnlinePractice,
                 StartOnlineGuest, OpenLocalTools, OpenRankedLobbyAccount);
-            _lobby?.BindRoyalFocus(SubmitRoyalFocus);
+            _lobby?.BindRoyalFocus(SubmitRoyalFocus,SubmitRoyalClaim);
         }
         private void OpenLocalTools()
         {
@@ -624,6 +624,9 @@ namespace Hokmnameh.Unity
                     if (snapshot.phase == (int)GamePhase.Finished && room?.mode == "free" &&
                         room.phase == (int)GamePhase.Finished && !_online.AwaitingRoomState)
                         DrawFinishedResultReactions(room.id);
+                    if(snapshot.phase==(int)GamePhase.Finished&&room?.mode=="ranked"&&
+                        room.phase==(int)GamePhase.Finished&&!_online.AwaitingRoomState)
+                        DrawRoyalPieceReceipt(room.id);
                     if (_online.CanOpenDecisionCoach) DrawFinishedDecisionCoach();
                     DrawOnlineControls(showClock: false);
                 }

@@ -10,6 +10,7 @@ namespace Hokmnameh.Unity
     {
         public int schemaVersion;
         public long focusVersion;
+        public bool claimCommandEnabled;
         public RoyalPlayerCollectionSample[] collections;
         internal bool Valid()
         {
@@ -45,8 +46,10 @@ namespace Hokmnameh.Unity
                 ownedPieces!=null&&ownedPieces.Distinct().Count()==ownedPieces.Length&&ownedPieces.All(p=>pieces.Contains(p))&&
                 completed==entitled&&(claimStatus=="Unavailable"&&!entitled||entitled&&(claimStatus=="Entitled"||claimStatus=="Pending"||claimStatus=="Claimed"));
         }
+        internal bool CanClaim=>entitled&&completed&&ownedPieces.Length==pieces.Length&&claimStatus=="Entitled";
         internal string State=>ownedPieces.Length==pieces.Length&&completed?"Restored":ownedPieces.Length>0?"In progress":canSelect?"Available":"Locked";
         internal string Progress(bool fa)=>LobbyAccountPresentation.DisplayNumber(ownedPieces.Length,fa)+" / "+LobbyAccountPresentation.DisplayNumber(pieces.Length,fa);
         internal bool Owns(int index)=>index>=0&&index<pieces.Length&&ownedPieces.Contains(pieces[index]);
     }
 }
+

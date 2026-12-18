@@ -44,12 +44,14 @@ namespace Hokmnameh.Unity
             if(!started){_lobbySnapshotClient=null;reader.Stop();}
         }
 
-        private void SubmitRoyalFocus(LobbyAccountSample sample,RoyalPlayerCollectionSample collection)
+        private void SubmitRoyalFocus(LobbyAccountSample sample,RoyalPlayerCollectionSample collection)=>SubmitRoyalCommand(sample,collection,false);
+        private void SubmitRoyalClaim(LobbyAccountSample sample,RoyalPlayerCollectionSample collection)=>SubmitRoyalCommand(sample,collection,true);
+        private void SubmitRoyalCommand(LobbyAccountSample sample,RoyalPlayerCollectionSample collection,bool claim)
         {
             double now=Time.realtimeSinceStartupAsDouble;
             if(!LobbyVisible||!ReferenceEquals(sample,_lobbySnapshotTracker.Current(now))||
                 sample?.royal?.Valid()!=true||!sample.royal.collections.Contains(collection)||
-                _lobbySnapshotClient!=null||!collection.canSelect||collection.focused)return;
+                _lobbySnapshotClient!=null||(claim?(!sample.royal.claimCommandEnabled||!collection.CanClaim):(!collection.canSelect||collection.focused)))return;
             string endpoint=_lobbySnapshotEndpoint,account=_lobbySnapshotAccount,bearer=_lobbySnapshotBearer;
             if(!DevPhoneEndpointGuard.IsLocalDevelopmentUrl(endpoint))return;
             var reader=new OnlineClient(this,endpoint,_onlineSession);_lobbySnapshotClient=reader;
@@ -58,7 +60,8 @@ namespace Hokmnameh.Unity
             if(!Current()){ClearLobbySnapshot();return;}
             _lobbySnapshotTracker.Reset();ShowLobbySnapshot(null);
             void Finished(){if(!Current())return;_lobbySnapshotClient=null;reader.Stop();_lobbySnapshotNext=0;}
-            if(!reader.SelectRoyalFocus(collection,sample.royal.focusVersion,Finished,Current))Finished();
+            bool started=claim?reader.ClaimRoyalCosmetic(collection,Finished,Current):reader.SelectRoyalFocus(collection,sample.royal.focusVersion,Finished,Current);
+            if(!started)Finished();
         }
 
         private void ShowLobbySnapshot(LobbyAccountSample sample)

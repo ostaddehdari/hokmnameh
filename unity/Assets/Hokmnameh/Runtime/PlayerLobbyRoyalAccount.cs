@@ -14,9 +14,10 @@ namespace Hokmnameh.Unity
         private Button _royalAccountFirst;
         private bool _royalAccountHall;
         private int _royalAccountIndex,_royalPiecePage;
-        private Action<LobbyAccountSample,RoyalPlayerCollectionSample> _submitRoyalFocus;
+        private Action<LobbyAccountSample,RoyalPlayerCollectionSample> _submitRoyalFocus,_submitRoyalClaim;
         private RoyalPlayerSample RoyalAccountData=>_accountSnapshot?.royal?.Valid()==true?_accountSnapshot.royal:null;
-        internal void BindRoyalFocus(Action<LobbyAccountSample,RoyalPlayerCollectionSample> action)=>_submitRoyalFocus=action;
+        internal void BindRoyalFocus(Action<LobbyAccountSample,RoyalPlayerCollectionSample> action,
+            Action<LobbyAccountSample,RoyalPlayerCollectionSample> claim){_submitRoyalFocus=action;_submitRoyalClaim=claim;}
         private void OpenRoyalAccount(bool hall)
         {
             _royalAccountHall=hall;_royalAccountIndex=_royalPiecePage=0;
@@ -75,7 +76,9 @@ namespace Hokmnameh.Unity
                         ()=>{_royalPiecePage=(_royalPiecePage+1)%pages;RenderRoyalAccountPanel();}));
                     Line(c.rewardKind+" · "+c.rewardAsset,.245f,.30f,22);
                     Line(c.claimStatus+" · cosmetic only",.19f,.245f,21);
-                    if(c.canSelect&&!c.focused&&_submitRoyalFocus!=null)
+                    if(data.claimCommandEnabled&&c.CanClaim&&_submitRoyalClaim!=null)
+                        buttons.Add(Card(pane,"Claim cosmetic",null,.08f,.11f,.53f,.185f,()=>_submitRoyalClaim(_accountSnapshot,c)));
+                    else if(c.canSelect&&!c.focused&&_submitRoyalFocus!=null)
                         buttons.Add(Card(pane,"Select Focus",null,.08f,.11f,.53f,.185f,()=>_submitRoyalFocus(_accountSnapshot,c)));
                     if(all.Length>1)buttons.Add(Card(pane,"Next "+(_royalAccountIndex+1)+"/"+all.Length,null,.55f,.11f,.92f,.185f,
                         ()=>{_royalAccountIndex=(_royalAccountIndex+1)%all.Length;_royalPiecePage=0;RenderRoyalAccountPanel();}));

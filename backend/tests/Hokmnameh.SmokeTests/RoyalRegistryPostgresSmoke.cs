@@ -261,6 +261,8 @@ internal static class RoyalRegistryPostgresSmoke
         assert(clientView.ValidFor(player)&&clientView.royal.Valid()&&clientView.royal.collections.Any(x=>x.focused&&x.State=="Restored"&&x.Owns(0)),
             "Royal lobby wire DTO valid and restored count comes from effective server pieces");
         Console.WriteLine("PASS: Royal own lobby progress, exact Focus, cosmetic receipt, archive and peer isolation from PostgreSQL");
+        await RoyalPlayerHttpSmoke.RunAsync(cs,identities[0].AccessToken,identities[2].AccessToken,player,
+            correctedMatch.MatchId,afterCorrection.Match.MatchId,members[1],assert);
         // S09-W04: actual persisted showcase state on the same synthetic
         // completed collection fixture. Only an opaque alias and chosen artwork.
         var social=new SocialProfileStore(cs);var ct=CancellationToken.None;
