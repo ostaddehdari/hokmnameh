@@ -10,7 +10,7 @@ using UnityEngine.Networking;
 namespace Hokmnameh.Unity
 {
     [Serializable] public sealed class OnlineGuest { public string accountId; public string nickname; public string accessToken; }
-    [Serializable] public sealed class OnlineRoom { public string id; public string code; public string mode; public int practiceDifficulty = HokmBot.Intermediate; public int playerCount; public int phase; public bool started; public string cutPhase; public string cutDeadline; }
+    [Serializable] public sealed class OnlineRoom { public string id; public string code; public string mode; public string rulesetVersion; public int practiceDifficulty = HokmBot.Intermediate; public int playerCount; public int phase; public bool started; public string cutPhase; public string cutDeadline; }
     [Serializable] public sealed class OnlineJoin { public OnlineRoom room; public int seat; }
     [Serializable] public sealed class OnlineProof { public long stateVersion; public string signature; }
     [Serializable] public sealed class OnlineState { public OnlineRoom room; public GameSnapshot game; public OnlineProof snapshotProof; public long stateVersion; public bool isYourTurn; public bool isYourCut; public string yourControl; public long controlEpoch; public string turnDeadline; }
@@ -880,11 +880,16 @@ namespace Hokmnameh.Unity
         {
             // The server may have applied the action before the response was lost.
             // Never resend it automatically; request a read that starts after the failure.
+            InvalidateRoomSnapshotAuthority();
+            Refresh();
+        }
+
+        private void InvalidateRoomSnapshotAuthority()
+        {
             _commandRecoveryEpoch++;
             _requiresPostCommandRefresh = true;
             _lastHttpSnapshotAt = _lastSocketSnapshotAt = double.NegativeInfinity;
             InvalidateDealPresentation();
-            Refresh();
         }
 
         private void SetRoom(OnlineJoin joined)
@@ -960,20 +965,27 @@ namespace Hokmnameh.Unity
                     try
                     {
                         var push = JsonUtility.FromJson<OnlinePush>(json);
+                        // HTTP can legitimately have advanced past a WS frame.
+                        // Ignore stale/foreign-epoch messages without starving
+                        // the authority lease and bounded refresh below.
                         if (epoch == _observedConnectionEpoch && epoch == CurrentConnectionEpoch &&
-                            push?.type == "state" && push.roomId == _roomId && push.room?.id == _roomId &&
-                            ApplyState(new OnlineState {
-                                room = push.room, game = push.state, snapshotProof = push.snapshotProof,
-                                stateVersion = push.stateVersion, turnDeadline = push.turnDeadline,
-                                isYourCut = push.isYourCut, yourControl = push.yourControl, controlEpoch = push.controlEpoch,
-                                isYourTurn = push.isYourTurn }))
+                            (push == null || push.stateVersion >= _lastAcceptedRoomVersion))
                         {
-                            _lastSocketSnapshotAt = Time.realtimeSinceStartupAsDouble;
-                            if (!_requiresPostCommandRefresh) _waitingForSnapshot = false;
-                            realtime.Acknowledge(epoch, push.stateVersion);
+                            if (push?.type == "state" && push.roomId == _roomId && push.room?.id == _roomId &&
+                                ApplyState(new OnlineState {
+                                    room = push.room, game = push.state, snapshotProof = push.snapshotProof,
+                                    stateVersion = push.stateVersion, turnDeadline = push.turnDeadline,
+                                    isYourCut = push.isYourCut, yourControl = push.yourControl, controlEpoch = push.controlEpoch,
+                                    isYourTurn = push.isYourTurn }))
+                            {
+                                _lastSocketSnapshotAt = Time.realtimeSinceStartupAsDouble;
+                                if (!_requiresPostCommandRefresh) _waitingForSnapshot = false;
+                                realtime.Acknowledge(epoch, push.stateVersion);
+                            }
+                            else InvalidateRoomSnapshotAuthority();
                         }
                     }
-                    catch (Exception) { Refresh(); }
+                    catch (Exception) { InvalidateRoomSnapshotAuthority(); }
                 }
                 if (transportChanged) Refresh(); // Includes a reconnect between two polls.
                 // The live socket can be open while its authority lease expires.
@@ -1013,7 +1025,13 @@ namespace Hokmnameh.Unity
                     Refresh();
                     return;
                 }
-                if (ApplyState(JsonUtility.FromJson<OnlineState>(data)))
+                OnlineState incoming;
+                try { incoming = JsonUtility.FromJson<OnlineState>(data); }
+                catch (ArgumentException) { InvalidateRoomSnapshotAuthority(); return; }
+                // A GET may return an older cursor than an already-applied WS.
+                // Do not let it settle a newer command or authority recovery.
+                if (incoming != null && incoming.stateVersion < _lastAcceptedRoomVersion) return;
+                if (ApplyState(incoming))
                 {
                     if (_restoringRoom)
                     {
@@ -1025,6 +1043,7 @@ namespace Hokmnameh.Unity
                     _requiresPostCommandRefresh = false;
                     _waitingForSnapshot = false;
                 }
+                else InvalidateRoomSnapshotAuthority();
             }, null, () =>
             {
                 if (generation == _roomGeneration) _refreshPending = false;
@@ -1061,8 +1080,11 @@ namespace Hokmnameh.Unity
         {
             if (incoming?.room?.id != _roomId || _roomSeat < 0 || _roomSeat > 3 ||
                 incoming.stateVersion < 0 || incoming.stateVersion < _lastAcceptedRoomVersion ||
+                !OnlineSnapshotPolicy.Valid(_roomSeat, incoming.room.mode, incoming.room.rulesetVersion,
+                    incoming.room.playerCount, incoming.room.phase, incoming.room.started, incoming.room.cutPhase,
+                    incoming.room.cutDeadline, incoming.turnDeadline, incoming.yourControl, incoming.controlEpoch,
+                    incoming.isYourTurn, incoming.isYourCut, incoming.game) ||
                 (incoming.game == null ? incoming.snapshotProof != null :
-                    incoming.game.yourSeat != _roomSeat || incoming.game.round <= 0 ||
                     incoming.snapshotProof == null || incoming.snapshotProof.stateVersion != incoming.stateVersion ||
                     !HasSignatureShape(incoming.snapshotProof.signature))) return false;
             var previousGame = State?.game;

@@ -57,7 +57,8 @@ namespace Hokmnameh.Unity
                 view.trick.Length > 3 || (view.lastTrick.Length != 0 && view.lastTrick.Length != 4) ||
                 view.ledSuit < -1 || view.ledSuit > 3) return false;
             int completed = view.tricksWon[0] + view.tricksWon[1];
-            if (view.tricksWon[0] < 0 || view.tricksWon[1] < 0 || completed > 13 ||
+            if (view.tricksWon[0] < 0 || view.tricksWon[0] > 13 ||
+                view.tricksWon[1] < 0 || view.tricksWon[1] > 13 || completed > 13 ||
                 view.matchPoints[0] < 0 || view.matchPoints[1] < 0 ||
                 (choosing && (completed != 0 || view.trick.Length != 0)) ||
                 (view.phase != (int)GamePhase.Playing && view.trick.Length != 0) ||
@@ -101,6 +102,7 @@ namespace Hokmnameh.Unity
                     played.card < 0 || played.card > 51 || (seats & (1 << played.seat)) != 0 ||
                     (seen & (1UL << played.card)) != 0) return false;
                 seats |= 1 << played.seat;
+                seen |= 1UL << played.card;
             }
             return true;
         }

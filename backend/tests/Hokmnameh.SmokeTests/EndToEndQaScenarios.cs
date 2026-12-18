@@ -43,12 +43,27 @@ internal static class EndToEndQaScenarios
                 room.RegisterSocket(connections[seat], sockets[seat], accounts[seat]);
 
             var cut = JsonSerializer.SerializeToElement(room.State(accounts[3]), Wire);
+            Check(ValidOnlineProjection(cut,3,null),"actual initial cut projection accepted without previous hand");
             Check(cut.GetProperty("isYourCut").GetBoolean(), "Cut authority belongs to the fourth seat");
             room.Cut(accounts[3], new(17, SyntheticId(20), cut.GetProperty("cutStateVersion").GetInt64()));
             await room.BroadcastAsync(ct);
             CheckFourPrivateFrames(sockets, ClassicRules.PreliminaryCardsPerSeat);
 
             var chooser = Read(room, accounts[0]);
+            var validChooser=JsonSerializer.SerializeToElement(room.State(accounts[0]), Wire);
+            var duplicateHand=Read(room,accounts[0]).Game;
+            duplicateHand.hand[1]=duplicateHand.hand[0];
+            Check(!ValidOnlineProjection(validChooser,0,duplicateHand),"duplicate hand cannot promote online cursor");
+            var impossible=Read(room,accounts[0]).Game;
+            impossible.tricksWon[0]=int.MaxValue;
+            Check(!ValidOnlineProjection(validChooser,0,impossible),"overflowing trick counts rejected");
+            var wrongSeat=Read(room,accounts[0]).Game;
+            wrongSeat.yourSeat=1;
+            Check(!ValidOnlineProjection(validChooser,0,wrongSeat),"foreign private hand rejected");
+            Check(!OnlineSnapshotPolicy.Valid(0,"practice",ClassicRules.ImmutableId,4,(int)GamePhase.ChoosingTrump,true,null,null,
+                "2030-01-01T00:00:00Z","human",0,false,false,chooser.Game),"contradictory turn flag rejected");
+            Check(!OnlineSnapshotPolicy.Valid(0,"free","different-rules",4,(int)GamePhase.ChoosingTrump,true,null,null,
+                "2030-01-01T00:00:00Z","human",0,true,false,chooser.Game),"wrong ruleset rejected");
             room.ChooseTrump(accounts[0], new VersionedTrumpRequest(HokmBot.PickTrump(chooser.Game),
                 SyntheticId(21), chooser.Version));
             await room.BroadcastAsync(ct);
@@ -131,6 +146,8 @@ internal static class EndToEndQaScenarios
                 "A reclaimed four-seat match reaches a terminal winner");
             Check(events.ClosedRounds.Count == terminal.round && (events.ClosedRounds[0].EligibleSeats & 1) == 0,
                 "An assisted seat stays ineligible for the round despite reclaim");
+            foreach(var account in accounts) Read(room,account);
+            Console.WriteLine("PASS: S04-W02-T03 and S13-W01-T01 authoritative online projection shape validates each phase, rejects duplicate/foreign hand and inconsistent authority flags");
         }
         finally
         {
@@ -141,6 +158,7 @@ internal static class EndToEndQaScenarios
 
     private static GameSnapshot Finish(GameRoom room, IReadOnlyList<Guid> accounts, CancellationToken ct)
     {
+        bool duplicateHistoryTested=false;
         for (int step = 0; step < MaxAuthoritySteps; step++)
         {
             ct.ThrowIfCancellationRequested();
@@ -157,7 +175,19 @@ internal static class EndToEndQaScenarios
             }
             var current = Read(room, accounts[0]);
             var phase = (GamePhase)current.Game.phase;
-            if (phase == GamePhase.Finished) return current.Game;
+            if (!duplicateHistoryTested && current.Game.lastTrick.Length==4)
+            {
+                var invalidHistory=Read(room,accounts[0]).Game;
+                invalidHistory.lastTrick[1].card=invalidHistory.lastTrick[0].card;
+                var frame=JsonSerializer.SerializeToElement(room.State(accounts[0]),Wire);
+                Check(!ValidOnlineProjection(frame,0,invalidHistory),"duplicate card in last trick rejected for both LAN and online");
+                duplicateHistoryTested=true;
+            }
+            if (phase == GamePhase.Finished)
+            {
+                Check(duplicateHistoryTested,"full round exercised history validation");
+                return current.Game;
+            }
             if (phase == GamePhase.Waiting || current.Game.turn >= accounts.Count)
             {
                 Check(room.Tick(), "Only a round boundary or bot control advances the clock-free fixture");
@@ -393,11 +423,23 @@ internal static class EndToEndQaScenarios
     private static Guid SyntheticId(int value) => new(value, 0, 0, new byte[8]);
     private sealed record SeatState(GameSnapshot Game, long Version, string Control, int Epoch);
 
+    private static bool ValidOnlineProjection(JsonElement root,int seat,GameSnapshot? game)
+    {
+        var room=root.GetProperty("room");
+        return OnlineSnapshotPolicy.Valid(seat,room.GetProperty("mode").GetString()!,room.GetProperty("rulesetVersion").GetString()!,
+            room.GetProperty("playerCount").GetInt32(),room.GetProperty("phase").GetInt32(),room.GetProperty("started").GetBoolean(),
+            room.GetProperty("cutPhase").GetString(),room.GetProperty("cutDeadline").GetString(),root.GetProperty("turnDeadline").GetString(),
+            root.GetProperty("yourControl").GetString()!,root.GetProperty("controlEpoch").GetInt64(),root.GetProperty("isYourTurn").GetBoolean(),
+            root.GetProperty("isYourCut").GetBoolean(),game);
+    }
+
     private static SeatState Read(GameRoom room, Guid account)
     {
         var state = JsonSerializer.SerializeToElement(room.State(account), Wire);
-        return new(state.GetProperty("game").Deserialize<GameSnapshot>(Wire) ??
-            throw new InvalidOperationException("Expected a committed game state"),
+        var game=state.GetProperty("game").Deserialize<GameSnapshot>(Wire) ??
+            throw new InvalidOperationException("Expected a committed game state");
+        Check(ValidOnlineProjection(state,room.SeatOf(account)!.Value,game),"actual authority private state projection");
+        return new(game,
             state.GetProperty("stateVersion").GetInt64(),
             state.GetProperty("yourControl").GetString() ?? "",
             state.GetProperty("controlEpoch").GetInt32());
