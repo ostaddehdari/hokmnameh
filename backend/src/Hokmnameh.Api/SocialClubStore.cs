@@ -3,14 +3,14 @@ using NpgsqlTypes;
 
 namespace Hokmnameh.Api;
 
-// Unregistered internal adapter. The caller is responsible for authentication,
-// consent, eligibility, name moderation and creation entitlement. A locked
+// Internal adapter. Production eligibility and moderation remain gated;
+// a separate Development-only pilot uses explicit opt-in and fixed names. A locked
 // club row serializes membership, score append and season closure. When account
 // rows are needed, lock club first, then accounts in the canonical pair order.
 internal sealed class SocialClubStore(string connectionString)
 {
     internal async Task<SocialClubChange?> CreateAsync(Guid actor, Guid clubId, string approvedName,
-        bool creationApproved, CancellationToken ct)
+        bool creationApproved, CancellationToken ct, bool developmentPilot = false)
     {
         if (!creationApproved) return null;
         var change = SocialClub.Create(clubId, approvedName, actor, Guid.NewGuid(), Now());
@@ -19,6 +19,8 @@ internal sealed class SocialClubStore(string connectionString)
         await c.OpenAsync(ct);
         await using var tx = await c.BeginTransactionAsync(ct);
         if (!await SocialProfileStore.LockActiveAccount(c, tx, actor, ct)) return null;
+        if(developmentPilot && (!await PilotOptedIn(c,tx,actor,ct) || await PilotMemberCount(c,tx,actor,ct)!=0))
+            return null;
         await using (var insert = new NpgsqlCommand("""
             INSERT INTO social_clubs_v1(club_id,name,version,closed,changed_at)
             VALUES (@club,@name,1,FALSE,@at) ON CONFLICT(club_id) DO NOTHING
@@ -29,6 +31,12 @@ internal sealed class SocialClubStore(string connectionString)
             insert.Parameters.AddWithValue("at", change.Club.ChangedAt);
             if (await insert.ExecuteNonQueryAsync(ct) != 1) return null;
         }
+        if(developmentPilot)
+        {
+            await using var mark=new NpgsqlCommand("INSERT INTO development_social_club_ids_v1(club_id) VALUES(@club)",c,tx);
+            mark.Parameters.AddWithValue("club",clubId);
+            await mark.ExecuteNonQueryAsync(ct);
+        }
         await InsertMember(c, tx, clubId, change.Club.Members[actor], ct);
         await AppendAudit(c, tx, change.Audit, ct);
         await tx.CommitAsync(ct);
@@ -37,14 +45,23 @@ internal sealed class SocialClubStore(string connectionString)
 
     internal async Task<SocialClubChange?> ApplyAsync(Guid clubId, Guid actor, long expectedVersion,
         SocialClubAction action, Guid subject, Guid invitationId, DateTimeOffset? expiresBefore,
-        bool invitationOrMembershipApproved, CancellationToken ct)
+        bool invitationOrMembershipApproved, CancellationToken ct, bool developmentPilot = false, Guid? requiredAlias = null)
     {
         if (clubId == Guid.Empty || actor == Guid.Empty) return null;
         await using var c = new NpgsqlConnection(connectionString);
         await c.OpenAsync(ct);
         await using var tx = await c.BeginTransactionAsync(ct);
         var current = await ReadLocked(c, tx, clubId, ct);
-        if (current is null || current.Version != expectedVersion || current.Closed) return null;
+        if (current is null || current.Version != expectedVersion || current.Closed ||
+            await IsPilot(c,tx,clubId,ct)!=developmentPilot) return null;
+        if(developmentPilot && action is SocialClubAction.Invite or SocialClubAction.RevokeInvite or SocialClubAction.Remove or SocialClubAction.Transfer)
+        {
+            if(requiredAlias is not Guid alias || alias==Guid.Empty)return null;
+            await using var lookup=new NpgsqlCommand("SELECT account_id FROM social_profiles_v1 WHERE public_profile_id=@alias",c,tx);
+            lookup.Parameters.AddWithValue("alias",alias);
+            if(await lookup.ExecuteScalarAsync(ct) is not Guid account)return null;
+            subject=account;
+        }
 
         SocialFriendPair? pair = null;
         var counterpart = action == SocialClubAction.Invite ? subject :
@@ -60,6 +77,26 @@ internal sealed class SocialClubStore(string connectionString)
         }
         else if (!await SocialProfileStore.LockActiveAccount(c, tx, actor, ct)) return null;
 
+        if(developmentPilot)
+        {
+            if(action is SocialClubAction.Invite or SocialClubAction.Accept)
+            {
+                bool consent=await PilotOptedIn(c,tx,actor,ct)&&await PilotOptedIn(c,tx,counterpart,ct);
+                if(!consent||pair is not {Connection:SocialConnection.Friends,Blocked:false})return null;
+                if(action==SocialClubAction.Invite)
+                {
+                    if(current.Members.Count>=8||current.Invitations.Count>=8&&!current.Invitations.ContainsKey(subject)||
+                        await PilotMemberCount(c,tx,subject,ct)!=0)return null;
+                }
+                else if(current.Members.Count>=8||await PilotMemberCount(c,tx,actor,ct)!=0)return null;
+            }
+            if(requiredAlias is Guid expectedAlias)
+            {
+                await using var check=new NpgsqlCommand("SELECT 1 FROM social_profiles_v1 WHERE account_id=@a AND public_profile_id=@alias",c,tx);
+                check.Parameters.AddWithValue("a",subject);check.Parameters.AddWithValue("alias",expectedAlias);
+                if(await check.ExecuteScalarAsync(ct) is null)return null;
+            }
+        }
         Guid eventId = Guid.NewGuid();
         var now = Now();
         if (expiresBefore is { } expiration && expiration.Offset == TimeSpan.Zero)
@@ -135,7 +172,7 @@ internal sealed class SocialClubStore(string connectionString)
         await using var c = new NpgsqlConnection(connectionString);
         await c.OpenAsync(ct);
         await using var tx = await c.BeginTransactionAsync(ct);
-        if (!await LockClub(c, tx, evidence.ClubId, ct)) return SocialClubScoreDecision.Conflict;
+        if (!await LockClub(c, tx, evidence.ClubId, ct) || await IsPilot(c,tx,evidence.ClubId,ct)) return SocialClubScoreDecision.Conflict;
         var history = await ScoreForMatch(c, tx, evidence.MatchId, evidence.AccountId, ct);
         var closed = await ReadClose(c, tx, evidence.ClubId, season.Id, ct);
         var decision = SocialClubSeasonScores.Plan(evidence, season, approvedFinalRankedEvidence, history, closed);
@@ -212,7 +249,7 @@ internal sealed class SocialClubStore(string connectionString)
         await using var c = new NpgsqlConnection(connectionString);
         await c.OpenAsync(ct);
         await using var tx = await c.BeginTransactionAsync(ct);
-        if (!await LockClub(c, tx, clubId, ct)) return null;
+        if (!await LockClub(c, tx, clubId, ct) || await IsPilot(c,tx,clubId,ct)) return null;
         var prior = await ReadClose(c, tx, clubId, season.Id, ct);
         var rows = new List<SocialClubScore>();
         await using (var query = new NpgsqlCommand("""
@@ -243,6 +280,115 @@ internal sealed class SocialClubStore(string connectionString)
         }
         await tx.CommitAsync(ct);
         return closure;
+    }
+
+    internal sealed record PilotMember(Guid PublicProfileId,string Role);
+    internal sealed record PilotInvite(Guid PublicProfileId,Guid InvitationId,DateTimeOffset ExpiresBefore);
+    internal sealed record PilotView(Guid ClubId,string Name,long Version,string Role,
+        Guid? InvitationId,DateTimeOffset? InvitationExpiresBefore,IReadOnlyList<PilotMember> Members,IReadOnlyList<PilotInvite> Invitations);
+    internal sealed record PilotListItem(Guid ClubId,string Name,long Version,string Role,Guid? InvitationId,DateTimeOffset? InvitationExpiresBefore);
+
+    private static async Task<bool> IsPilot(NpgsqlConnection c,NpgsqlTransaction tx,Guid club,CancellationToken ct)
+    {
+        await using var cmd=new NpgsqlCommand("SELECT 1 FROM development_social_club_ids_v1 WHERE club_id=@club",c,tx);
+        cmd.Parameters.AddWithValue("club",club);return await cmd.ExecuteScalarAsync(ct) is not null;
+    }
+    private static async Task<bool> PilotOptedIn(NpgsqlConnection c,NpgsqlTransaction tx,Guid actor,CancellationToken ct)
+    {
+        await using var cmd=new NpgsqlCommand("SELECT 1 FROM development_social_club_optins_v1 WHERE account_id=@a",c,tx);
+        cmd.Parameters.AddWithValue("a",actor);return await cmd.ExecuteScalarAsync(ct) is not null;
+    }
+    private static async Task<long> PilotMemberCount(NpgsqlConnection c,NpgsqlTransaction tx,Guid actor,CancellationToken ct)
+    {
+        await using var cmd=new NpgsqlCommand("""
+            SELECT count(*) FROM social_club_members_v1 m JOIN development_social_club_ids_v1 p USING(club_id)
+            WHERE m.account_id=@a
+            """,c,tx);
+        cmd.Parameters.AddWithValue("a",actor);return (long)(await cmd.ExecuteScalarAsync(ct))!;
+    }
+    internal async Task<bool?> SetPilotConsentAsync(Guid actor,bool? enabled,CancellationToken ct)
+    {
+        await using var c=new NpgsqlConnection(connectionString);await c.OpenAsync(ct);
+        await using var tx=await c.BeginTransactionAsync(ct);
+        if(!await SocialProfileStore.LockActiveAccount(c,tx,actor,ct))return null;
+        if(enabled.HasValue)
+        {
+            await using var cmd=new NpgsqlCommand(enabled.Value
+                ?"INSERT INTO development_social_club_optins_v1(account_id,opted_in_at) SELECT account_id,now() FROM social_profiles_v1 WHERE account_id=@a ON CONFLICT DO NOTHING"
+                :"DELETE FROM development_social_club_optins_v1 WHERE account_id=@a",c,tx);
+            cmd.Parameters.AddWithValue("a",actor);await cmd.ExecuteNonQueryAsync(ct);
+        }
+        var consent=await PilotOptedIn(c,tx,actor,ct);await tx.CommitAsync(ct);return consent;
+    }
+    internal async Task<IReadOnlyList<PilotListItem>> ListPilotAsync(Guid actor,Guid after,int limit,CancellationToken ct)
+    {
+        if(actor==Guid.Empty||limit is <1 or >50)return [];
+        await using var c=new NpgsqlConnection(connectionString);await c.OpenAsync(ct);
+        await using var cmd=new NpgsqlCommand("""
+            SELECT c.club_id,c.name,c.version,CASE WHEN m.role=1 THEN 'leader' WHEN m.role=0 THEN 'member' ELSE 'invitee' END,
+              i.invitation_id,i.expires_before
+            FROM development_social_club_ids_v1 p JOIN social_clubs_v1 c USING(club_id)
+            JOIN accounts a ON a.id=@a AND a.status='active'
+            LEFT JOIN social_club_members_v1 m ON m.club_id=c.club_id AND m.account_id=@a
+            LEFT JOIN social_club_invites_v1 i ON i.club_id=c.club_id AND i.invitee_id=@a
+              AND i.expires_before>now()
+              AND EXISTS(SELECT 1 FROM development_social_club_optins_v1 o WHERE o.account_id=@a)
+              AND EXISTS(SELECT 1 FROM development_social_club_optins_v1 o WHERE o.account_id=i.issued_by)
+              AND EXISTS(SELECT 1 FROM social_friend_pairs_v1 f WHERE f.first_account_id=LEAST(@a,i.issued_by)
+                  AND f.second_account_id=GREATEST(@a,i.issued_by) AND f.connection=2 AND NOT f.first_blocks AND NOT f.second_blocks)
+              AND EXISTS(SELECT 1 FROM accounts issuer WHERE issuer.id=i.issued_by AND issuer.status='active')
+            WHERE NOT c.closed AND c.club_id>@after AND (m.account_id IS NOT NULL OR i.invitation_id IS NOT NULL)
+            ORDER BY c.club_id LIMIT @limit
+            """,c);
+        cmd.Parameters.AddWithValue("a",actor);cmd.Parameters.AddWithValue("after",after);cmd.Parameters.AddWithValue("limit",limit);
+        await using var r=await cmd.ExecuteReaderAsync(ct);var list=new List<PilotListItem>();
+        while(await r.ReadAsync(ct))list.Add(new(r.GetGuid(0),r.GetString(1),r.GetInt64(2),r.GetString(3),
+            r.IsDBNull(4)?null:r.GetGuid(4),r.IsDBNull(5)?null:r.GetFieldValue<DateTimeOffset>(5)));
+        return list;
+    }
+    internal async Task<PilotView?> ReadPilotAsync(Guid actor,Guid club,CancellationToken ct)
+    {
+        if(actor==Guid.Empty||club==Guid.Empty)return null;
+        await using var c=new NpgsqlConnection(connectionString);await c.OpenAsync(ct);
+        await using var tx=await c.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead,ct);
+        var current=await ReadLocked(c,tx,club,ct);
+        if(current is null||current.Closed||!await IsPilot(c,tx,club,ct))return null;
+        await using(var active=new NpgsqlCommand("SELECT 1 FROM accounts WHERE id=@a AND status='active'",c,tx))
+        {active.Parameters.AddWithValue("a",actor);if(await active.ExecuteScalarAsync(ct) is null)return null;}
+        if(!current.Members.TryGetValue(actor,out var own))
+        {
+            if(!current.Invitations.TryGetValue(actor,out var i)||i.ExpiresBefore<=Now()||
+                !await PilotOptedIn(c,tx,actor,ct)||!await PilotOptedIn(c,tx,i.IssuedBy,ct))return null;
+            await using(var issuer=new NpgsqlCommand("SELECT 1 FROM accounts WHERE id=@issuer AND status='active'",c,tx))
+            {issuer.Parameters.AddWithValue("issuer",i.IssuedBy);if(await issuer.ExecuteScalarAsync(ct) is null)return null;}
+            var pair=await SocialProfileStore.ReadPair(c,tx,SocialFriendPair.Empty(actor,i.IssuedBy),ct);
+            if(pair is not {Connection:SocialConnection.Friends,Blocked:false})return null;
+            return new(club,current.Name,current.Version,"invitee",i.InvitationId,i.ExpiresBefore,[],[]);
+        }
+        var members=new List<PilotMember>();var invitations=new List<PilotInvite>();
+        await using(var query=new NpgsqlCommand("""
+            SELECT p.public_profile_id,m.role FROM social_club_members_v1 m
+            JOIN social_profiles_v1 p USING(account_id) JOIN accounts a ON a.id=m.account_id AND a.status='active'
+            WHERE m.club_id=@club AND NOT EXISTS(SELECT 1 FROM social_friend_pairs_v1 f
+                WHERE f.first_account_id=LEAST(@a,m.account_id) AND f.second_account_id=GREATEST(@a,m.account_id)
+                  AND (f.first_blocks OR f.second_blocks)) ORDER BY p.public_profile_id
+            """,c,tx))
+        {
+            query.Parameters.AddWithValue("club",club);query.Parameters.AddWithValue("a",actor);
+            await using var r=await query.ExecuteReaderAsync(ct);
+            while(await r.ReadAsync(ct))members.Add(new(r.GetGuid(0),r.GetInt16(1)==1?"leader":"member"));
+        }
+        if(own.Role==SocialClubRole.Leader)
+        {
+            await using var query=new NpgsqlCommand("""
+                SELECT p.public_profile_id,i.invitation_id,i.expires_before FROM social_club_invites_v1 i
+                JOIN social_profiles_v1 p ON p.account_id=i.invitee_id
+                WHERE i.club_id=@club ORDER BY p.public_profile_id
+                """,c,tx);
+            query.Parameters.AddWithValue("club",club);await using var r=await query.ExecuteReaderAsync(ct);
+            while(await r.ReadAsync(ct))invitations.Add(new(r.GetGuid(0),r.GetGuid(1),r.GetFieldValue<DateTimeOffset>(2)));
+        }
+        return new(club,current.Name,current.Version,own.Role==SocialClubRole.Leader?"leader":"member",null,null,members,invitations);
     }
 
     private static async Task<bool> LockClub(NpgsqlConnection c, NpgsqlTransaction tx, Guid clubId, CancellationToken ct)

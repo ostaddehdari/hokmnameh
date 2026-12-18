@@ -231,6 +231,11 @@
       "version": "046_royal_collection_schedules",
       "file": "046_royal_collection_schedules.sql",
       "sha256": "fc2d99e832f8d278f54a82884ac9b9e2872853047270e449ec1ff1bdc3a6460e"
+    },
+    {
+      "version": "047_development_social_club_pilot",
+      "file": "047_development_social_club_pilot.sql",
+      "sha256": "297a27f55cfef1b2ce4e17ba3cfcc3f1ae615c1c36b1111f21bbd0e98e277ff3"
     }
   ]
 }
