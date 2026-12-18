@@ -57,6 +57,19 @@ internal static class SponsoredSkinPostgresSmoke
         assert(view is not null&&view.Slots.Select(x=>x.Seat).SequenceEqual(new[]{0,2,3})&&
             fullView is not null&&fullView.Slots.Count==4&&await store.ReadForParticipantAsync(free,accounts[4],ct)==null,
             "participant-only fixed ordered three slots with personal precedence, four maximum");
+        // Serialize the real isolated DB projection exactly as the web endpoint uses it.
+        var jsonOptions=new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web){IncludeFields=true};
+        var wire=System.Text.Json.JsonSerializer.Deserialize<Hokmnameh.Unity.SponsorView>(
+            System.Text.Json.JsonSerializer.Serialize(view,jsonOptions),jsonOptions);
+        assert(wire is not null&&wire.ValidFor(free)&&!wire.ValidFor(full)&&wire.slots.Select(x=>x.seat).SequenceEqual(new[]{0,2,3})&&
+            wire.slots.All(x=>x.skinId==approved.SkinId),"S10-W02-T02 actual isolated server projection maps to Unity wire with personal-skin precedence");
+        var duplicate=System.Text.Json.JsonSerializer.Deserialize<Hokmnameh.Unity.SponsorView>(
+            System.Text.Json.JsonSerializer.Serialize(new{revision=Hokmnameh.Unity.SponsorView.Revision,matchId=free,
+                slots=new[]{new{seat=0,skinId="fixture-brand"},new{seat=0,skinId="fixture-brand"}}},jsonOptions),jsonOptions);
+        var url=System.Text.Json.JsonSerializer.Deserialize<Hokmnameh.Unity.SponsorView>(
+            System.Text.Json.JsonSerializer.Serialize(new{revision=Hokmnameh.Unity.SponsorView.Revision,matchId=free,
+                slots=new[]{new{seat=0,skinId="https://fixture.invalid"}}},jsonOptions),jsonOptions);
+        assert(duplicate is not null&&!duplicate.ValidFor(free)&&url is not null&&!url.ValidFor(free),"S10-W02-T02 duplicate seats and remote creative identifiers fail closed");
         var proof=Proof(free,0);
         var receiptRace=await Task.WhenAll(store.RecordVerifiedAsync(proof,ct),store.RecordVerifiedAsync(proof,ct));
         assert(receiptRace.Count(x=>x==SponsoredExposureDecision.Record)==1&&receiptRace.Count(x=>x==SponsoredExposureDecision.AlreadyRecorded)==1,
