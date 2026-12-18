@@ -66,9 +66,21 @@ namespace Hokmnameh.Unity
         {
             if(!IsOpen)return;
             // Offline deterministic lesson only: no pending decision survives
-            // an Android pause. Never advance a retained lesson on resume.
+            // an Android pause or unusable viewport. Never advance a retained lesson on resume.
             ReturnToSelection();_suspendedNotice=true;
         }
+
+        internal void SuspendForUnavailableViewport(){if(_round!=null)Suspend();}
+
+        private static bool InteractiveViewport()
+        {
+            var safe=Screen.safeArea;
+            return SafeAreaLayout.TryCreateInteractive(Screen.width,Screen.height,safe.x,safe.y,
+                safe.width,safe.height,Screen.dpi,out _);
+        }
+
+        private bool CanInteract()=>ArenaPresentationPolicy.CanInteractLocalLesson(
+            CanOpen,Application.isFocused,InteractiveViewport());
 
         private void ReturnToSelection()
         {
@@ -88,7 +100,7 @@ namespace Hokmnameh.Unity
 
         private void Start(bool opponentHakem)
         {
-            if(!ArenaPresentationPolicy.CanInteractLocalLesson(CanOpen,Application.isFocused))return;
+            if(!CanInteract())return;
             // The two deterministic fixtures are teaching hands only. Deck and
             // other seats' cards never flow into the presentation.
             var deck = new int[52];
@@ -108,7 +120,7 @@ namespace Hokmnameh.Unity
         internal void Tick()
         {
             if (_round == null) return;
-            if(!ArenaPresentationPolicy.CanInteractLocalLesson(CanOpen,Application.isFocused)){Suspend();return;}
+            if(!CanInteract()){Suspend();return;}
             long now = NowMs;
             _round.AdvanceTime(now);
             var player = _round.Snapshot(PlayerSeat, now);
@@ -168,7 +180,7 @@ namespace Hokmnameh.Unity
 
         private void Choose(ArenaSeatSnapshot view, ArenaActionKind kind, int value)
         {
-            if(!ArenaPresentationPolicy.CanInteractLocalLesson(CanOpen,Application.isFocused)||
+            if(!CanInteract()||
                 !ArenaPresentationPolicy.CanConfirm(view,PlayerSeat,view.Revision,kind,value))return;
             _pending = kind;
             _pendingRevision = view.Revision;
@@ -179,7 +191,7 @@ namespace Hokmnameh.Unity
         private void SendPending()
         {
             if (_round == null || !_pending.HasValue) return;
-            if(!ArenaPresentationPolicy.CanInteractLocalLesson(CanOpen,Application.isFocused)){Suspend();return;}
+            if(!CanInteract()){Suspend();return;}
             long now=NowMs;
             var fresh=_round.Snapshot(PlayerSeat,now);
             if(!ArenaPresentationPolicy.CanConfirm(fresh,PlayerSeat,_pendingRevision,_pending.Value,_pendingValue))
@@ -193,7 +205,8 @@ namespace Hokmnameh.Unity
         internal void Draw(GUIStyle heading, GUIStyle body, bool persian,SafeAreaFrame frame)
         {
             if(!CanOpen){IsOpen=false;ReturnToSelection();return;}
-            if(!Application.isFocused&&_round!=null)Suspend();
+            if(!CanInteract()||!HandGridPolicy.CanFitSingleTarget(frame,Screen.dpi))
+            {SuspendForUnavailableViewport();return;}
             var touch=HandGridPolicy.Create(frame,13,Screen.dpi);_controlHeight=touch.CardHeight;
             int columns=Math.Min(4,touch.Columns);
             if (_copy == null)

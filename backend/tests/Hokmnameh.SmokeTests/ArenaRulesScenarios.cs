@@ -234,8 +234,14 @@ internal static class ArenaRulesScenarios
             "same revision missing public receipt permanently consumes cue");
         foreach(bool eligible in new[]{false,true})
         foreach(bool foreground in new[]{false,true})
-            Need(ArenaPresentationPolicy.CanInteractLocalLesson(eligible,foreground)==(eligible&&foreground),
-                "offline Arena lesson requires eligible foreground before local actions and timed bot tick");
+        foreach(bool interactive in new[]{false,true})
+            Need(ArenaPresentationPolicy.CanInteractLocalLesson(eligible,foreground,interactive)==(eligible&&foreground&&interactive),
+                "offline Arena lesson requires eligible foreground AND touch viewport before local action and timed bot tick");
+        Need(SafeAreaLayout.TryCreateInteractive(360,800,0,0,360,800,160,out _)&&
+            !SafeAreaLayout.TryCreateInteractive(360,800,0,0,30,800,160,out _)&&
+            !SafeAreaLayout.TryCreateInteractive(360,800,0,0,100,800,640,out _),
+            "Arena shared viewport suppresses impossible touch or density-change frames");
+        Console.WriteLine("PASS: S14-W02-T01/T02/T03 eligible foreground and usable touch viewport required for offline lesson");
         Console.WriteLine("PASS: S14-W02-T01/T02/T03 foreground interaction and exact public actor receipt continuity");
         Need(!cue.Highlight(next.Revision,next.LastAction,Start+500,true,false)&&
             !cue.Highlight(next.Revision,next.LastAction,Start+1,true,false),"expired cue cannot replay on clock rollback");
