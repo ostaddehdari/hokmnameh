@@ -13,6 +13,13 @@ namespace Hokmnameh.Unity
         private RoyalHallSample _hallKey;
         private RoyalHallAttemptSample _hallReceipt;
         private readonly RoyalHallSequence _hallSequence=new RoyalHallSequence();
+        private readonly RoyalHallSolvedFence _hallSolvedFence=new RoyalHallSolvedFence();
+        internal void SetRoyalSessionScope(Guid scope)
+        {
+            _hallSolvedFence.SetScope(scope);
+            // Scope changes are distinct from an absent transient snapshot.
+            ResetRoyalPuzzle();
+        }
         private Func<LobbyAccountSample,RoyalHallSample,string[],bool> _submitRoyalHall;
         internal void BindRoyalHall(Func<LobbyAccountSample,RoyalHallSample,string[],bool> action)=>_submitRoyalHall=action;
         private void ResetRoyalPuzzle()
@@ -21,8 +28,9 @@ namespace Hokmnameh.Unity
         }
         private void SyncRoyalPuzzle(LobbyAccountSample snapshot)
         {
-            if(!_royalAccountPuzzle)return;
             var hall=snapshot?.royal?.Valid()==true?snapshot.royal.Hall:null;
+            _hallSolvedFence.Observe(snapshot?.accountId,hall);
+            if(!_royalAccountPuzzle)return;
             // A transient refresh hides all content. The receipt is scoped to the
             // same authenticated account AND exact immutable puzzle key below.
             if(snapshot==null){_hallSequence.Clear();_hallHintShown=false;_hallBusy=false;return;}
@@ -39,9 +47,13 @@ namespace Hokmnameh.Unity
             ResetRoyalPuzzle();_royalAccountPuzzle=true;_royalAccountArchive=false;_royalAccountHall=true;_royalAccountShowcase=false;
             SyncRoyalPuzzle(_accountSnapshot);_overlay=LobbyOverlay.RoyalAccount;ShowPage();RenderRoyalAccountPanel();
         }
-        internal void ReceiveRoyalHallAttempt(LobbyAccountSample account,RoyalHallSample hall,RoyalHallAttemptSample receipt)
+        internal void ReceiveRoyalHallAttempt(Guid scope,LobbyAccountSample account,RoyalHallSample hall,RoyalHallAttemptSample receipt)
         {
-            if(account==null||!_royalAccountPuzzle||_overlay!=LobbyOverlay.RoyalAccount||
+            if(!_hallSolvedFence.IsScope(scope)||account?.royal?.Valid()!=true||!ReferenceEquals(account.royal.Hall,hall))return;
+            // Keep a valid terminal receipt even if the puzzle pane was closed
+            // while the authenticated request completed.
+            _hallSolvedFence.Record(scope,account.accountId,hall,receipt);
+            if(!_royalAccountPuzzle||_overlay!=LobbyOverlay.RoyalAccount||
                 !ReferenceEquals(account,_accountSnapshot)||_hallOwner!=account.accountId||_hallKey?.Same(hall)!=true)return;
             _hallBusy=false;_hallSequence.Clear();_hallReceipt=receipt?.ValidFor(hall)==true?receipt:null;_hallUnknown=_hallReceipt==null;
             RenderRoyalAccountPanel();
@@ -97,7 +109,8 @@ namespace Hokmnameh.Unity
             {
                 bool Current()=>CurrentPanel()&&accountAtRender!=null&&ReferenceEquals(accountAtRender,_accountSnapshot)&&
                     ReferenceEquals(RoyalAccountData?.Hall,hall);
-                bool CanEdit()=>Current()&&!_hallBusy&&!_hallUnknown&&_hallReceipt?.status!="Solved";
+                bool AwaitingSolved()=>_hallSolvedFence.Pending(accountAtRender?.accountId,hall);
+                bool CanEdit()=>Current()&&!_hallBusy&&!_hallUnknown&&_hallReceipt?.status!="Solved"&&!AwaitingSolved();
                 void Add(string symbol)
                 {
                     if(CanEdit()&&_hallSequence.Add(symbol)){_hallReceipt=null;RenderRoyalAccountPanel();}
@@ -129,7 +142,7 @@ namespace Hokmnameh.Unity
                     Line("Sequence did not match",.47f,.555f);
                     Line("Try again without spending pieces or coins",.405f,.47f,22);
                 }
-                else if(_hallBusy||_hallUnknown||_hallReceipt?.status=="Solved")
+                else if(_hallBusy||_hallUnknown||_hallReceipt?.status=="Solved"||AwaitingSolved())
                     Line("Progress and rewards are not live",.415f,.555f);
                 else if(_hallHintShown)Line(hall.hintEn,.385f,.555f,23,_persian?hall.hintFa:hall.hintEn,true);
                 if(CanEdit())

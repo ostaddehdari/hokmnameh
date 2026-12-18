@@ -58,6 +58,33 @@ internal static class RoyalPresentationSmoke
         var hall=new RoyalHallSample{puzzleId="puzzle",revision="r1",status="Available",hintFa="راهنمای رایگان",
             hintEn="Free clue",rewardStatus="Unavailable",completed=4,clues=3,symbols=new[]{"Root","Wave","Wind"}};
         assert(hall.Valid(),"exact valid Hall clue preserved");
+        var hallScope=Guid.NewGuid();var hallOtherScope=Guid.NewGuid();
+        var hallFence=new RoyalHallSolvedFence();
+        var solvedReceipt=new RoyalHallAttemptSample{puzzleId="puzzle",revision="r1",status="Solved"};
+        var incorrectReceipt=new RoyalHallAttemptSample{puzzleId="puzzle",revision="r1",status="Incorrect"};
+        hallFence.SetScope(hallScope);hallFence.Observe("owner",hall);
+        assert(!hallFence.Record(hallOtherScope,"owner",hall,solvedReceipt)&&
+            !hallFence.Record(hallScope,"other",hall,solvedReceipt)&&
+            !hallFence.Record(hallScope,"owner",hall,incorrectReceipt),"foreign scope/owner or incorrect receipt cannot latch");
+        assert(hallFence.Record(hallScope,"owner",hall,solvedReceipt)&&hallFence.Pending("owner",hall),
+            "terminal command awaits authoritative solved snapshot");
+        hallFence.Observe(null,null);hallFence.Observe("owner",null);hallFence.Observe("owner",hall);
+        assert(hallFence.Pending("owner",hall),"stale Available and transient absence cannot reopen a solved attempt");
+        var solvedHall=new RoyalHallSample{puzzleId="puzzle",revision="r1",status="Solved",rewardStatus="Pending",
+            symbols=Array.Empty<string>(),completed=4,clues=3};
+        hallFence.Observe("owner",solvedHall);assert(!hallFence.Pending("owner",solvedHall),"authoritative solved snapshot is displayed normally");
+        hallFence.Observe("owner",hall);assert(hallFence.Pending("owner",hall),"same immutable solved puzzle cannot regress to editable Available");
+        assert(hallFence.Record(hallScope,"owner",hall,solvedReceipt),"duplicate receipt remains sealed");
+        hallFence.SetScope(Guid.Empty);hallFence.SetScope(hallOtherScope);hallFence.Observe("owner",hall);
+        assert(!hallFence.Pending("owner",hall)&&!hallFence.Record(hallScope,"owner",hall,solvedReceipt),
+            "logout and same-owner new bearer cannot inherit or replay old receipt");
+        assert(hallFence.Record(hallOtherScope,"owner",hall,solvedReceipt),"new session independently records receipt");
+        var newHall=new RoyalHallSample{puzzleId="puzzle",revision="r2",status="Available",hintFa="راهنمای رایگان",
+            hintEn="Free clue",rewardStatus="Unavailable",completed=4,clues=3,symbols=new[]{"Root","Wave","Wind"}};
+        hallFence.Observe("owner",newHall);
+        assert(!hallFence.Pending("owner",newHall)&&!hallFence.Record(hallOtherScope,"owner",hall,solvedReceipt),
+            "new exact puzzle revision cannot inherit or accept old pending receipt");
+        Console.WriteLine("PASS: S06-W06-T05 Hall terminal attempt fence across stale Available, refresh and authenticated scope");
         hall.hintFa="راهنما\u2066";assert(!hall.Valid(),"spoofing clue fails display validation");
         Console.WriteLine("PASS: S06-W06-T01/T02/T04/T05 and S09-W01-T03 canonical Royal slot/schedule and shared Persian/social display-label fences");
 

@@ -11,6 +11,7 @@ namespace Hokmnameh.Unity
         private OnlineClient _lobbySnapshotClient;
         private string _lobbySnapshotAccount="",_lobbySnapshotEndpoint="",_lobbySnapshotBearer="";
         private double _lobbySnapshotNext;
+        private Guid _lobbySnapshotScope;
         private LobbyAccountSample _shownLobbySnapshot;
 
         private void SyncLobbySnapshot(bool visible)
@@ -24,7 +25,9 @@ namespace Hokmnameh.Unity
             if(endpoint!=_lobbySnapshotEndpoint||account!=_lobbySnapshotAccount||bearer!=_lobbySnapshotBearer)
             {
                 ClearLobbySnapshot();_lobbySnapshotEndpoint=endpoint;_lobbySnapshotAccount=account;_lobbySnapshotBearer=bearer;
-                _lobby?.SetInlineAccountScope(Guid.NewGuid());
+                _lobbySnapshotScope=Guid.NewGuid();
+                _lobby?.SetInlineAccountScope(_lobbySnapshotScope);
+                _lobby?.SetRoyalSessionScope(_lobbySnapshotScope);
             }
             ShowLobbySnapshot(_lobbySnapshotTracker.Current(now));
             if(_lobbySnapshotClient!=null||now<_lobbySnapshotNext)return;
@@ -83,6 +86,8 @@ namespace Hokmnameh.Unity
         }
         private bool SubmitRoyalHall(LobbyAccountSample sample,RoyalHallSample hall,string[] sequence)
         {
+            Guid scope=_lobbySnapshotScope;
+            if(scope==Guid.Empty)return false;
             double now=Time.realtimeSinceStartupAsDouble;
             if(!LobbyVisible||!ReferenceEquals(sample,_lobbySnapshotTracker.Current(now))||sample?.royal?.Valid()!=true||
                 !ReferenceEquals(sample.royal.Hall,hall)||hall?.status!="Available"||!RoyalHallSample.Sequence(sequence)||
@@ -95,8 +100,8 @@ namespace Hokmnameh.Unity
             if(!Current()){ClearLobbySnapshot();return false;}
             bool started=reader.SubmitRoyalHall(hall,sequence,receipt=>
             {
-                if(!Current())return;
-                _lobby?.ReceiveRoyalHallAttempt(sample,hall,receipt);
+                if(!Current()||scope!=_lobbySnapshotScope)return;
+                _lobby?.ReceiveRoyalHallAttempt(scope,sample,hall,receipt);
                 _lobbySnapshotClient=null;reader.Stop();
                 _lobbySnapshotTracker.Reset();_lobbySnapshotNext=0;
             },Current);
@@ -118,6 +123,11 @@ namespace Hokmnameh.Unity
 
         private void ClearLobbySnapshot()
         {
+            if(_lobbySnapshotScope!=Guid.Empty)
+            {
+                _lobbySnapshotScope=Guid.Empty;
+                _lobby?.SetRoyalSessionScope(Guid.Empty);
+            }
             _lobby?.SetInlineAccountScope(Guid.Empty);
             _lobbyArchiveCache.Clear();_lobby?.SetRoyalArchive(null,false);
             if(_lobbySnapshotClient==null&&_lobbySnapshotEndpoint.Length==0&&_shownLobbySnapshot==null)return;
