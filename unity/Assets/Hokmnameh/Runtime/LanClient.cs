@@ -23,15 +23,36 @@ namespace Hokmnameh.Unity
         }
     }
 
+    internal static class LanAuthorityFreshness
+    {
+        // The host emits authenticated heartbeats every five seconds. Two
+        // missed heartbeat windows plus tolerance pause input before TCP's
+        // longer receive timeout finally closes the session.
+        internal const double LeaseSeconds = 12;
+        internal static bool Recent(double now, double deliveredAt)
+        {
+            double age = now - deliveredAt;
+            return age >= 0 && age <= LeaseSeconds;
+        }
+    }
+
     public sealed class LanClient : IDisposable
     {
         private const string Ended = "<ended>"; // not a valid JSON packet
         private TcpClient? _socket;
-        private readonly ConcurrentQueue<string> _inbox = new ConcurrentQueue<string>();
+        private readonly struct Received
+        {
+            internal readonly string Line;
+            internal readonly double At;
+            internal Received(string line, double at) { Line = line; At = at; }
+        }
+        private readonly ConcurrentQueue<Received> _inbox = new ConcurrentQueue<Received>();
         private readonly BlockingCollection<string> _outbox = new BlockingCollection<string>(16);
         private volatile bool _disposed;
-        private volatile bool _transportReached;
+        private volatile bool _transportReached, _transportEnded;
         private bool _connected, _commandPending;
+        private readonly Func<double> _monotonicSeconds;
+        private double _lastHostFrameAt = double.NegativeInfinity;
         private long _version = -1;
         private readonly Stopwatch _clock = Stopwatch.StartNew();
         private TimeSpan _nextPing;
@@ -40,16 +61,23 @@ namespace Hokmnameh.Unity
         public string Status { get; private set; } = "Not connected";
         public int CutSeat { get; private set; } = -1;
         public string CutCommitment { get; private set; } = "";
-        public bool CanCut => _connected && !_commandPending && CutSeat >= 0 && CutSeat == Seat;
+        internal bool HasFreshAuthority => _connected && !_disposed && !_transportEnded && !SessionEnded &&
+            LanAuthorityFreshness.Recent(_monotonicSeconds(), _lastHostFrameAt);
+        internal bool AwaitingHost => _connected && !SessionEnded && !HasFreshAuthority;
+        public bool CanCut => HasFreshAuthority && !_commandPending && CutSeat >= 0 && CutSeat == Seat;
         public bool SessionEnded { get; private set; }
         public bool PairedBeforeEnd { get; private set; }
         // Presentation only; a TCP connection is never proof of seat pairing.
         internal bool TransportReached => _transportReached;
         public int ReplacementMask { get; private set; }
         private int _cutRound;
-        public bool CanAct => _connected && !_commandPending && CutSeat < 0 && Snapshot != null && Snapshot.yourSeat == Seat &&
+        public bool CanAct => HasFreshAuthority && !_commandPending && CutSeat < 0 && Snapshot != null && Snapshot.yourSeat == Seat &&
             ((Snapshot.phase == (int)GamePhase.ChoosingTrump && Snapshot.hakem == Seat) ||
              (Snapshot.phase == (int)GamePhase.Playing && Snapshot.turn == Seat));
+
+        public LanClient() : this(() => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency) { }
+        internal LanClient(Func<double> monotonicSeconds)
+        { _monotonicSeconds = monotonicSeconds ?? throw new ArgumentNullException(nameof(monotonicSeconds)); }
 
         public Task ConnectAsync(string ip, string joinCode) => ConnectAsync(ip, joinCode, LanHost.Port);
 
@@ -99,7 +127,8 @@ namespace Hokmnameh.Unity
                 {
                     channel = LanSecureChannel.Connect(socket.GetStream(), secret);
                     // First encrypted reply proves the host possesses this seat's code.
-                    _inbox.Enqueue(channel.Read());
+                    string welcome = channel.Read();
+                    _inbox.Enqueue(new Received(welcome, _monotonicSeconds()));
                 }
                 socket.ReceiveTimeout = 20000;
                 _ = Task.Run(() => WriteLoop(socket, channel));
@@ -107,7 +136,7 @@ namespace Hokmnameh.Unity
                 {
                     string json = channel.Read();
                     if (_inbox.Count >= 64) throw new IOException("LAN inbox overflow");
-                    _inbox.Enqueue(json);
+                    _inbox.Enqueue(new Received(json, _monotonicSeconds()));
                 }
             }
             catch (Exception) { /* no codes, private frames or exception payloads in logs */ }
@@ -117,7 +146,8 @@ namespace Hokmnameh.Unity
                 // Always signal termination, even if shutdown races with disposal.
                 try { socket.Close(); } catch (Exception) { }
                 try { _outbox.CompleteAdding(); } catch (InvalidOperationException) { }
-                if (!_disposed) _inbox.Enqueue(Ended);
+                _transportEnded = true;
+                if (!_disposed) _inbox.Enqueue(new Received(Ended, double.NegativeInfinity));
             }
         }
         private void WriteLoop(TcpClient socket, LanSecureChannel channel)
@@ -132,12 +162,13 @@ namespace Hokmnameh.Unity
             // EndSession is terminal. Discard any frames queued by a racing
             // reader, rather than accepting a stale welcome or seat snapshot.
             if (SessionEnded) { DiscardInbox(); return; }
-            for (int count = 0; count < 64 && _inbox.TryDequeue(out var line); count++)
+            if (_transportEnded) { EndSession(); return; }
+            for (int count = 0; count < 64 && _inbox.TryDequeue(out var frame); count++)
             {
-                if (line == Ended) { EndSession(); break; }
+                if (frame.Line == Ended || _transportEnded) { EndSession(); break; }
                 try
                 {
-                    var p = JsonUtility.FromJson<LanPacket>(line);
+                    var p = JsonUtility.FromJson<LanPacket>(frame.Line);
                     if (p == null) throw new ArgumentException("Invalid packet");
                     if (p.type == "welcome" && !_connected && p.seat >= 1 && p.seat <= 3 && p.version >= 0)
                     {
@@ -190,6 +221,9 @@ namespace Hokmnameh.Unity
                     else if (p.type == "heartbeat")
                     { Status = p.message; }
                     else throw new ArgumentException("Unexpected packet");
+                    // A delayed frame may not extend the lease merely because
+                    // the Unity main thread resumed and drained its inbox.
+                    _lastHostFrameAt = Math.Max(_lastHostFrameAt, frame.At);
                 }
                 catch (ArgumentException)
                 {
@@ -229,7 +263,8 @@ namespace Hokmnameh.Unity
             SessionEnded = true;
             PairedBeforeEnd = Seat >= 1;
             Status = PairedBeforeEnd ? "Local table connection ended" : "Could not join the local table";
-            _connected = false; _commandPending = false; Snapshot = null; _version = -1; Seat = -1;
+            _connected = false; _commandPending = false; _lastHostFrameAt = double.NegativeInfinity;
+            Snapshot = null; _version = -1; Seat = -1;
             CutSeat = -1; CutCommitment = ""; _cutRound = 0; ReplacementMask = 0;
             DiscardInbox();
         }
@@ -242,7 +277,8 @@ namespace Hokmnameh.Unity
             if (_disposed) return;
             _disposed = true;
             _outbox.CompleteAdding(); _socket?.Close();
-            _connected = false; _commandPending = false; Snapshot = null; Seat = -1; _version = -1;
+            _connected = false; _commandPending = false; _lastHostFrameAt = double.NegativeInfinity;
+            Snapshot = null; Seat = -1; _version = -1;
             CutSeat = -1; CutCommitment = ""; _cutRound = 0; ReplacementMask = 0;
             DiscardInbox();
         }
