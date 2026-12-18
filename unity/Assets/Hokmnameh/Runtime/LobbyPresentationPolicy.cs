@@ -11,20 +11,30 @@ namespace Hokmnameh.Unity
         internal static bool IsSafe(string value,int limit)
         {
             if(string.IsNullOrWhiteSpace(value)||limit<1||value.Length>limit)return false;
+            bool visibleBase=false;
             for(int i=0;i<value.Length;i++)
             {
                 char c=value[i];
                 if(c=='<'||c=='>'||char.IsControl(c)||c=='\u2028'||c=='\u2029')return false;
                 if(char.IsLowSurrogate(c))return false;
-                if(char.IsHighSurrogate(c))
+                if(char.IsHighSurrogate(c)&&(i+1>=value.Length||!char.IsLowSurrogate(value[i+1])))return false;
+                UnicodeCategory category=CharUnicodeInfo.GetUnicodeCategory(value,i);
+                if(c=='\u200c'||c=='\u200d')
                 {
-                    if(i+1>=value.Length||!char.IsLowSurrogate(value[i+1]))return false;
-                    if(CharUnicodeInfo.GetUnicodeCategory(value,i)==UnicodeCategory.Format)return false;
-                    i++;continue;
+                    if(i==0||i==value.Length-1||char.IsWhiteSpace(value[i-1])||char.IsWhiteSpace(value[i+1])||
+                       value[i-1]=='\u200c'||value[i-1]=='\u200d'||value[i+1]=='\u200c'||value[i+1]=='\u200d')return false;
                 }
-                if(CharUnicodeInfo.GetUnicodeCategory(c)==UnicodeCategory.Format&&c!='\u200c'&&c!='\u200d')return false;
+                else if(category==UnicodeCategory.Format)return false;
+                // Known blank glyphs are not visible content, even when classified as letters/symbols.
+                // Keep combining marks, internal joiners and supplementary symbols in actual labels.
+                else if(c!='\u115f'&&c!='\u1160'&&c!='\u2800'&&c!='\u3164'&&c!='\uffa0'&&
+                        category!=UnicodeCategory.NonSpacingMark&&category!=UnicodeCategory.SpacingCombiningMark&&
+                        category!=UnicodeCategory.EnclosingMark&&category!=UnicodeCategory.SpaceSeparator&&
+                        category!=UnicodeCategory.OtherNotAssigned&&category!=UnicodeCategory.PrivateUse)
+                    visibleBase=true;
+                if(char.IsHighSurrogate(c))i++;
             }
-            return true;
+            return visibleBase;
         }
     }
 

@@ -16,12 +16,14 @@ internal static class RoyalPresentationSmoke
         assert(!RoyalShowcasePresentation.TryPresent(true, "Title", "../private", Kind.Fiction, true, out _)
             && !RoyalShowcasePresentation.TryPresent(true, "Title", "https://host/image", Kind.Fiction, true, out _)
             && !RoyalShowcasePresentation.TryPresent(true, "Title", "asset", (Kind)99, true, out _), "unsafe asset keys and unreviewed classifications fail closed");
-        foreach(string good in new[]{"تاج‌شکسته","نام\u200dبازیکن","Player 🃏","نام ۱۲"})
+        foreach(string good in new[]{"تاج‌شکسته","نام\u200dبازیکن","Player 🃏","نام ۱۲","Cafe\u0301","بازیکن 👩\u200d💻","نام\u200cبازیکن"})
             assert(DisplayLabelPolicy.IsSafe(good,64)&&SocialPlayerData.SafeLabel(good,64),"safe Unicode preserved across presentation layers");
         foreach(string invalidLabel in new[]{"<title>","Hidden\u202e","Hidden\u2067","Hidden\u200f","Hidden\u061c","Hidden\u2028",
-            "Hidden\u200b","Broken\ud800","Broken\udc00","Line\nBreak"," "})
+            "Hidden\u200b","Broken\ud800","Broken\udc00","Line\nBreak"," ","\u200c","\u200d","\u0301","\u064e","\u2800","\u3164","\u115f\u1160","\uffa0",
+            " \u0301\u2800 ","\u200cبازیکن","بازیکن\u200d","نام \u200cبازیکن","نام\u200d بازیکن","نام\u200c\u200dبازیکن"})
             assert(!DisplayLabelPolicy.IsSafe(invalidLabel,64)&&!SocialPlayerData.SafeLabel(invalidLabel,64)&&
                 !RoyalShowcasePresentation.TryPresent(true,invalidLabel,"asset",Kind.Fiction,true,out _),"ambiguous native/peer/royal label rejected");
+        Console.WriteLine("PASS: S06-W01-T02 shared visual and accessible labels require visible content and contextual joiners");
         foreach(string value in new[]{"Archive unavailable","Read-only archive","Cached archive · read-only","No past season progress",
             "Showcase consent active","Showcase hidden","Selected","Not selected","No published collection","Progress and rewards are not live",
             "Current focus","Set as focus","Claim cosmetic","Remove artwork","Select and authorize artwork","Hide showcase",
