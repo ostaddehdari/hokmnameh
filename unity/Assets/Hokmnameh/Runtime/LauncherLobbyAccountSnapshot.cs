@@ -7,6 +7,7 @@ namespace Hokmnameh.Unity
     public sealed partial class Launcher
     {
         private readonly LobbyAccountTracker _lobbySnapshotTracker=new LobbyAccountTracker();
+        private readonly RoyalArchiveCache _lobbyArchiveCache=new RoyalArchiveCache();
         private OnlineClient _lobbySnapshotClient;
         private string _lobbySnapshotAccount="",_lobbySnapshotEndpoint="",_lobbySnapshotBearer="";
         private double _lobbySnapshotNext;
@@ -103,12 +104,20 @@ namespace Hokmnameh.Unity
         }
         private void ShowLobbySnapshot(LobbyAccountSample sample)
         {
-            if(ReferenceEquals(_shownLobbySnapshot,sample))return;
+            bool changed=!ReferenceEquals(_shownLobbySnapshot,sample);
+            if(Guid.TryParse(_lobbySnapshotAccount,out var actor)&&actor!=Guid.Empty)
+            {
+                if(changed&&sample!=null)_lobbyArchiveCache.Accept(actor,sample);
+                _lobby?.SetRoyalArchive(_lobbyArchiveCache.Read(actor),sample!=null);
+            }
+            else _lobby?.SetRoyalArchive(null,false);
+            if(!changed)return;
             _shownLobbySnapshot=sample;_lobby?.SetAccountSnapshot(sample);
         }
 
         private void ClearLobbySnapshot()
         {
+            _lobbyArchiveCache.Clear();_lobby?.SetRoyalArchive(null,false);
             if(_lobbySnapshotClient==null&&_lobbySnapshotEndpoint.Length==0&&_shownLobbySnapshot==null)return;
             var previous=_lobbySnapshotClient;_lobbySnapshotClient=null;previous?.Stop();
             _lobbySnapshotTracker.Reset();_lobbySnapshotEndpoint=_lobbySnapshotAccount=_lobbySnapshotBearer="";

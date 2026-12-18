@@ -14,7 +14,9 @@ namespace Hokmnameh.Unity
     {
         private RectTransform _royalAccountRoot;
         private Button _royalAccountFirst;
-        private bool _royalAccountHall,_royalAccountShowcase;
+        private bool _royalAccountHall,_royalAccountShowcase,_royalAccountArchive;
+        private RoyalArchiveSample _royalArchive;
+        private bool _royalArchiveFresh;
         private int _royalAccountIndex,_royalPiecePage;
         private Action<LobbyAccountSample,RoyalPlayerCollectionSample> _submitRoyalFocus,_submitRoyalClaim;
         private Action<LobbyAccountSample,RoyalShowcaseKeySample[]> _modifyRoyalShowcase;
@@ -73,22 +75,37 @@ namespace Hokmnameh.Unity
         private void OpenRoyalShowcase()
         {
             if(_overlay!=LobbyOverlay.Legacy)return;
-            _royalAccountPuzzle=false;_royalAccountShowcase=true;_royalAccountIndex=_royalPiecePage=0;
+            _royalAccountPuzzle=false;_royalAccountArchive=false;_royalAccountShowcase=true;_royalAccountIndex=_royalPiecePage=0;
             _overlay=LobbyOverlay.RoyalAccount;ShowPage();RenderRoyalAccountPanel();
+        }
+        private void OpenRoyalArchive()
+        {
+            if(_overlay!=LobbyOverlay.Legacy)return;
+            ResetRoyalPuzzle();_royalAccountPuzzle=false;_royalAccountShowcase=false;_royalAccountArchive=true;
+            _royalAccountIndex=_royalPiecePage=0;_overlay=LobbyOverlay.RoyalAccount;ShowPage();RenderRoyalAccountPanel();
+        }
+        internal void SetRoyalArchive(RoyalArchiveSample sample,bool fresh)
+        {
+            if(ReferenceEquals(_royalArchive,sample)&&_royalArchiveFresh==fresh)return;
+            _royalArchive=sample;_royalArchiveFresh=fresh;
+            if(_overlay==LobbyOverlay.RoyalAccount&&_royalAccountArchive)RenderRoyalAccountPanel();
         }
         private RoyalPlayerSample RoyalAccountData=>_accountSnapshot?.royal?.Valid()==true?_accountSnapshot.royal:null;
         internal void BindRoyalFocus(Action<LobbyAccountSample,RoyalPlayerCollectionSample> action,
             Action<LobbyAccountSample,RoyalPlayerCollectionSample> claim){_submitRoyalFocus=action;_submitRoyalClaim=claim;}
         private void OpenRoyalAccount(bool hall)
         {
-            _royalAccountPuzzle=false;_royalAccountShowcase=false;_royalAccountHall=hall;_royalAccountIndex=_royalPiecePage=0;
+            _royalAccountPuzzle=false;_royalAccountArchive=false;_royalAccountShowcase=false;_royalAccountHall=hall;_royalAccountIndex=_royalPiecePage=0;
             _overlay=LobbyOverlay.RoyalAccount;ShowPage();RenderRoyalAccountPanel();
         }
         private void BackFromRoyalAccount()
         {
             if(_overlay!=LobbyOverlay.RoyalAccount)return;
-            ResetRoyalPuzzle();_royalAccountPuzzle=false;_overlay=LobbyOverlay.Legacy;ShowPage();
-            Focus(_royalAccountHall?(_persian?_hallEntryFa:_hallEntry):(_persian?_crownEntryFa:_crownEntry));
+            var returnTo=_royalAccountArchive?(_persian?_archiveEntryFa:_archiveEntry):
+                _royalAccountShowcase?(_persian?_showcaseEntryFa:_showcaseEntry):
+                _royalAccountHall?(_persian?_hallEntryFa:_hallEntry):(_persian?_crownEntryFa:_crownEntry);
+            ResetRoyalPuzzle();_royalAccountPuzzle=false;_royalAccountArchive=false;_royalAccountShowcase=false;
+            _overlay=LobbyOverlay.Legacy;ShowPage();Focus(returnTo);
         }
         private void ClearRoyalAccountPanel()
         {
@@ -121,6 +138,42 @@ namespace Hokmnameh.Unity
                     var button=Card(pane,title,null,left,lower,right,upper,guarded);
                     RoyalAccountAccessible((RectTransform)button.transform,title,AccessibilityRole.Button,guarded);
                     return button;
+                }
+                if(_royalAccountArchive)
+                {
+                    // Read-only both online and offline. Never expose the
+                    // account DTO, focus/claim or showcase mutation delegates.
+                    Line("Season archive",.90f,.98f,38);
+                    var archive=_royalArchive;
+                    var actions=new List<Button>();
+                    if(archive==null)Line("Archive unavailable",.45f,.64f,29,_persian?"آرشیو در دسترس نیست":"Archive unavailable");
+                    else
+                    {
+                        Line(_royalArchiveFresh?"Read-only archive":"Cached archive · read-only",.80f,.89f,25,
+                            _persian?(_royalArchiveFresh?"آرشیو فقط خواندنی":"آرشیو ذخیره‌شده، فقط خواندنی"):
+                                (_royalArchiveFresh?"Read-only archive":"Cached archive, read-only"));
+                        Line(archive.ObservedAtUtc,.73f,.80f,19);
+                        if(archive.Entries.Count==0)Line("No past season progress",.45f,.64f,27,
+                            _persian?"پیشرفت ثبت‌شده‌ای از فصل‌های گذشته وجود ندارد":"No past season progress");
+                        else
+                        {
+                            _royalAccountIndex=Mathf.Clamp(_royalAccountIndex,0,archive.Entries.Count-1);
+                            var entry=archive.Entries[_royalAccountIndex];
+                            Line(entry.Season,.65f,.73f,28);
+                            Line(entry.TitleEn,.53f,.65f,34,_persian?entry.TitleFa:entry.TitleEn);
+                            Line("Fiction",.48f,.53f,18);
+                            Line(entry.State,.40f,.48f,25);
+                            Line(entry.Progress(_persian),.31f,.40f,30);
+                            // Report the approved server access classification as
+                            // historical information, not an offline action.
+                            Line(entry.Access,.24f,.31f,22);
+                            if(archive.Entries.Count>1)actions.Add(ActionCard("Next",.08f,.13f,.92f,.23f,
+                                ()=>{_royalAccountIndex=(_royalAccountIndex+1)%archive.Entries.Count;RenderRoyalAccountPanel();}));
+                        }
+                    }
+                    actions.Add(ActionCard("Back",.12f,.02f,.88f,.105f,BackFromRoyalAccount));
+                    LinkVertical(actions.ToArray());_royalAccountFirst=actions[0];
+                    _royalAccountRoot.gameObject.SetActive(true);Focus(_royalAccountFirst);UpdateRoyalAccountAccessibility();return;
                 }
                 if(_royalAccountPuzzle)
                 {

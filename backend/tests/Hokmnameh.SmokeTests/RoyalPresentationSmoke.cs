@@ -40,6 +40,34 @@ internal static class RoyalPresentationSmoke
         hall.hintFa="راهنما\u2066";assert(!hall.Valid(),"spoofing clue fails display validation");
         Console.WriteLine("PASS: S06-W06-T01/T02/T04/T05 and S09-W01-T03 canonical Royal slot/schedule and shared Persian/social display-label fences");
 
+        // An actual account-level view must distinguish a past season from
+        // paused/current/permanent data, using only the verified server clock.
+        var actor=Guid.NewGuid();var stranger=Guid.NewGuid();
+        RoyalPlayerCollectionSample Season(string id,string season,string period="Seasonal",string access="ExistingProgressOnly",bool own=true)
+            =>new(){collectionId=id,revision="v1",titleFa="اثر",titleEn="Artwork",classificationFa="افسانه‌ای",
+                classificationEn="Fiction",artworkKey="art",rewardKind="Avatar",rewardAsset="avatar",lifecycle="Active",
+                period=period,seasonId=season,access=access,pieces=new[]{"p1","p2"},ownedPieces=own?new[]{"p1"}:Array.Empty<string>(),
+                claimStatus="Unavailable",canSelect=access=="Open"||access=="ExistingProgressMayContinue"};
+        var prior=Season("prior","2026-Q2");var earlier=Season("earlier","2025-Q4",access:"ExistingProgressMayContinue");
+        var active=Season("active","2026-Q3");var future=Season("future","2026-Q4");
+        var permanent=Season("permanent",null!,"Permanent");var malformed=Season("bad","2026-Q5");
+        var openPast=Season("open-past","2026-Q1",access:"Open");var noProgress=Season("empty","2026-Q1",own:false);
+        var source=new LobbyAccountSample{schemaVersion=1,accountId=actor.ToString(),serverTime="2026-08-01T00:00:00Z",
+            nickname="fixture",level=1,royal=new RoyalPlayerSample{schemaVersion=1,collections=new[]{
+                prior,earlier,active,future,permanent,malformed,openPast,noProgress}}};
+        var archive=new RoyalArchiveCache();archive.Accept(actor,source);var saved=archive.Read(actor);
+        assert(saved!=null&&saved.Entries.Count==2&&saved.Entries[0].CollectionId=="prior"&&
+            saved.Entries[1].CollectionId=="earlier"&&saved.Entries[0].Progress(true)=="۱ / ۲",
+            "archive only contains canonical past seasonal own progress in descending quarter order");
+        assert(archive.Read(stranger)==null&&archive.Read(Guid.Empty)==null,"archive never crosses authenticated actor");
+        prior.ownedPieces=new[]{"p1","p2"};prior.titleEn="changed";
+        assert(saved!.Entries[0].Owned==1&&saved.Entries[0].TitleEn=="Artwork","cached archive is detached from mutable account DTO");
+        assert(ReferenceEquals(saved,archive.Read(actor)),"offline read-only cache retains same observed projection");
+        archive.Accept(stranger,source);
+        assert(archive.Read(actor)==null&&archive.Read(stranger)==null,"mismatched account snapshot clears archive");
+        archive.Accept(actor,source);archive.Clear();assert(archive.Read(actor)==null,"logout/endpoint/hide cache clear");
+        Console.WriteLine("PASS: S06-W06-T04 own past-season archive exact server quarter, detached read-only offline cache and identity fence");
+
         int accessCases=0;
         foreach(bool scope in new[]{false,true})
         foreach(bool modal in new[]{false,true})
