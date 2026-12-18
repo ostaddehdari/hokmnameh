@@ -1,11 +1,12 @@
 import {generateKeyPairSync,sign,createHash} from 'node:crypto';
-import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,writeFileSync,rmSync,realpathSync,renameSync,symlinkSync,linkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {strict as assert} from 'node:assert';
+import {EvidenceInputSet} from './local-evidence-input-set.mjs';
 
-const root=mkdtempSync(join(tmpdir(),'hokm-release-gate-synthetic-'));
+const root=mkdtempSync(join(realpathSync(tmpdir()),'hokm-release-gate-synthetic-'));
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const now=Math.floor(Date.now()/1000)*1000;
 const at=seconds=>new Date(now+1000*seconds).toISOString().replace('.000Z','Z');
@@ -128,6 +129,36 @@ try{
   checkPair(binding,'bundle_binding_scope',{evidenceValue:{...evidence,issuedAt:at(-4)}});
   checkPair(JSON.stringify(binding).replace('"versionCode":1','"versionCode":2,"versionCode":1'),'bundle_binding_duplicate_json_key');
   console.log('PASS: S12-W03-T03 exact AAB and tested derived APK signed release gate; synthetic only');
+  // Actual local file identities, not mock stat responses. Replacing a
+  // named input with identical bytes still retires the captured set.
+  const snapshotFile=file('named-input'),otherFile=file('named-other'),replacement=file('same-byte-replacement');
+  writeFileSync(snapshotFile,'same bytes');writeFileSync(otherFile,'other bytes');
+  const snapshot=new EvidenceInputSet();
+  assert.equal(snapshot.capture(snapshotFile,1024,true).sha256,sha('same bytes'));
+  snapshot.capture(otherFile,1024);snapshot.recheck();
+  assert.throws(()=>snapshot.capture(snapshotFile,1024),e=>e.code==='alias');
+  writeFileSync(replacement,'same bytes');renameSync(replacement,snapshotFile);
+  assert.throws(()=>snapshot.recheck(),e=>e.code==='changed');
+  const changed=new EvidenceInputSet();changed.capture(snapshotFile,1024);changed.capture(otherFile,1024);
+  writeFileSync(otherFile,'alter bytes');
+  assert.throws(()=>changed.recheck(),e=>e.code==='changed');
+  writeEvidence(evidence);writeFileSync(file('fixture.apk'),data);
+  function inputPathCheck(artifact,policySignature,expected){
+    const r=spawnSync(process.execPath,['tools/verify-release-evidence.mjs',candidate,file('policy.json'),policySignature,
+      file('trust.pem'),file('evidence.json'),file('evidence.sig'),artifact],{encoding:'utf8',timeout:10000});
+    assert.notEqual(r.status,0);assert.equal(JSON.parse(r.stderr).reason,expected);
+  }
+  const hard=file('hardlinked-artifact');
+  linkSync(file('fixture.apk'),hard);
+  inputPathCheck(file('fixture.apk'),file('policy.sig'),'artifact_size');
+  rmSync(hard);
+  if(process.platform!=='win32'){
+    const artifactAlias=file('apk-alias'),signatureAlias=file('sig-alias');
+    symlinkSync(file('fixture.apk'),artifactAlias);symlinkSync(file('policy.sig'),signatureAlias);
+    inputPathCheck(artifactAlias,file('policy.sig'),'artifact_size');
+    inputPathCheck(file('fixture.apk'),signatureAlias,'input_not_regular_file');
+  }
+  console.log('PASS: S13-W02-T01/T02/T03 complete named release input set recheck, same-byte replacement and real file aliases; synthetic only');
   const ambiguousPolicy=Buffer.from(JSON.stringify(policy).replace('"minSessions":100','"minSessions":1,"minSessions":100'));
   writeFileSync(file('policy.json'),ambiguousPolicy);writeFileSync(file('policy.sig'),sign(null,ambiguousPolicy,policyKey.privateKey));
   check({...evidence,policySha256:sha(ambiguousPolicy)},'policy_duplicate_json_key');

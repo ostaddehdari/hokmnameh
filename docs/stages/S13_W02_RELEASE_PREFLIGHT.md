@@ -43,3 +43,15 @@ reviewer-signed binding of that exact AAB to its exact tested derived APK,
 
 No preflight execution, Unity test, signing operation, artifact generation or
 distribution was performed in this work.
+
+## Follow-up: reviewed release input identity
+
+The offline signed evidence verifier now rechecks the complete named
+ordinary file set (including the public trust root, signatures and both
+artifact digests when applicable) before reporting an accepted evidence
+shape. Read-only checks reject path aliases, same-byte file replacement
+and changed bytes. Freshness is evaluated after the second hash pass.
+Use direct canonical paths and independently retain and review the exact
+artifacts. CI uses disposable synthetic signatures and opaque fixture
+bytes, not an owner keystore, actual APK/AAB or release review. No
+signing, staging/production activation or distribution occurred.
