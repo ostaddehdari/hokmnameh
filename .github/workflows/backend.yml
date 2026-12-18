@@ -104,7 +104,8 @@ jobs:
           HOKM_SMOKE_OTP_DB='Host=127.0.0.1;Port=15432;Database=hokmnameh_ci;Username=hokm_ci;Password=disposable-ci-only' \
           HOKM_SMOKE_OTP_KEY="$(openssl rand -base64 32)" \
             dotnet run --project backend/tests/Hokmnameh.SmokeTests/Hokmnameh.SmokeTests.csproj -c Release
-          dotnet run --project backend/tests/Hokmnameh.SmokeTests/Hokmnameh.SmokeTests.csproj --no-build -c Release -- --s12-mm01-db-load
+          HOKM_SMOKE_OTP_DB='Host=127.0.0.1;Port=15432;Database=hokmnameh_ci;Username=hokm_ci;Password=disposable-ci-only' \
+            dotnet run --project backend/tests/Hokmnameh.SmokeTests/Hokmnameh.SmokeTests.csproj --no-build -c Release -- --s12-mm01-db-load
           export ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://127.0.0.1:5081
           dotnet run --project backend/src/Hokmnameh.Api/Hokmnameh.Api.csproj -c Release \
             --no-launch-profile >"$RUNNER_TEMP/dev-phone-api.log" 2>&1 &
