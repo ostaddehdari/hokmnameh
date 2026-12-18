@@ -50,7 +50,7 @@ internal static class RoyalPresentationSmoke
                 claimStatus="Unavailable",canSelect=access=="Open"||access=="ExistingProgressMayContinue"};
         var prior=Season("prior","2026-Q2");var earlier=Season("earlier","2025-Q4",access:"ExistingProgressMayContinue");
         var active=Season("active","2026-Q3");var future=Season("future","2026-Q4");
-        var permanent=Season("permanent",null,"Permanent");var malformed=Season("bad","2026-Q5");
+        var permanent=Season("permanent",null!,"Permanent");var malformed=Season("bad","2026-Q5");
         var openPast=Season("open-past","2026-Q1",access:"Open");var noProgress=Season("empty","2026-Q1",own:false);
         var source=new LobbyAccountSample{schemaVersion=1,accountId=actor.ToString(),serverTime="2026-08-01T00:00:00Z",
             nickname="fixture",level=1,royal=new RoyalPlayerSample{schemaVersion=1,collections=new[]{
@@ -61,7 +61,7 @@ internal static class RoyalPresentationSmoke
             "archive only contains canonical past seasonal own progress in descending quarter order");
         assert(archive.Read(stranger)==null&&archive.Read(Guid.Empty)==null,"archive never crosses authenticated actor");
         prior.ownedPieces=new[]{"p1","p2"};prior.titleEn="changed";
-        assert(saved.Entries[0].Owned==1&&saved.Entries[0].TitleEn=="Artwork","cached archive is detached from mutable account DTO");
+        assert(saved!.Entries[0].Owned==1&&saved.Entries[0].TitleEn=="Artwork","cached archive is detached from mutable account DTO");
         assert(ReferenceEquals(saved,archive.Read(actor)),"offline read-only cache retains same observed projection");
         archive.Accept(stranger,source);
         assert(archive.Read(actor)==null&&archive.Read(stranger)==null,"mismatched account snapshot clears archive");
