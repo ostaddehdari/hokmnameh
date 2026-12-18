@@ -36,8 +36,11 @@ namespace Hokmnameh.Unity
         }
         public void OnDrag(PointerEventData e)
         {
-            if(e!=null&&_fence.Owns(e.pointerId)&&_ghost!=null&&
-                RectTransformUtility.ScreenPointToLocalPointInRectangle(_layer,e.position,e.pressEventCamera,out var pos))
+            if(e==null||!_fence.Owns(e.pointerId))return;
+            if(!CanDrag()||_target==null||!_target.gameObject.activeInHierarchy||
+                _layer==null||!_layer.gameObject.activeInHierarchy||_ghost==null)
+            {Cleanup();return;}
+            if(RectTransformUtility.ScreenPointToLocalPointInRectangle(_layer,e.position,e.pressEventCamera,out var pos))
                 _ghost.localPosition=pos;
         }
         public void OnEndDrag(PointerEventData e)

@@ -22,6 +22,25 @@ internal static class RoyalPresentationSmoke
             "Hidden\u200b","Broken\ud800","Broken\udc00","Line\nBreak"," "})
             assert(!DisplayLabelPolicy.IsSafe(invalidLabel,64)&&!SocialPlayerData.SafeLabel(invalidLabel,64)&&
                 !RoyalShowcasePresentation.TryPresent(true,invalidLabel,"asset",Kind.Fiction,true,out _),"ambiguous native/peer/royal label rejected");
+        foreach(string value in new[]{"Archive unavailable","Read-only archive","Cached archive · read-only","No past season progress",
+            "Showcase consent active","Showcase hidden","Selected","Not selected","No published collection","Progress and rewards are not live",
+            "Current focus","Set as focus","Claim cosmetic","Remove artwork","Select and authorize artwork","Hide showcase",
+            "Next","Solved","Locked","Restored","In progress","Available","Unavailable","ExistingProgressOnly",
+            "ExistingProgressMayContinue","Open","Permanent","Seasonal","Active","Paused","Archived","Avatar","CardBack","Table",
+            "Frame","Emote","Title","Badge"})
+            assert(LegacyPersianVisual.TryShape(RoyalUiWords.Persian(value),out _),"known Royal logical status fits bounded shaping grammar");
+        var claimLabels=new[]{"Unavailable","Entitled","Pending","Claimed"}.Select(RoyalUiWords.ClaimPersian).ToArray();
+        assert(claimLabels.Distinct().Count()==4&&claimLabels.All(x=>LegacyPersianVisual.TryShape(x,out _))&&
+            RoyalUiWords.ClaimPersian("Pending")!="جایزه ظاهری دریافت شده"&&RoyalUiWords.ClaimPersian("Spoof")==null&&
+            RoyalUiWords.Persian("Spoof")==null,"all four claim states distinct without inferring grant or unknown code");
+        for(int count=0;count<=12;count++)
+            assert(LegacyPersianVisual.TryShape(RoyalUiWords.SelectedCount(count,true),out _),"showcase count uses logical Persian digits");
+        assert(RoyalUiWords.SelectedCount(-1,true)==LobbyPresentationPolicy.UnknownValue&&
+            RoyalUiWords.SelectedCount(13,false)==LobbyPresentationPolicy.UnknownValue,"invalid showcase count stays unknown");
+        for(int bits=0;bits<64;bits++)
+            assert(RoyalPanelInputPolicy.CanInvokeAccountMutation((bits&1)!=0,(bits&2)!=0,(bits&4)!=0,(bits&8)!=0,
+                (bits&16)!=0,(bits&32)!=0)==(bits==63),"exact account, modal, pane and button required for mutation");
+        Console.WriteLine("PASS: Royal claim/access/showcase localized status grammar and exact account mutation fence (64 cases)");
         var collection=new RoyalPlayerCollectionSample{collectionId="CROWN_GOLD_01",revision="r1",titleFa="تاج‌شکسته",
             titleEn="Broken Crown",classificationFa="افسانه‌ای",classificationEn="Fiction",artworkKey="crown",rewardKind="Avatar",
             rewardAsset="avatar-01",lifecycle="Active",period="Permanent",access="Open",pieces=new[]{"p1","p2"},ownedPieces=new[]{"p1"},

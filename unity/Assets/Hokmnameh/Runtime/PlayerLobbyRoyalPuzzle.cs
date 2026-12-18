@@ -41,7 +41,7 @@ namespace Hokmnameh.Unity
         }
         internal void ReceiveRoyalHallAttempt(LobbyAccountSample account,RoyalHallSample hall,RoyalHallAttemptSample receipt)
         {
-            if(!_royalAccountPuzzle||_overlay!=LobbyOverlay.RoyalAccount||
+            if(account==null||!_royalAccountPuzzle||_overlay!=LobbyOverlay.RoyalAccount||
                 !ReferenceEquals(account,_accountSnapshot)||_hallOwner!=account.accountId||_hallKey?.Same(hall)!=true)return;
             _hallBusy=false;_hallSequence.Clear();_hallReceipt=receipt?.ValidFor(hall)==true?receipt:null;_hallUnknown=_hallReceipt==null;
             RenderRoyalAccountPanel();
@@ -50,12 +50,15 @@ namespace Hokmnameh.Unity
         {
             var buttons=new List<Button>();
             var hierarchy=_royalAccountAccessibility;
+            var accountAtRender=_accountSnapshot;
             bool CurrentPanel()=>RoyalPanelInputPolicy.CanInvokeAction(
                 ReferenceEquals(hierarchy,_royalAccountAccessibility),_overlay==LobbyOverlay.RoyalAccount&&_royalAccountPuzzle,
                 isActiveAndEnabled&&pane!=null&&pane.gameObject.activeInHierarchy,true);
             void Line(string value,float lo,float hi,int size=25,string spoken=null,bool approvedTranslation=false)
             {
                 var line=Place(pane,"Hall text",.06f,lo,.94f,hi);
+                if(_persian&&spoken==null&&RoyalUiWords.Persian(value) is string translated)
+                {spoken=translated;approvedTranslation=true;}
                 Label(line,value,Paper,size,FontStyle.Bold,approvedTranslation&&_persian?spoken:null);
                 RoyalAccountAccessible(line,spoken??value,AccessibilityRole.StaticText);
             }
@@ -87,11 +90,13 @@ namespace Hokmnameh.Unity
             {
                 Line("View puzzle result",.77f,.89f,32);
                 Line("Solved",.60f,.77f,34);
-                Line(hall.rewardStatus+" · cosmetic only",.44f,.59f);
+                Line(hall.rewardStatus+" · cosmetic only",.44f,.59f,25,
+                    _persian?RoyalUiWords.ClaimPersian(hall.rewardStatus):null,true);
             }
             else
             {
-                bool Current()=>CurrentPanel()&&ReferenceEquals(RoyalAccountData?.Hall,hall);
+                bool Current()=>CurrentPanel()&&accountAtRender!=null&&ReferenceEquals(accountAtRender,_accountSnapshot)&&
+                    ReferenceEquals(RoyalAccountData?.Hall,hall);
                 bool CanEdit()=>Current()&&!_hallBusy&&!_hallUnknown&&_hallReceipt?.status!="Solved";
                 void Add(string symbol)
                 {
@@ -138,7 +143,7 @@ namespace Hokmnameh.Unity
                         {
                             if(!CanEdit()||!_hallSequence.Ready)return;
                             _hallBusy=true;
-                            if(!_submitRoyalHall(_accountSnapshot,hall,_hallSequence.Values))_hallBusy=false;
+                            if(!_submitRoyalHall(accountAtRender,hall,_hallSequence.Values))_hallBusy=false;
                             RenderRoyalAccountPanel();
                         });
                 }

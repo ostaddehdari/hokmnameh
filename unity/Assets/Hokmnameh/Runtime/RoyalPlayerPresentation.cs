@@ -64,6 +64,10 @@ namespace Hokmnameh.Unity
         internal static bool CanInvokeAction(bool sameHierarchy,bool puzzleMode,bool activePane,bool interactable)=>
             LobbyPresentationPolicy.CanInvokeModalAction(sameHierarchy,puzzleMode,activePane)&&interactable;
 
+        internal static bool CanInvokeAccountMutation(bool sameHierarchy,bool activeModal,bool activePane,
+            bool interactable,bool sameAccountSnapshot,bool accountPresent)=>
+            CanInvokeAction(sameHierarchy,activeModal,activePane,interactable)&&sameAccountSnapshot&&accountPresent;
+
         internal static int VisualColumn(int logical, bool rtl) =>
             logical >= 0 && logical < 3 ? (rtl ? 2 - logical : logical) : -1;
 
@@ -75,6 +79,76 @@ namespace Hokmnameh.Unity
             string translated = symbol == "Root" ? "ریشه" : symbol == "Wave" ? "موج" :
                 symbol == "Wind" ? "باد" : "خالی";
             return "خانه " + LobbyAccountPresentation.DisplayNumber(logical + 1, true) + ": " + translated;
+        }
+    }
+
+    // Presentation only. Bind exact server states to short logical Persian
+    // words supported by the existing bounded font. Never infer ownership,
+    // authorization or success from a translated label.
+    internal static class RoyalUiWords
+    {
+        internal static string Persian(string value)
+        {
+            switch(value)
+            {
+                case "Archive unavailable": return "آرشیو در دسترس نیست";
+                case "Read-only archive": return "آرشیو فقط خواندنی";
+                case "Cached archive · read-only": return "آرشیو ذخیره شده فقط خواندنی";
+                case "No past season progress": return "پیشرفت گذشته ثبت نشده";
+                case "Showcase consent active": return "مجوز نمایش ویترین فعال است";
+                case "Showcase hidden": return "ویترین پنهان است";
+                case "Selected": return "انتخاب شده";
+                case "Not selected": return "انتخاب نشده";
+                case "No published collection": return "مجموعه‌ای منتشر نشده";
+                case "Progress and rewards are not live": return "پیشرفت و پاداش در دسترس نیستند";
+                case "Current focus": return "مجموعه انتخاب شده";
+                case "Set as focus": return "انتخاب این مجموعه";
+                case "Claim cosmetic": return "دریافت جایزه ظاهری";
+                case "Remove artwork": return "حذف اثر از ویترین";
+                case "Select and authorize artwork": return "انتخاب و اجازه نمایش اثر";
+                case "Hide showcase": return "پنهان کردن ویترین";
+                case "Next": return "بعدی";
+                case "Solved": return "حل شده";
+                case "Locked": return "قفل شده";
+                case "Restored": return "بازسازی شده";
+                case "In progress": return "در حال تکمیل";
+                case "Available": return "در دسترس";
+                case "Unavailable": return "در دسترس نیست";
+                case "ExistingProgressOnly": return "فقط پیشرفت ثبت شده";
+                case "ExistingProgressMayContinue": return "ادامه پیشرفت قبلی مجاز است";
+                case "Open": return "باز";
+                case "Permanent": return "همیشگی";
+                case "Seasonal": return "فصلی";
+                case "Active": return "فعال";
+                case "Paused": return "متوقف";
+                case "Archived": return "آرشیو شده";
+                case "Avatar": return "تصویر بازیکن";
+                case "CardBack": return "پشت کارت";
+                case "Table": return "طرح میز";
+                case "Frame": return "قاب";
+                case "Emote": return "نماد واکنش";
+                case "Title": return "عنوان";
+                case "Badge": return "نشان";
+                default: return null;
+            }
+        }
+
+        internal static string ClaimPersian(string status)
+        {
+            switch(status)
+            {
+                case "Unavailable": return "جایزه ظاهری در دسترس نیست";
+                case "Entitled": return "جایزه ظاهری قابل درخواست";
+                case "Pending": return "جایزه ظاهری در انتظار تأیید";
+                case "Claimed": return "جایزه ظاهری دریافت شده";
+                default: return null;
+            }
+        }
+
+        internal static string SelectedCount(int count,bool fa)
+        {
+            if(count<0||count>12)return LobbyPresentationPolicy.UnknownValue;
+            return fa?"انتخاب شده "+LobbyAccountPresentation.DisplayNumber(count,true)+" از ۱۲":"Selected: "+count+" / 12";
         }
     }
 
