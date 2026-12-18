@@ -180,6 +180,7 @@ builder.Services.AddRateLimiter(options =>
     };
 });
 builder.Services.AddDecisionReports(builder.Configuration);
+builder.AddDevelopmentRoyalOperations();
 var app = builder.Build();
 app.Services.GetRequiredService<AdminPortal>().Map(app);
 app.UseForwardedHeaders();
@@ -202,6 +203,7 @@ api.MapDevelopmentSocialProfiles(app);
 api.MapDevelopmentSocialClubs(app);
 api.MapDevelopmentArena(app);
 api.MapDevelopmentRoyalFocus(app);
+api.MapDevelopmentRoyalOperations(app);
 api.MapDevelopmentRoyalShowcase(app);
 api.MapDevelopmentRankedQueue(app);
 api.MapDevelopmentRankedIntegrity(app);

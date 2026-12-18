@@ -25,6 +25,7 @@ public sealed class AdminPortal(IConfiguration config, IpPanelPatternSender send
     public void Map(WebApplication app)
     {
         var rankedDashboard=RankedDashboardEndpoints.Map(app,request=>TrySession(request,out _));
+        var royalOperations=RoyalOperationsEndpoints.MapAdminView(app,request=>TrySession(request,out _));
         if (app.Environment.IsDevelopment())
         {
             app.MapGet(Prefix + "arena-balance", (string revision, HttpContext context, ArenaBalanceMetrics balance) =>
@@ -41,7 +42,7 @@ public sealed class AdminPortal(IConfiguration config, IpPanelPatternSender send
             if (!TrySession(context.Request, out var session))
                 return Results.Content(Page(LoginForm(Configured, await store.SmsReadyAsync(ct))), "text/html; charset=utf-8");
             var settings = await store.ReadAsync(ct);
-            return Results.Content(Page(SettingsForm(settings, session.Csrf, rankedDashboard)), "text/html; charset=utf-8");
+            return Results.Content(Page(SettingsForm(settings, session.Csrf, rankedDashboard, royalOperations)), "text/html; charset=utf-8");
         });
         app.MapPost(Prefix + "login", async (HttpContext context, AdminSettingsStore store, CancellationToken ct) =>
         {
@@ -176,7 +177,8 @@ public sealed class AdminPortal(IConfiguration config, IpPanelPatternSender send
         $"<h1>تأیید ورود مدیر</h1><p class='error'>{H(error)}</p><form method='post' action='{Prefix}otp-verify'>" +
         "<label>کد پیامکی<input name='code' inputmode='numeric' pattern='[0-9]{6}' autocomplete='one-time-code' required></label>" +
         "<button type='submit'>تأیید</button></form>";
-    private static string SettingsForm(AdminSettings settings, string csrf, bool rankedDashboard) =>
+    private static string SettingsForm(AdminSettings settings, string csrf, bool rankedDashboard, bool royalOperations) =>
+        (royalOperations ? $"<p><a style='color:#e7bf71' href='{RoyalOperationsEndpoints.AdminPath}'>پایش آزمایشی Royal</a></p>" : "") +
         (rankedDashboard ? $"<p><a style='color:#e7bf71' href='{RankedDashboardEndpoints.Path}'>داشبورد آزمایشی شاخص‌های رنک</a></p>" : "") +
         "<h1>تنظیمات پیامک حکمنامه</h1><p>این پترن برای ورود پیامکی بازیکنان استفاده می‌شود؛ با ثبت شمارهٔ مدیر، ورود پنل نیز پیامکی می‌شود.</p>" +
         $"<form method='post' action='{Prefix}settings'><input type='hidden' name='csrf' value='{H(csrf)}'>" +
