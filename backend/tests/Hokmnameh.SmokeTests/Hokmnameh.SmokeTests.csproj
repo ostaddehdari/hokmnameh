@@ -153,6 +153,7 @@
     <Compile Include="../../src/Hokmnameh.Api/RoyalStoryRegistry.cs" Link="Api/RoyalStoryRegistry.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalContentLifecycle.cs" Link="Api/RoyalContentLifecycle.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalHallPuzzle.cs" Link="Api/RoyalHallPuzzle.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalHallPlayerEndpoints.cs" Link="Api/RoyalHallPlayerEndpoints.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalHallPuzzleStore.cs" Link="Api/RoyalHallPuzzleStore.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalOperationalHealth.cs" Link="Api/RoyalOperationalHealth.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalHealthReadStore.cs" Link="Api/RoyalHealthReadStore.cs" />

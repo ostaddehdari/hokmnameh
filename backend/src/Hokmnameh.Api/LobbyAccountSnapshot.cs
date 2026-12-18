@@ -17,7 +17,7 @@ internal sealed record LobbyAccountSnapshot(int SchemaVersion,Guid AccountId,Dat
     bool HasDiamonds,long Diamonds,bool HasMissions,int Missions,
     string Nickname,string? AvatarId,long AvatarVersion,int Level,bool HasReputation,int Reputation,long ReputationVersion,LobbyLuckySnapshot Lucky,RoyalPlayerSnapshot? Royal=null);
 
-internal sealed class LobbyAccountSnapshotStore(string cs,bool includeRoyal=false,bool royalClaimEnabled=false,RoyalProfileShowcaseStore? showcase=null)
+internal sealed class LobbyAccountSnapshotStore(string cs,bool includeRoyal=false,bool royalClaimEnabled=false,RoyalProfileShowcaseStore? showcase=null,RoyalHallPlayerPilot? hall=null)
 {
     internal async Task<LobbyAccountSnapshot?> ReadAsync(Guid actor,DateTimeOffset now,CancellationToken ct)
     {
@@ -69,6 +69,12 @@ internal sealed class LobbyAccountSnapshotStore(string cs,bool includeRoyal=fals
                 catch(NpgsqlException){/* private status unavailable */}
                 catch(InvalidOperationException){/* private status unavailable */}
             }
+            if(hall!=null)
+            {
+                try{royal=royal with {Hall=hall.Store.ReadPlayer(actor,hall.Authority)};}
+                catch(NpgsqlException){/* private Hall unavailable */}
+                catch(InvalidOperationException){/* private Hall unavailable */}
+            }
             return result with {Royal=royal};
         }
         catch(NpgsqlException){return result;}
@@ -85,7 +91,7 @@ internal static class LobbyAccountSnapshotEndpoints
         var connection=new NpgsqlConnectionStringBuilder(db){Timeout=4,CommandTimeout=5,MaxPoolSize=8,
             ApplicationName="hokm-lobby-snapshot-development"}.ConnectionString;
         var store=new LobbyAccountSnapshotStore(connection,app.Configuration.GetValue<bool>("Hokm:Royal:DevelopmentFocusEnabled"),RoyalPlayerEndpoints.ClaimEnabled(app),
-            app.Configuration.GetValue<bool>("Hokm:Royal:DevelopmentShowcaseEnabled")?app.Services.GetService<RoyalProfileShowcaseStore>():null);
+            app.Configuration.GetValue<bool>("Hokm:Royal:DevelopmentShowcaseEnabled")?app.Services.GetService<RoyalProfileShowcaseStore>():null,RoyalHallPlayerEndpoints.Resolve(app));
         var clock=app.Services.GetService<TimeProvider>()??TimeProvider.System;
         api.MapGet("/api/v1/lobby/me",async (HttpContext http,AuthService auth,CancellationToken ct)=>
         {
