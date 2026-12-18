@@ -1,0 +1,56 @@
+Social|اجتماعی
+Friends|دوستان
+Clubs|باشگاه‌ها
+Rankings|رتبه‌بندی
+Country|کشور
+Province|استان
+City|شهر
+Cups|کاپ
+Wins|برد
+Win rate|درصد برد
+Rank|رتبه
+Player|بازیکن
+Previous|قبلی
+Next|بعدی
+More|بیشتر
+First page|صفحهٔ اول
+Top 100 only|فقط صد نفر برتر
+Loading|در حال دریافت
+Verified data is unavailable|دادهٔ تأییدشده در دسترس نیست
+No results|نتیجه‌ای نیست
+Relationships|ارتباط‌ها
+Your clubs|باشگاه‌های شما
+Club consent|رضایت باشگاه
+Blocked|مسدود
+Incoming|درخواست دریافتی
+Outgoing|درخواست ارسالی
+Friend|دوست
+No connection|بدون ارتباط
+Leader|سرپرست
+Member|عضو
+Invitation|دعوت
+Relationship|ارتباط
+Public alias|شناسهٔ عمومی
+Back to friends|بازگشت به دوستان
+Opted in|موافقت شده
+Not opted in|موافقت نشده
+Back to clubs|بازگشت به باشگاه‌ها
+Members|اعضا
+Refresh|تازه‌سازی
+Back to dashboard|بازگشت به داشبورد
+Accept|پذیرش
+Decline|رد درخواست
+Request|درخواست دوستی
+Cancel request|لغو درخواست
+Remove friend|حذف دوست
+Block|مسدودکردن
+Unblock|رفع مسدودی
+Enable club pilot|فعال‌سازی آزمایشی باشگاه
+Withdraw consent|لغو رضایت
+Create club|ساخت باشگاه
+Leave club|خروج از باشگاه
+Confirm|تأیید
+Cancel|انصراف
+Confirm action|تأیید درخواست
+Command unconfirmed|نتیجهٔ درخواست تأیید نشد
+Invite friend|دعوت دوست

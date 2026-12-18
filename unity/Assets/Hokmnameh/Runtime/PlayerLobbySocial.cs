@@ -1,0 +1,256 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Accessibility;
+using UnityEngine.UI;
+
+namespace Hokmnameh.Unity
+{
+    public sealed partial class PlayerLobbyView
+    {
+        private RectTransform _socialRoot;
+        private Button _socialFirst,_socialEntry,_socialEntryFa;
+        private SocialPlayerQuery _socialQuery;
+        private SocialPlayerData _socialData;
+        private bool _socialLoading;
+        private int _socialPageIndex;
+        private SocialLeaderboardPresentation.Scope _socialScope;
+        private SocialLeaderboardPresentation.Metric _socialMetric;
+        private Texture2D _socialFaAtlas;
+        private readonly Dictionary<string,RectInt> _socialFaRects=new Dictionary<string,RectInt>(StringComparer.Ordinal);
+        private readonly Dictionary<string,string> _socialFaNames=new Dictionary<string,string>(StringComparer.Ordinal);
+        private AccessibilityHierarchy _socialAccessibility;
+        private readonly Vector3[] _socialCorners=new Vector3[4];
+
+        internal SocialPlayerQuery ActiveSocialQuery=>_overlay==LobbyOverlay.Social?_socialQuery:null;
+        private void LoadSocialLabels()
+        {
+            if(_socialFaAtlas!=null)return;
+            _socialFaAtlas=Resources.Load<Texture2D>("Hokmnameh/SocialFa");
+            if(!TryReadLabels(_socialFaAtlas,Resources.Load<TextAsset>("Hokmnameh/SocialFaRects"),_socialFaRects))_socialFaRects.Clear();
+            var translations=Resources.Load<TextAsset>("Hokmnameh/SocialFaLabels");
+            if(translations!=null)foreach(var line in translations.text.Split(new[]{'\n','\r'},StringSplitOptions.RemoveEmptyEntries))
+            {int i=line.IndexOf('|');if(i>0)_socialFaNames[line.Substring(0,i)]=line.Substring(i+1);}
+        }
+        private string SocialSpeak(string value)=>_persian&&_socialFaNames.TryGetValue(value,out var translated)?translated:value;
+        private void SocialAccessible(RectTransform control,string name,AccessibilityRole role,Action action=null)
+        {
+            if(_socialAccessibility==null)return;
+            var node=_socialAccessibility.AddNode(SocialSpeak(name),null);node.role=role;
+            node.frameGetter=()=>
+            {
+                if(control==null||!control.gameObject.activeInHierarchy)return Rect.zero;
+                control.GetWorldCorners(_socialCorners);
+                Vector2 min=RectTransformUtility.WorldToScreenPoint(null,_socialCorners[0]);
+                Vector2 max=RectTransformUtility.WorldToScreenPoint(null,_socialCorners[2]);
+                return Rect.MinMaxRect(min.x,Screen.height-max.y,max.x,Screen.height-min.y);
+            };
+            if(action!=null)node.selected+=()=>
+            {
+                if(_overlay!=LobbyOverlay.Social||control==null||!control.gameObject.activeInHierarchy)return false;
+                action();return true;
+            };
+        }
+        private void UpdateSocialAccessibility()
+        {
+            if(_overlay==LobbyOverlay.Social&&_socialAccessibility!=null&&AssistiveSupport.isScreenReaderEnabled&&
+                AssistiveSupport.activeHierarchy!=_socialAccessibility)AssistiveSupport.activeHierarchy=_socialAccessibility;
+        }
+        private void DestroySocialPanel()
+        {
+            if(_socialAccessibility!=null&&AssistiveSupport.activeHierarchy==_socialAccessibility)AssistiveSupport.activeHierarchy=null;
+            _socialAccessibility=null;
+            if(_socialRoot!=null){_socialRoot.gameObject.SetActive(false);Destroy(_socialRoot.gameObject);}
+            _socialRoot=null;_socialFirst=null;
+        }
+        private void ClearSocialView()
+        {
+            DestroySocialPanel();_socialQuery=null;_socialData=null;_socialLoading=false;_socialPageIndex=0;
+        }
+        private void OpenSocial()
+        {
+            if(_overlay!=LobbyOverlay.Dashboard)return;
+            _overlay=LobbyOverlay.Social;_socialScope=SocialLeaderboardPresentation.Scope.Country;
+            _socialMetric=SocialLeaderboardPresentation.Metric.Cups;
+            ShowPage();SelectSocial(SocialPlayerQuery.List(SocialPlayerPage.Friends));
+        }
+        private void BackFromSocial()
+        {
+            if(_overlay!=LobbyOverlay.Social)return;
+            _overlay=LobbyOverlay.Dashboard;ShowPage();Focus(_persian?_socialEntryFa:_socialEntry);
+        }
+        private void SelectSocial(SocialPlayerQuery query)
+        {
+            if(query==null||_overlay!=LobbyOverlay.Social)return;
+            _socialQuery=query;_socialData=null;_socialPageIndex=0;_socialLoading=true;RenderSocial();
+        }
+        internal void ReceiveSocial(SocialPlayerQuery query,SocialPlayerData data,bool loading)
+        {
+            if(_overlay!=LobbyOverlay.Social||!ReferenceEquals(query,_socialQuery)||query==null||
+                data!=null&&!ReferenceEquals(data.Query,query))return;
+            if(ReferenceEquals(data,_socialData)&&loading==_socialLoading)return;
+            _socialData=data;_socialLoading=loading;_socialPageIndex=0;RenderSocial();
+        }
+        private void RenderSocial()
+        {
+            DestroySocialPanel();
+            if(_overlay!=LobbyOverlay.Social||_socialQuery==null)return;
+            bool previous=_buildingPersian;
+            try
+            {
+                LoadSocialLabels();_socialAccessibility=new AccessibilityHierarchy();
+                _socialRoot=OverlayFrame("Social",_persian,out var pane);
+                var query=_socialQuery;var data=_socialData;var buttons=new List<Button>();
+                void Line(string label,float x0,float y0,float x1,float y1,int size=22,string spoken=null)
+                {
+                    // Place coordinates are mirrored consistently with Card.
+                    var node=Place(pane,"Social label",_persian?1-x1:x0,y0,_persian?1-x0:x1,y1);
+                    Label(node,label,Paper,size,FontStyle.Bold);SocialAccessible(node,spoken??label,AccessibilityRole.StaticText);
+                }
+                Button Act(string label,float x0,float y0,float x1,float y1,Action action,string spoken=null)
+                {
+                    Action guarded=()=>{if(_overlay==LobbyOverlay.Social&&ReferenceEquals(query,_socialQuery))action();};
+                    var button=Card(pane,label,null,x0,y0,x1,y1,guarded);buttons.Add(button);
+                    SocialAccessible((RectTransform)button.transform,spoken??label,AccessibilityRole.Button,guarded);
+                    return button;
+                }
+                string RelLabel(SocialRelationshipRow r)=>r.blockedByMe?"Blocked":r.connection=="incoming"?"Incoming":
+                    r.connection=="outgoing"?"Outgoing":r.connection=="friends"?"Friend":"No connection";
+                string Role(string role)=>role=="leader"?"Leader":role=="invitee"?"Invitation":"Member";
+                void NextPage(int n,int size,Action more=null)
+                {
+                    int pages=Math.Max(1,(n+size-1)/size);
+                    if(_socialPageIndex>0)Act("Previous",.05f,.135f,.32f,.222f,()=>{_socialPageIndex--;RenderSocial();});
+                    Line((_socialPageIndex+1)+" / "+pages,.34f,.135f,.66f,.222f,23);
+                    if(_socialPageIndex+1<pages)Act("Next",.68f,.135f,.95f,.222f,()=>{_socialPageIndex++;RenderSocial();});
+                    else if(more!=null)Act("More",.68f,.135f,.95f,.222f,more);
+                }
+                Line("Social",.06f,.94f,.94f,.99f,36);
+                Act("Friends",.04f,.84f,.34f,.93f,()=>SelectSocial(SocialPlayerQuery.List(SocialPlayerPage.Friends)));
+                Act("Clubs",.35f,.84f,.65f,.93f,()=>SelectSocial(SocialPlayerQuery.List(SocialPlayerPage.Clubs)));
+                Act("Rankings",.66f,.84f,.96f,.93f,()=>SelectSocial(SocialPlayerQuery.Rankings(_socialScope,_socialMetric)));
+                if(query.Page==SocialPlayerPage.Rankings)
+                {
+                    string[] scopes={"Country","Province","City"};string[] metrics={"Cups","Wins","Win rate"};
+                    for(int i=0;i<3;i++)
+                    {
+                        int index=i;float left=.04f+i*.31f;
+                        Act(scopes[i],left,.743f,left+.30f,.827f,()=>{_socialScope=(SocialLeaderboardPresentation.Scope)index;
+                            SelectSocial(SocialPlayerQuery.Rankings(_socialScope,_socialMetric));},SocialSpeak(scopes[i])+(i==(int)_socialScope?" (selected)":""));
+                        Act(metrics[i],left,.646f,left+.30f,.73f,()=>{_socialMetric=(SocialLeaderboardPresentation.Metric)index;
+                            SelectSocial(SocialPlayerQuery.Rankings(_socialScope,_socialMetric));},SocialSpeak(metrics[i])+(i==(int)_socialMetric?" (selected)":""));
+                    }
+                    Line(scopes[(int)_socialScope],.06f,.586f,.39f,.637f,20);
+                    Line(metrics[(int)_socialMetric],.40f,.586f,.72f,.637f,20);
+                    if(data?.Board is { } board)
+                    {
+                        Line(board.seasonId,.73f,.586f,.95f,.637f,19);
+                        if(board.rows.Length==0)Line("No results",.08f,.33f,.92f,.54f);
+                        else
+                        {
+                            string[] heads={"Rank","Player","Cups","Wins","Win rate"};
+                            float[] edges={.04f,.15f,.43f,.62f,.77f,.96f};
+                            for(int j=0;j<heads.Length;j++)Line(heads[j],edges[j],.526f,edges[j+1],.58f,19);
+                            const int size=3;int offset=_socialPageIndex*size;
+                            for(int i=0;i<size&&offset+i<board.rows.Length;i++)
+                            {
+                                var row=board.rows[offset+i];var display=row.Format(_persian);float hi=.52f-i*.083f,lo=hi-.08f;
+                                Line(display.Rank,edges[0],lo,edges[1],hi);
+                                // Dynamic shaping is unaccepted: avoid broken RTL on the
+                                // visual nickname, retain the authorized spoken nickname.
+                                string name=System.Linq.Enumerable.All(row.nickname,c=>c<128)?row.nickname:SocialPlayerData.ShortAlias(row.publicProfileId);
+                                Line(name,edges[1],lo,edges[2],hi,23,row.nickname);
+                                Line(display.Cups,edges[2],lo,edges[3],hi);Line(display.Wins,edges[3],lo,edges[4],hi);
+                                Line(display.WinRate,edges[4],lo,edges[5],hi);
+                            }
+                            if(board.truncated)Line("Top 100 only",.08f,.235f,.92f,.27f,18);
+                            NextPage(board.rows.Length,size);
+                        }
+                    }
+                    else Line(_socialLoading?"Loading":"Verified data is unavailable",.08f,.31f,.92f,.55f);
+                }
+                else if(query.Page==SocialPlayerPage.Friends||query.Page==SocialPlayerPage.Clubs)
+                {
+                    bool friends=query.Page==SocialPlayerPage.Friends;
+                    Line(friends?"Relationships":"Your clubs",.06f,.749f,.60f,.829f,26);
+                    if(!friends)Act("Club consent",.60f,.748f,.96f,.829f,()=>SelectSocial(SocialPlayerQuery.Consent()));
+                    if(data==null)Line(_socialLoading?"Loading":"Verified data is unavailable",.08f,.36f,.92f,.61f);
+                    else
+                    {
+                        int length=friends?data.Friends.Length:data.Clubs.Length;
+                        if(length==0)Line("No results",.08f,.36f,.92f,.61f);
+                        const int size=4;int offset=_socialPageIndex*size;
+                        for(int i=0;i<size&&offset+i<length;i++)
+                        {
+                            float hi=.74f-i*.118f,lo=hi-.105f;
+                            if(friends)
+                            {
+                                var row=data.Friends[offset+i];
+                                Act(SocialPlayerData.ShortAlias(row.publicProfileId),.05f,lo,.59f,hi,
+                                    ()=>SelectSocial(SocialPlayerQuery.Detail(SocialPlayerPage.Relationship,row.publicProfileId)),row.publicProfileId);
+                                Line(RelLabel(row),.61f,lo,.95f,hi,22);
+                            }
+                            else
+                            {
+                                var row=data.Clubs[offset+i];
+                                Act(row.name,.05f,lo,.65f,hi,()=>SelectSocial(SocialPlayerQuery.Detail(SocialPlayerPage.Club,row.clubId)));
+                                Line(Role(row.role),.67f,lo,.95f,hi,22);
+                            }
+                        }
+                        if(length>0)
+                        {
+                            string tail=friends?data.Friends[length-1].publicProfileId:data.Clubs[length-1].clubId;
+                            NextPage(length,size,length==SocialPlayerQuery.PageLimit?(Action)(()=>SelectSocial(SocialPlayerQuery.List(query.Page,tail))):null);
+                        }
+                        if(query.Key!=null&&_socialPageIndex==0)Act("First page",.05f,.135f,.32f,.222f,()=>SelectSocial(SocialPlayerQuery.List(query.Page)));
+                    }
+                }
+                else if(query.Page==SocialPlayerPage.Relationship)
+                {
+                    Line("Relationship",.08f,.70f,.92f,.82f,27);
+                    if(data?.Relationship is { } row)
+                    {
+                        Line("Public alias",.08f,.59f,.92f,.69f);
+                        Line(row.publicProfileId,.04f,.48f,.96f,.58f,18);
+                        Line(RelLabel(row),.08f,.36f,.92f,.47f,30);
+                    }
+                    else Line(_socialLoading?"Loading":"Verified data is unavailable",.08f,.36f,.92f,.60f);
+                    Act("Back to friends",.12f,.135f,.88f,.222f,()=>SelectSocial(SocialPlayerQuery.List(SocialPlayerPage.Friends)));
+                }
+                else if(query.Page==SocialPlayerPage.ClubConsent)
+                {
+                    Line("Club consent",.08f,.70f,.92f,.82f,27);
+                    Line(data?.Consent!=null?(data.Consent.enabled?"Opted in":"Not opted in"):_socialLoading?"Loading":"Verified data is unavailable",
+                         .08f,.38f,.92f,.62f,26);
+                    Act("Back to clubs",.12f,.135f,.88f,.222f,()=>SelectSocial(SocialPlayerQuery.List(SocialPlayerPage.Clubs)));
+                }
+                else
+                {
+                    if(data?.Club is { } club)
+                    {
+                        Line(club.name,.08f,.74f,.92f,.83f,30);Line(Role(club.role),.08f,.65f,.92f,.73f,25);
+                        if(club.role=="invitee")Line("Invitation",.08f,.40f,.92f,.64f,32);
+                        else
+                        {
+                            Line("Members",.08f,.58f,.92f,.64f,24);
+                            int offset=_socialPageIndex*3;
+                            for(int i=0;i<3&&i+offset<club.members.Length;i++)
+                            {
+                                var member=club.members[offset+i];float hi=.57f-i*.092f,lo=hi-.088f;
+                                Line(SocialPlayerData.ShortAlias(member.publicProfileId),.08f,lo,.58f,hi,23,member.publicProfileId);
+                                Line(Role(member.role),.60f,lo,.92f,hi,23);
+                            }
+                            if(club.members.Length>0)NextPage(club.members.Length,3);
+                        }
+                    }
+                    else Line(_socialLoading?"Loading":"Verified data is unavailable",.08f,.36f,.92f,.60f);
+                }
+                Act("Refresh",.05f,.02f,.48f,.115f,()=>SelectSocial(query.Again()));
+                Act("Back to dashboard",.51f,.02f,.95f,.115f,BackFromSocial);
+                LinkVertical(buttons.ToArray());_socialFirst=buttons[0];
+                _socialRoot.gameObject.SetActive(true);Focus(_socialFirst);UpdateSocialAccessibility();
+            }
+            finally{_buildingPersian=previous;}
+        }
+    }
+}

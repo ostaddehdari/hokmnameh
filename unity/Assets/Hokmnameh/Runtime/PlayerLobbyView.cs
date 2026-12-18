@@ -12,7 +12,7 @@ namespace Hokmnameh.Unity
     public sealed partial class PlayerLobbyView : MonoBehaviour
     {
         private const string LanguagePreference = "Hokmnameh.Lobby.Persian";
-        private enum LobbyOverlay { None, Dashboard, Legacy, CrownPreview, HallPreview, Rules, LuckyCard, RankedPreview, RoyalRehearsal, RoyalAccount }
+        private enum LobbyOverlay { None, Dashboard, Legacy, CrownPreview, HallPreview, Rules, LuckyCard, RankedPreview, RoyalRehearsal, RoyalAccount, Social }
         private RectTransform _safe, _home, _academy, _homeFa, _academyFa, _dashboard, _dashboardFa;
         private RectTransform _legacy, _legacyFa, _rules, _rulesFa;
         private RectTransform _crown, _crownFa, _hall, _hallFa, _lucky, _luckyFa;
@@ -119,7 +119,8 @@ namespace Hokmnameh.Unity
                 if (_overlay == LobbyOverlay.RoyalRehearsal) RoyalBack();
                 else
 #endif
-                if (_overlay == LobbyOverlay.RoyalAccount) BackFromRoyalAccount();
+                if (_overlay == LobbyOverlay.Social) BackFromSocial();
+                else if (_overlay == LobbyOverlay.RoyalAccount) BackFromRoyalAccount();
                 else if (_overlay == LobbyOverlay.CrownPreview || _overlay == LobbyOverlay.HallPreview) BackToLegacy();
                 else if (_overlay == LobbyOverlay.LuckyCard) BackFromLuckyCard();
                 else if (_overlay == LobbyOverlay.RankedPreview) BackFromRankedPreview();
@@ -133,7 +134,7 @@ namespace Hokmnameh.Unity
 #if UNITY_EDITOR
             UpdateRoyalRehearsal();
 #endif
-            UpdateRoyalAccountAccessibility();
+            UpdateRoyalAccountAccessibility();UpdateSocialAccessibility();
             RestoreFocusIfMissing();
         }
 
@@ -160,6 +161,7 @@ namespace Hokmnameh.Unity
             }
 #endif
             if(_overlay==LobbyOverlay.RoyalAccount){Focus(_royalAccountFirst);return;}
+            if(_overlay==LobbyOverlay.Social){Focus(_socialFirst);return;}
             Focus(_overlay == LobbyOverlay.Dashboard ? (_persian ? _dashboardCloseFa : _dashboardClose) :
                 _overlay == LobbyOverlay.Legacy ? (_persian ? _crownEntryFa : _crownEntry) :
                 _overlay == LobbyOverlay.CrownPreview ? (_persian ? _crownPlayFa : _crownPlay) :
@@ -183,6 +185,7 @@ namespace Hokmnameh.Unity
                 case LobbyOverlay.RankedPreview: return _persian ? _rankedFa : _ranked;
                 case LobbyOverlay.LuckyCard: return _persian ? _luckyFa : _lucky;
                 case LobbyOverlay.RoyalAccount: return _royalAccountRoot;
+                case LobbyOverlay.Social: return _socialRoot;
 #if UNITY_EDITOR
                 case LobbyOverlay.RoyalRehearsal: return _royalRoot;
 #endif
@@ -344,6 +347,7 @@ namespace Hokmnameh.Unity
         {
             EnsureActiveOverlay();
             if(_overlay!=LobbyOverlay.RoyalAccount){ClearRoyalAccountPanel();ResetRoyalPuzzle();_royalAccountPuzzle=false;}
+            if(_overlay!=LobbyOverlay.Social)ClearSocialView();
             if (_overlay != LobbyOverlay.CrownPreview) ResetCrownPreview();
             else DrawCrownPreview();
             _home.gameObject.SetActive(!_persian && !_academyOpen);
@@ -528,23 +532,26 @@ namespace Hokmnameh.Unity
 
         private RectTransform BuildDashboard(bool persian, Action onlineProfile, out Button close, out Button legacy, out Button lucky)
         {
+            LoadSocialLabels();
             var root = OverlayFrame("Dashboard", persian, out var pane);
             Label(Place(pane, "Dashboard title", .08f, .865f, .92f, .98f), "Dashboard", Brass, 53, FontStyle.Bold);
             BuildProfileStrip(pane,persian);
-            var profile = Card(pane, "Online profile", "VIEW ACCOUNT ONLINE", .09f, .547f, .91f, .691f, () =>
+            var profile = Card(pane, "Online profile", "VIEW ACCOUNT ONLINE", .09f, .575f, .91f, .691f, () =>
             {
                 CloseDashboard(false);
                 onlineProfile();
             });
-            var academy = Card(pane, "Academy", "PRACTICE WITH BOTS", .09f, .395f, .91f, .535f, () =>
+            var academy = Card(pane, "Academy", "PRACTICE WITH BOTS", .09f, .453f, .91f, .568f, () =>
             {
                 _overlay = LobbyOverlay.None;
                 OpenAcademy();
             });
-            legacy = Card(pane, "Royal Legacy", "STORY PREVIEW", .09f, .243f, .91f, .383f, OpenLegacy);
-            lucky = Card(pane, "Lucky Card", "PREVIEW ONLY", .09f, .091f, .91f, .231f, OpenLuckyCard);
+            legacy = Card(pane, "Royal Legacy", "STORY PREVIEW", .09f, .331f, .91f, .446f, OpenLegacy);
+            lucky = Card(pane, "Lucky Card", "PREVIEW ONLY", .09f, .209f, .91f, .324f, OpenLuckyCard);
             close = Card(pane, "Close", null, .25f, .016f, .75f, .081f, () => CloseDashboard(true));
-            LinkVertical(profile, academy, legacy, lucky, close);
+            var social=Card(pane,"Social",null,.09f,.091f,.91f,.202f,OpenSocial);
+            if(persian)_socialEntryFa=social;else _socialEntry=social;
+            LinkVertical(profile, academy, legacy, lucky, social, close);
             return root;
         }
 
@@ -1023,6 +1030,7 @@ namespace Hokmnameh.Unity
                 else if (_rankedFaRects.TryGetValue(value, out crop)) atlas = _rankedFaAtlas;
                 else if (_crownMotionFaRects.TryGetValue(value, out crop)) atlas = _crownMotionFaAtlas;
                 else if (_royalAccountFaRects.TryGetValue(value,out crop)) atlas=_royalAccountFaAtlas;
+                else if (_socialFaRects.TryGetValue(value,out crop)) atlas=_socialFaAtlas;
 #if UNITY_EDITOR
                 else if (_royalFaRects.TryGetValue(value, out crop)) atlas = _royalFaAtlas;
 #endif
@@ -1075,4 +1083,5 @@ namespace Hokmnameh.Unity
         }
     }
 }
+
 

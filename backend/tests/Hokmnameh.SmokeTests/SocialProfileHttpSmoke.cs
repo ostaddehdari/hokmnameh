@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using Hokmnameh.Api;
+using Hokmnameh.Unity;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.RateLimiting;
@@ -87,6 +88,17 @@ internal static class SocialProfileHttpSmoke
                 board.Json.Value.GetProperty("rows")[0].GetProperty("cups").GetInt32()==123&&
                 !board.Json.Value.GetProperty("rows")[0].TryGetProperty("accountId",out _)&&
                 !board.Json.Value.GetProperty("rows")[0].TryGetProperty("region",out _),"S09-W01-T03 authorized consent-scoped leaderboard exposes aliases only");
+            var boardQuery=SocialPlayerQuery.Rankings(SocialLeaderboardPresentation.Scope.Country,SocialLeaderboardPresentation.Metric.Cups);
+            var actualBoard=SocialPlayerData.Parse(boardQuery,board.Json!.Value.GetRawText());
+            assert(actualBoard?.Board.rows.Length==1&&actualBoard.Board.rows[0].Format(false).WinRate=="75.0%"&&
+                actualBoard.Board.rows[0].Format(true).Cups=="۱۲۳","S09-W01-T03 actual authenticated board maps to Unity localized metric rows");
+            var lease=new SocialPlayerReadLease();lease.Begin(boardQuery,10);
+            assert(lease.Accept(boardQuery,actualBoard,10.1)&&lease.Current(10.1)==actualBoard&&lease.Current(50)==null,
+                "social read lease expires rather than exposing stale ranking");
+            var otherQuery=SocialPlayerQuery.Rankings(SocialLeaderboardPresentation.Scope.City,SocialLeaderboardPresentation.Metric.Wins);
+            lease.Begin(otherQuery,10);
+            assert(!lease.Accept(boardQuery,actualBoard,10.1)&&SocialPlayerData.Parse(otherQuery,board.Json.Value.GetRawText())==null,
+                "old scope and metric cannot fill new social page");
             assert((await Send(boardPath,HttpMethod.Get,null)).Code==401&&
                 (await Send(boardPath,HttpMethod.Get,b.AccessToken)).Code==404&&
                 (await Send("/leaderboard?scope=wrong&metric=cups",HttpMethod.Get,a.AccessToken)).Code==400,
@@ -124,6 +136,10 @@ internal static class SocialProfileHttpSmoke
             assert(inbox.NoStore&&invitation.GetProperty("publicProfileId").GetGuid()==aa&&invitation.GetProperty("connection").GetString()=="incoming"&&
                 invitation.GetProperty("version").GetInt64()==1&&!invitation.TryGetProperty("accountId",out _),
                 "recipient sees incoming alias only, even when requester profile is private");
+            var friendQuery=SocialPlayerQuery.List(SocialPlayerPage.Friends);
+            var friendPage=SocialPlayerData.Parse(friendQuery,inbox.Json!.Value.GetRawText());
+            assert(friendPage?.Friends.Length==1&&friendPage.Friends[0].connection=="incoming"&&Guid.Parse(friendPage.Friends[0].publicProfileId)==aa,
+                "S09-W01-T03 actual relationship JSON maps to Unity incoming public alias");
             assert(await Action(a.AccessToken,bb,1,"accept")==404&&await Action(outsider.AccessToken,aa,1,"accept")==404&&
                 await Action(b.AccessToken,aa,1,"accept")==204,"only requested recipient can accept");
             var friends=await Send(Relation(bb),HttpMethod.Get,a.AccessToken);
@@ -154,3 +170,4 @@ internal static class SocialProfileHttpSmoke
         finally{await host.StopAsync(CancellationToken.None);}
     }
 }
+
