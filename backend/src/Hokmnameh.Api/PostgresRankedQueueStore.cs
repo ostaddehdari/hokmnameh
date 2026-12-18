@@ -33,6 +33,17 @@ internal sealed class PostgresRankedQueueStore(string connectionString)
         await tx.CommitAsync(ct);return party;
     }
 
+    // Invitation ID and membership are scoped to the authenticated actor.
+    internal async Task<RankedDuoParty?> ReadPartyForActorAsync(Guid partyId,Guid actor,DateTimeOffset now,CancellationToken ct=default)
+    {
+        await using var c=new NpgsqlConnection(connectionString);await c.OpenAsync(ct);
+        await using var tx=await c.BeginTransactionAsync(ct);
+        var party=await ReadParty(c,tx,partyId,ct);await tx.CommitAsync(ct);
+        if(party==null)return null;
+        var s=party.Snapshot();
+        return s.LeaderId==actor||s.PartnerId==actor||(s.Invitee==actor&&s.InviteExpires>now)?party:null;
+    }
+
     public async Task<RankedDuoParty?> ApplyPartyAsync(Guid partyId,RankedPartyCommand command,DateTimeOffset now,
         CancellationToken ct=default)
     {
