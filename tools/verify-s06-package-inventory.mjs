@@ -1,6 +1,6 @@
 // Read-only structural check of real Editor-captured package inventory.
 // Never installs packages, generates a lock, or claims actual bundle/visual acceptance.
-import {openSync, fstatSync, readSync, closeSync, constants, statSync, lstatSync} from 'node:fs';
+import {openSync, fstatSync, readSync, closeSync, constants, lstatSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {parseUniqueEvidenceJson} from './strict-evidence-json.mjs';
@@ -15,20 +15,49 @@ const shape=(x,keys)=>object(x)&&Object.keys(x).length===keys.length&&keys.every
 const ok=(condition,reason)=>{if(!condition)throw Error(reason)};
 const digest=b=>createHash('sha256').update(b).digest('hex');
 const official=x=>x==='https://packages.unity.com'||x==='https://packages.unity.com/';
-function bytes(path,reason){
+// Direct project metadata must be regular files. Compare the pathname's
+// identity with the opened descriptor and its final pathname observation;
+// O_NOFOLLOW is additional protection where the host exposes it.
+const fileSnapshot=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.size===b.size&&
+  a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
+const fileReads=new Map(), directories=new Map();
+function readFile(path,reason){
   let fd;
   try{
-    ok(statSync(path).isFile(),reason);
-    fd=openSync(path,constants.O_RDONLY|(constants.O_NONBLOCK??0));
+    const before=lstatSync(path);ok(before.isFile(),reason);
+    fd=openSync(path,constants.O_RDONLY|(constants.O_NONBLOCK??0)|(constants.O_NOFOLLOW??0));
     const s=fstatSync(fd);
-    ok(s.isFile()&&s.size>0&&s.size<=LIMIT,reason);
+    ok(s.isFile()&&fileSnapshot(before,s)&&s.size>0&&s.size<=LIMIT,reason);
     const data=Buffer.alloc(s.size+1);
     let used=0;
     while(used<data.length){const n=readSync(fd,data,used,data.length-used,null);if(!n)break;used+=n;}
-    const end=fstatSync(fd);
-    ok(used===s.size&&end.size===s.size&&end.mtimeMs===s.mtimeMs&&end.ctimeMs===s.ctimeMs,reason);
-    return data.subarray(0,used);
+    const end=fstatSync(fd),named=lstatSync(path);
+    ok(used===s.size&&end.isFile()&&named.isFile()&&fileSnapshot(s,end)&&fileSnapshot(s,named),reason);
+    return {data:data.subarray(0,used),snapshot:s};
   }catch{throw Error(reason)}finally{if(fd!==undefined)closeSync(fd);}
+}
+function bytes(path,reason){
+  const read=readFile(path,reason),hash=digest(read.data),prior=fileReads.get(path);
+  if(prior)ok(fileSnapshot(prior.snapshot,read.snapshot)&&prior.hash===hash,'inputs-changed');
+  else fileReads.set(path,{snapshot:read.snapshot,hash,reason});
+  return read.data;
+}
+function directory(path,reason){
+  try{
+    const current=lstatSync(path);ok(current.isDirectory(),reason);
+    const prior=directories.get(path);
+    if(prior)ok(prior.dev===current.dev&&prior.ino===current.ino,'inputs-changed');
+    else directories.set(path,current);
+  }catch(e){throw Error(e?.message==='inputs-changed'?'inputs-changed':reason)}
+}
+// No claim of an atomic filesystem snapshot or installed package contents:
+// require all named files/directories still match at the end of validation.
+function finishSnapshot(){
+  for(const [path,prior] of fileReads){
+    const read=readFile(path,'inputs-changed');
+    ok(fileSnapshot(prior.snapshot,read.snapshot)&&prior.hash===digest(read.data),'inputs-changed');
+  }
+  for(const path of directories.keys())directory(path,'inputs-changed');
 }
 function json(data,reason){
   try{return parseUniqueEvidenceJson(new TextDecoder('utf-8',{fatal:true}).decode(data));}
@@ -72,7 +101,7 @@ function auditGraph(project,direct,locked){
         !Object.hasOwn(entry,'url')&&Object.keys(entry.dependencies).length===0,'graph-embedded');
       let embedded;
       try{
-        ok(lstatSync(folder).isDirectory()&&lstatSync(path).isFile(),'graph-embedded');
+        directory(folder,'graph-embedded');
         embedded=json(bytes(path,'graph-embedded'),'graph-embedded');
       }catch{throw Error('graph-embedded');}
       ok(object(embedded)&&embedded.name===core&&version(embedded.version)&&
@@ -124,7 +153,7 @@ function registeredGraph(project,locked,receipt,targetsObserved){
   const folder=join(project,'Packages',core),path=join(folder,'package.json');
   let file,embedded;
   try{
-    ok(lstatSync(folder).isDirectory()&&lstatSync(path).isFile(),'registered-core');
+    directory(folder,'registered-core');
     file=bytes(path,'registered-core');embedded=json(file,'registered-core');
   }catch{throw Error('registered-core')}
   ok(object(embedded)&&embedded.name===core&&version(embedded.version)&&
@@ -157,11 +186,14 @@ function registeredGraph(project,locked,receipt,targetsObserved){
   return {observedPackages:observed.size,observedEdges,embeddedCoreManifestSha256:receipt.coreManifestSha256,
     registeredMetadataMatchesRecordedGraph:true,requiresIndependentResolutionReview:true};
 }
-const reasons=new Set(['usage','manifest-file','lock-file','project-version','inventory-file','manifest-json','lock-json','inventory-json','inventory-shape','inventory-binding','manifest-source','manifest-dependencies','lock-dependencies','package-resolution','registered-package','type-availability','graph-limit','graph-manifest-source','graph-direct','graph-entry','graph-embedded','graph-source','graph-dependency','graph-version-conflict','graph-unreachable','graph-depth','graph-cycle','registered-core','registered-graph','registered-version-source','registered-edges','registered-target-mismatch']);
+const reasons=new Set(['usage','project-directory','inputs-changed','manifest-file','lock-file','project-version','inventory-file','manifest-json','lock-json','inventory-json','inventory-shape','inventory-binding','manifest-source','manifest-dependencies','lock-dependencies','package-resolution','registered-package','type-availability','graph-limit','graph-manifest-source','graph-direct','graph-entry','graph-embedded','graph-source','graph-dependency','graph-version-conflict','graph-unreachable','graph-depth','graph-cycle','registered-core','registered-graph','registered-version-source','registered-edges','registered-target-mismatch']);
 try{
   const args=process.argv.slice(2);
   ok(args.length===2,'usage');
   const [project,receiptPath]=args;
+  directory(project,'project-directory');
+  directory(join(project,'Packages'),'project-directory');
+  directory(join(project,'ProjectSettings'),'project-directory');
   const manifestBytes=bytes(join(project,'Packages','manifest.json'),'manifest-file');
   const lockBytes=bytes(join(project,'Packages','packages-lock.json'),'lock-file');
   const pv=bytes(join(project,'ProjectSettings','ProjectVersion.txt'),'project-version').toString('utf8');
@@ -207,6 +239,7 @@ try{
   ok(receipt.uiType&&receipt.tmpType&&receipt.addressablesType,'type-availability');
   const graph=auditGraph(project,manifest.dependencies,lock.dependencies);
   const observed=v2?registeredGraph(project,lock.dependencies,receipt,packages):null;
+  finishSnapshot();
   process.stdout.write(JSON.stringify({result:'PACKAGE_INVENTORY_SHAPE_VALID',scope:'package-inventory-only',editorVersion:editor,
     manifestSha256:receipt.manifestSha256,lockSha256:receipt.lockSha256,packages:receipt.packages,recordedGraph:graph,
     registeredGraph:observed,fullRegisteredMetadataObserved:v2})+'\n');
