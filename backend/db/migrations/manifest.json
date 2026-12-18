@@ -266,6 +266,11 @@
       "version": "053_ranked_rehearsal_reservation",
       "file": "053_ranked_rehearsal_reservation.sql",
       "sha256": "d7d2b83f604ef9f93db91a0c5159ce195bd037d22edb0e4d54639827e929599e"
+    },
+    {
+      "version": "054_ranked_settlement_victory",
+      "file": "054_ranked_settlement_victory.sql",
+      "sha256": "e509a3acfd756b062dd8558f1436728c01d85d5e372b964eeb2d116842df1b45"
     }
   ]
 }
