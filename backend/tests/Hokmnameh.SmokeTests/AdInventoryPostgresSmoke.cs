@@ -31,23 +31,23 @@ internal static class AdInventoryPostgresSmoke
         assert(!lease.Visible(2.1),"S10-W01-T03 loss of focus clears banner");
         lease.Observe(results,fixtureMatch,true,false,3);
         assert(!lease.Present(results,fixtureMatch,double.NaN,3)&&lease.Present(results,fixtureMatch,.1,3)&&!lease.Visible(3.11),"S10-W01-T03 finite monotonic expiry");
-        // Exact home-route async response fence with synthetic session epochs.
+        // Exact home-route async response fence with synthetic routeSession epochs.
         var route=new Hokmnameh.Unity.LobbyInlineAdRoute();
-        Guid session=Guid.NewGuid(),otherSession=Guid.NewGuid();
+        Guid routeSession=Guid.NewGuid(),routeOtherSession=Guid.NewGuid();
         assert(route.Observe(Guid.Empty,true,false,1)==Guid.Empty,"anonymous home cannot capture banner");
-        var epoch=route.Observe(session,true,false,2);
-        assert(epoch!=Guid.Empty&&route.Observe(session,true,false,2.1)==epoch&&route.Allows(epoch,2.2),"fresh exact home route accepts only captured epoch");
+        var epoch=route.Observe(routeSession,true,false,2);
+        assert(epoch!=Guid.Empty&&route.Observe(routeSession,true,false,2.1)==epoch&&route.Allows(epoch,2.2),"fresh exact home route accepts only captured epoch");
         assert(!route.Allows(Guid.NewGuid(),2.2)&&!route.Allows(epoch,2.4),"wrong/stalled response rejected");
-        var resumed=route.Observe(session,true,false,2.5);
+        var resumed=route.Observe(routeSession,true,false,2.5);
         assert(resumed!=epoch&&!route.Allows(epoch,2.5),"frame gap rotates route");
-        var fa=route.Observe(session,true,true,2.6);
+        var fa=route.Observe(routeSession,true,true,2.6);
         assert(fa!=resumed&&!route.Allows(resumed,2.6),"language rebuild rotates route");
-        var changed=route.Observe(otherSession,true,true,2.7);
-        assert(changed!=fa&&!route.Allows(fa,2.7),"changed account session rotates route");
-        assert(route.Observe(otherSession,false,true,2.8)==Guid.Empty&&!route.Allows(changed,2.8),"modal or unsafe navigation denies pending response");
-        var back=route.Observe(otherSession,true,true,2.9);
+        var changed=route.Observe(routeOtherSession,true,true,2.7);
+        assert(changed!=fa&&!route.Allows(fa,2.7),"changed account routeSession rotates route");
+        assert(route.Observe(routeOtherSession,false,true,2.8)==Guid.Empty&&!route.Allows(changed,2.8),"modal or unsafe navigation denies pending response");
+        var back=route.Observe(routeOtherSession,true,true,2.9);
         assert(back!=changed&&!route.Allows(changed,2.9),"return home requires new capture");
-        assert(route.Observe(otherSession,true,true,2.8)==Guid.Empty,"clock rollback clears route");
+        assert(route.Observe(routeOtherSession,true,true,2.8)==Guid.Empty,"clock rollback clears route");
         route.Reset();assert(route.Capture(3)==Guid.Empty,"synchronous hide clears navigation");
         assert(Hokmnameh.Unity.LobbyInlineAdRoute.Fits(144,72)&&
             !Hokmnameh.Unity.LobbyInlineAdRoute.Fits(143,72)&&
