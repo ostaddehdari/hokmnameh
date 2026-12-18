@@ -590,6 +590,7 @@ Assert(StarterAvatarId.ParseOrDefault("avatar-08") == 8 &&
     StarterAvatarId.ParseOrDefault("avatar-99") == 1,
     "Unity profile avatar falls back safely for malformed or missing IDs");
 LobbyAccountSmoke.Run(Assert);
+PresentationAssetSmoke.Run(Assert);
 TablePresentationSmoke.Run(Assert);
 Assert(ProfileHudText.Nickname(null!,true) == "مهمان" &&
     ProfileHudText.Nickname("آزمایش حکم",true) == "آزمایش حکم" &&
