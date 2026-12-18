@@ -251,7 +251,20 @@ namespace Hokmnameh.Unity
             return true;
         }
 
-        private static bool RequiredObject(string text,ref int i,Dictionary<string,char> required,int depth)
+        private static readonly Dictionary<string,char> LanPacketFields = new Dictionary<string,char>(StringComparer.Ordinal)
+        { ["type"]='s',["seat"]='i',["card"]='i',["suit"]='i',["cutIndex"]='i',["cutSeat"]='i',
+            ["round"]='i',["commitment"]='s',["version"]='i',["replacementMask"]='i',["state"]='s',["message"]='s' };
+        internal static bool TryLanPacketJson(string text) => ExactWireObject(text,LanPacketFields);
+        internal static bool TryPrivateGameJson(string text) => ExactWireObject(text,GameFields);
+        private static bool ExactWireObject(string text,Dictionary<string,char> fields)
+        {
+            if(string.IsNullOrEmpty(text)||text.Length>LanSecureChannel.MaxPayload)return false;
+            int i=0;White(text,ref i);
+            if(!RequiredObject(text,ref i,fields,1,true))return false;
+            White(text,ref i);return i==text.Length;
+        }
+
+        private static bool RequiredObject(string text,ref int i,Dictionary<string,char> required,int depth,bool exact=false)
         {
             if(depth>64||!Take(text,ref i,'{'))return false;
             var keys=new HashSet<string>(StringComparer.Ordinal);
@@ -265,7 +278,7 @@ namespace Hokmnameh.Unity
                 White(text,ref i);
                 if(required.TryGetValue(key,out var type))
                 { if(!TypedValue(text,ref i,type,depth+1))return false; }
-                else if(!SkipValue(text,ref i,depth+1))return false;
+                else if(exact||!SkipValue(text,ref i,depth+1))return false;
                 White(text,ref i);
                 if(Take(text,ref i,'}'))break;
                 if(!Take(text,ref i,','))return false;

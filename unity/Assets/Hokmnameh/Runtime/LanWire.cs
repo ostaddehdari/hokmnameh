@@ -133,7 +133,7 @@ namespace Hokmnameh.Unity
         // An authenticated guest may send exactly one command, not an
         // authority envelope. Identity is bound by the pairing channel; any
         // claimed seat, state, replacement flags or mixed command is invalid.
-        // These sentinel values match the existing HKM-LAN/2 client packets.
+        // These sentinel values match the HKM-LAN/3 client packets.
         internal static bool IsGuestCommand(LanPacket packet)
         {
             if (packet == null || packet.seat != -1 || packet.cutSeat != -1 ||
@@ -159,6 +159,33 @@ namespace Hokmnameh.Unity
                         packet.card == -1 && packet.suit == -1;
                 default:
                     return false;
+            }
+        }
+
+        // An authenticated MAC does not validate the authority message shape.
+        // A heartbeat must attest the exact observed seat, state version and
+        // replacement mask. An error is a notice, not freshness evidence.
+        internal static bool IsAuthorityPacket(LanPacket packet,int seat,long currentVersion,int currentMask)
+        {
+            if(packet==null||packet.seat<1||packet.seat>3||packet.version<0||
+                packet.card!=-1||packet.suit!=-1||packet.cutIndex!=-1||
+                !IsReplacementMask(packet.replacementMask)||(packet.replacementMask&(1<<packet.seat))!=0||
+                packet.message==null||packet.message.Length>160||packet.state==null||packet.commitment==null)return false;
+            bool noCut=packet.cutSeat==-1&&packet.round==0&&packet.commitment.Length==0;
+            if(packet.type=="welcome")return seat==-1&&noCut&&packet.state.Length==0;
+            if(seat<1||seat>3||packet.seat!=seat||packet.version<currentVersion)return false;
+            switch(packet.type)
+            {
+                case "heartbeat":
+                    return noCut&&packet.state.Length==0&&packet.version==currentVersion&&packet.replacementMask==currentMask;
+                case "error":
+                    return noCut&&packet.state.Length==0&&packet.message.Length>0;
+                case "cut-state":
+                    return packet.cutSeat>=0&&packet.cutSeat<=3&&packet.round>=1&&IsCommitment(packet.commitment)&&
+                        packet.state.Length==0&&packet.message.Length==0;
+                case "state":
+                    return noCut&&packet.state.Length>0&&packet.message.Length==0;
+                default:return false;
             }
         }
 

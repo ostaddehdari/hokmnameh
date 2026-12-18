@@ -161,7 +161,7 @@ namespace Hokmnameh.Unity
                 // the new control mask before the next timer decision.
                 _version++;
             }
-            peer.Send(new LanPacket { type = "welcome", seat = peer.Seat, version = _version, message = "Paired LAN seat" });
+            SendNotice(peer,"welcome","Paired LAN seat");
             Task.Run(() => WriteLoop(peer));
             Task.Run(() => ReadLoop(peer));
             Status = reclaim ? "Seat " + peer.Seat + " returned" : "Players: " + ConnectedPlayers + "/4";
@@ -218,6 +218,7 @@ namespace Hokmnameh.Unity
         private void Receive(Peer peer, string json)
         {
             if (_disposed || peer.Closed || !_peers.TryGetValue(peer.Seat, out var active) || !ReferenceEquals(active, peer)) return;
+            if(!RealtimeEnvelope.TryLanPacketJson(json)) { peer.Close(); return; }
             LanPacket packet;
             try { packet = JsonUtility.FromJson<LanPacket>(json); }
             catch (ArgumentException) { peer.Close(); return; }
@@ -232,7 +233,7 @@ namespace Hokmnameh.Unity
                     FinishCut(packet.cutIndex);
                 else
                 {
-                    peer.Send(new LanPacket { type = "error", message = "Cut unavailable; synchronizing" });
+                    SendNotice(peer,"error","Cut unavailable; synchronizing");
                     if (Game.Round > 0 || _pendingCut != null) SendState(peer);
                 }
                 return;
@@ -240,7 +241,7 @@ namespace Hokmnameh.Unity
             if (_pendingCut != null || Game.Round == 0 || Game.Phase == GamePhase.Finished || _lostSeats.Contains(peer.Seat) ||
                 packet.version != _version || _clock.Elapsed >= _deadline)
             {
-                peer.Send(new LanPacket { type = "error", message = "Move expired; synchronizing" });
+                SendNotice(peer,"error","Move expired; synchronizing");
                 if (Game.Round > 0 || _pendingCut != null) SendState(peer);
                 return;
             }
@@ -252,7 +253,7 @@ namespace Hokmnameh.Unity
             }
             catch (GameRuleException)
             {
-                peer.Send(new LanPacket { type = "error", message = "Illegal move" });
+                SendNotice(peer,"error","Illegal move");
                 SendState(peer);
             }
         }
@@ -304,7 +305,7 @@ namespace Hokmnameh.Unity
             if (_clock.Elapsed >= _nextHeartbeat)
             {
                 _nextHeartbeat = _clock.Elapsed + TimeSpan.FromSeconds(5);
-                foreach (var peer in _peers.Values) peer.Send(new LanPacket { type = "heartbeat", message = Status });
+                foreach (var peer in _peers.Values) SendNotice(peer,"heartbeat",Status);
             }
             if (_pendingCut != null)
             {
@@ -324,6 +325,11 @@ namespace Hokmnameh.Unity
                 else Game.Play(seat, HokmBot.ChooseCard(Game, seat, PracticeDifficultyPresentation.LanReplacementDifficulty));
                 Changed();
             }
+        }
+        private void SendNotice(Peer peer,string type,string message)
+        {
+            peer.Send(new LanPacket {type=type,seat=peer.Seat,version=_version,
+                replacementMask=ReplacementMask,message=message});
         }
         private void SendState(Peer peer)
         {

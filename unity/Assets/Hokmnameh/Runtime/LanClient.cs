@@ -54,6 +54,7 @@ namespace Hokmnameh.Unity
         private readonly Func<double> _monotonicSeconds;
         private double _lastHostFrameAt = double.NegativeInfinity;
         private long _version = -1;
+        private string _lastStateWire="";
         private readonly Stopwatch _clock = Stopwatch.StartNew();
         private TimeSpan _nextPing;
         public int Seat { get; private set; } = -1;
@@ -168,18 +169,20 @@ namespace Hokmnameh.Unity
                 if (frame.Line == Ended || _transportEnded) { EndSession(); break; }
                 try
                 {
+                    if(!RealtimeEnvelope.TryLanPacketJson(frame.Line))throw new ArgumentException("Invalid LAN JSON");
                     var p = JsonUtility.FromJson<LanPacket>(frame.Line);
-                    if (p == null) throw new ArgumentException("Invalid packet");
+                    if(!LanWire.IsAuthorityPacket(p,Seat,_version,ReplacementMask))throw new ArgumentException("Invalid scoped authority packet");
                     if (p.type == "welcome" && !_connected && p.seat >= 1 && p.seat <= 3 && p.version >= 0)
                     {
-                        Seat = p.seat; _version = p.version; _connected = true;
+                        Seat = p.seat; _version = p.version; ReplacementMask=p.replacementMask; _connected = true;
                         Status = "Paired; waiting for players";
                         _nextPing = _clock.Elapsed;
                     }
                     else if (!_connected) throw new ArgumentException("Missing welcome");
                     else if (p.type == "cut-state")
                     {
-                        if (p.seat != Seat || p.version < _version) continue;
+                        if (p.version==_version && CutSeat>=0 && p.replacementMask!=ReplacementMask)
+                            throw new ArgumentException("Conflicting cut revision");
                         if (!LanWire.IsReplacementMask(p.replacementMask) ||
                             p.cutSeat < 0 || p.cutSeat > 3 || p.round < 1 || !LanWire.IsCommitment(p.commitment) ||
                             (CutSeat >= 0 &&
@@ -194,12 +197,15 @@ namespace Hokmnameh.Unity
                             throw new ArgumentException("Unexpected cut round");
                         ReplacementMask = p.replacementMask;
                         CutSeat = p.cutSeat; CutCommitment = p.commitment; _cutRound = p.round;
-                        Snapshot = null; _version = p.version; _commandPending = false;
+                        Snapshot = null; _lastStateWire=""; _version = p.version; _commandPending = false;
                         Status = "Cut pending";
                     }
                     else if (p.type == "state")
                     {
-                        if (p.seat != Seat || p.version < _version) continue;
+                        if(!RealtimeEnvelope.TryPrivateGameJson(p.state))throw new ArgumentException("Invalid private game JSON");
+                        if(p.version==_version && Snapshot!=null &&
+                            (p.state!=_lastStateWire||p.replacementMask!=ReplacementMask))
+                            throw new ArgumentException("Conflicting private state revision");
                         var state = JsonUtility.FromJson<GameSnapshot>(p.state);
                         if (!LanWire.IsReplacementMask(p.replacementMask) || !LanWire.IsPrivateRoundView(state, Seat))
                             throw new ArgumentException("Wrong seat, ruleset or deal envelope");
@@ -213,11 +219,11 @@ namespace Hokmnameh.Unity
                             throw new ArgumentException("Round or commitment changed without a new cut");
                         ReplacementMask = p.replacementMask;
                         CutSeat = -1; CutCommitment = ""; _cutRound = 0;
-                        Snapshot = state; _version = p.version; _commandPending = false;
+                        Snapshot = state; _lastStateWire=p.state; _version = p.version; _commandPending = false;
                         Status = "Local match synchronized";
                     }
                     else if (p.type == "error")
-                    { _commandPending = true; Status = p.message; } // wait for authoritative state
+                    { _commandPending = true; Status = p.message; continue; } // error is not authority freshness
                     else if (p.type == "heartbeat")
                     { Status = p.message; }
                     else throw new ArgumentException("Unexpected packet");
@@ -264,7 +270,7 @@ namespace Hokmnameh.Unity
             PairedBeforeEnd = Seat >= 1;
             Status = PairedBeforeEnd ? "Local table connection ended" : "Could not join the local table";
             _connected = false; _commandPending = false; _lastHostFrameAt = double.NegativeInfinity;
-            Snapshot = null; _version = -1; Seat = -1;
+            Snapshot = null; _lastStateWire=""; _version = -1; Seat = -1;
             CutSeat = -1; CutCommitment = ""; _cutRound = 0; ReplacementMask = 0;
             DiscardInbox();
         }
@@ -278,7 +284,7 @@ namespace Hokmnameh.Unity
             _disposed = true;
             _outbox.CompleteAdding(); _socket?.Close();
             _connected = false; _commandPending = false; _lastHostFrameAt = double.NegativeInfinity;
-            Snapshot = null; Seat = -1; _version = -1;
+            Snapshot = null; _lastStateWire=""; Seat = -1; _version = -1;
             CutSeat = -1; CutCommitment = ""; _cutRound = 0; ReplacementMask = 0;
             DiscardInbox();
         }

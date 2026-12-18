@@ -16,6 +16,7 @@ internal static class LanHostLossSmoke
         await Scenario(1);
         await Scenario(2);
         await PausedHost();
+        await InvalidAuthorityFrames();
         Console.WriteLine("PASS: S05-W04-T03 real LAN cut, choosing Hokm and active play host loss; isolated pause lease disables input and resumes on authenticated heartbeat");
         Console.WriteLine("PASS: S05-W03-T03 actual LanHost and LanClient x3 terminate during cut and active play; no stale view, command or host transfer");
     }
@@ -77,6 +78,64 @@ internal static class LanHostLossSmoke
             }
             catch (InvalidOperationException) { /* a new table requires a fresh client */ }
         }
+    }
+
+    private static async Task InvalidAuthorityFrames()
+    {
+        var game=new HokmGame();game.StartRound(0);game.ChooseTrump(0,0);game.Play(0,game.LegalCards(0)[0]);
+        string snapshot=UnityEngine.JsonUtility.ToJson(game.Snapshot(1));
+        string State(long version,string body,int seat=1) => UnityEngine.JsonUtility.ToJson(new LanPacket
+            {type="state",seat=seat,version=version,state=body});
+        string Heart(int seat,long version,int mask=0) => UnityEngine.JsonUtility.ToJson(new LanPacket
+            {type="heartbeat",seat=seat,version=version,replacementMask=mask,message="fixture"});
+        foreach(string invalid in new[]{
+            Heart(2,1),Heart(1,2),Heart(1,0),Heart(1,1,4),
+            Heart(1,1).Replace("\"version\":1","\"version\":1,\"version\":2"),
+            State(1,snapshot.Replace("\"yourSeat\":1","\"yourSeat\":1,\"yourSeat\":1")),
+            State(1,snapshot.Replace("\"round\":1","\"round\":2"))
+        })
+        {
+            using var listener=new System.Net.Sockets.TcpListener(IPAddress.Loopback,0);
+            listener.Start(1);var endpoint=(IPEndPoint)listener.LocalEndpoint;
+            byte[][] secrets={Array.Empty<byte>(),LanSecureChannel.NewSecret(),LanSecureChannel.NewSecret(),LanSecureChannel.NewSecret()};
+            using var emit=new ManualResetEventSlim(false);
+            using var finished=new ManualResetEventSlim(false);
+            var writer=Task.Run(()=>
+            {
+                using var socket=listener.AcceptTcpClient();
+                socket.ReceiveTimeout=4000;socket.SendTimeout=4000;
+                var channel=LanSecureChannel.Accept(socket.GetStream(),secrets,out var seat);
+                Require(seat==1,"fixture seat");
+                channel.Write(UnityEngine.JsonUtility.ToJson(new LanPacket{type="welcome",seat=1,version=1,message="fixture"}));
+                channel.Write(State(1,snapshot));
+                if(!emit.Wait(5000))throw new TimeoutException("fixture wait");
+                channel.Write(invalid);
+                finished.Wait(5000);
+            });
+            using var client=new LanClient();
+            Task connected=client.ConnectAsync("127.0.0.1",LanSecureChannel.FormatCode(secrets[1]),endpoint.Port);
+            async Task Until(Func<bool> condition)
+            {
+                var watch=Stopwatch.StartNew();
+                while(!condition()&&watch.Elapsed<TimeSpan.FromSeconds(4)){client.Pump();await Task.Delay(5);}
+                Require(condition(),"scoped authority fixture timeout");
+            }
+            try
+            {
+                await Until(()=>client.CanAct);
+                emit.Set();
+                await Until(()=>client.SessionEnded);
+                Require(!client.CanAct&&!client.CanCut&&client.Snapshot==null&&client.Seat==-1,
+                    "invalid authenticated authority packet cannot preserve private state or movement");
+            }
+            finally
+            {
+                finished.Set();emit.Set();client.Dispose();listener.Stop();
+                await writer.WaitAsync(TimeSpan.FromSeconds(6));await connected.WaitAsync(TimeSpan.FromSeconds(5));
+                foreach(var secret in secrets)Array.Clear(secret,0,secret.Length);
+            }
+        }
+        Console.WriteLine("PASS: S05-W04-T03 actual scoped LAN heartbeat, wrong seat/cursor/mask, ambiguous JSON and conflicting same-revision snapshot fail closed");
     }
 
     private static async Task PausedHost()
