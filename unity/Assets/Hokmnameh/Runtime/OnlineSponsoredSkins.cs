@@ -8,14 +8,6 @@ namespace Hokmnameh.Unity
 {
     public sealed partial class OnlineClient
     {
-        [Serializable] private sealed class SponsorSlot { public int seat; public string skinId; }
-        [Serializable] private sealed class SponsorView
-        {
-            public string revision;
-            public string matchId;
-            public SponsorSlot[] slots;
-        }
-
         private int _sponsorRoomGeneration = -1, _sponsorAttempts;
         private long _sponsorIdentity = -1;
         private double _sponsorNextAttempt;
@@ -87,19 +79,10 @@ namespace Hokmnameh.Unity
                 SponsorView view = null;
                 try { view = JsonUtility.FromJson<SponsorView>(request.downloadHandler.text); }
                 catch (ArgumentException) { }
-                if (view == null || view.revision != SponsoredSkinPresentation.Revision ||
-                    !Guid.TryParse(view.matchId, out var bound) || bound != match ||
-                    view.slots == null || view.slots.Length > 4) yield break;
+                if (view == null || !view.ValidFor(match)) yield break;
 
                 var art = new SponsoredSkinArtwork[4];
-                var previous = -1;
-                foreach (var slot in view.slots)
-                {
-                    if (slot == null || slot.seat <= previous || slot.seat > 3 || !SponsoredSkinCatalog.ValidSkinId(slot.skinId))
-                        yield break;
-                    previous = slot.seat;
-                    art[slot.seat] = catalog.Resolve(slot.skinId);
-                }
+                foreach (var slot in view.slots) art[slot.seat] = catalog.Resolve(slot.skinId);
                 _sponsorPresentation = new SponsoredSkinPresentation(art);
             }
         }
