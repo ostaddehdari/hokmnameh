@@ -25,7 +25,25 @@ internal static class SocialChatPostgresSmoke
         var policy=new SocialChatPolicy("fixture-chat-v1",true,200,TimeSpan.FromMinutes(10),30,3,TimeSpan.FromHours(1),
             TimeSpan.FromDays(2),TimeSpan.FromDays(1),TimeSpan.FromDays(1),TimeSpan.FromMinutes(5),TimeSpan.FromMinutes(10),
             [new("fixture-marker","کد آزمایشی",SocialChatRuleKind.Abuse),new("fixture-mixed","fixturebad",SocialChatRuleKind.Harassment)]);
+        var samples=new SocialChatLabeledExample[]{
+            new("ک د د آ ز م ا ی ش ی",true,0,0),new("f i i x t u r e b a d",true,0,0),
+            new("f۱xture b۴d",true,0,0),new("f1xture b4d",true,0,0),
+            new("fixturebadge",false,0,0),new("سلام دوستان",false,0,0),
+            new("پیام تکراری",true,3,3),new("پیام نمونه",true,30,0),
+            new("پیام نمونه",false,2,1),new("   ",false,0,0),new("نمونه",false,0,1)};
+        var edge=SocialChatQualityAssessment.Evaluate(policy,samples);
+        assert(edge is {TruePositive:6,FalsePositive:0,TrueNegative:3,FalseNegative:0,Invalid:2},
+            "synthetic spaced-stretch, digit equivalence, whole-word boundary, harassment/flood and invalid corpus");
+        var empty=SocialChatQualityAssessment.Evaluate(policy,[]);
+        assert(empty.FalsePositiveRate==null&&empty.FalseNegativeRate==null,"no labeled denominator produces unavailable rates");
         var key=new SocialChatEvidenceKey("fixture-key",RandomNumberGenerator.GetBytes(32),RandomNumberGenerator.GetBytes(32));
+        var mid=Guid.NewGuid();var sa=Guid.NewGuid();var ra=Guid.NewGuid();
+        var encrypted=key.Encrypt(mid,sa,ra,"synthetic evidence");
+        assert(key.Decrypt(mid,sa,ra,encrypted)=="synthetic evidence"&&
+            key.Decrypt(mid,ra,sa,encrypted)==null&&key.Decrypt(Guid.NewGuid(),sa,ra,encrypted)==null,
+            "case evidence authenticated against message and participant identity");
+        var tampered=(byte[])encrypted.Clone();tampered[^1]^=1;
+        assert(key.Decrypt(mid,sa,ra,tampered)==null,"tampered evidence unavailable");
         var accounts=Enumerable.Range(0,5).Select(_=>Guid.NewGuid()).ToArray();
         var sender=accounts[0];var recipient=accounts[1];var outsider=accounts[2];var reviewer=accounts[3];var resolver=accounts[4];
         var authority=new Authority(policy,key,reviewer,resolver);var chat=new SocialChatStore(cs,authority,clock);
@@ -39,7 +57,7 @@ internal static class SocialChatPostgresSmoke
             "no chat before recipient consent");
         assert(await profiles.ApplyFriendActionAsync(sender,recipient,0,SocialFriendAction.Request,ct)==SocialFriendStatus.Proposed&&
             await profiles.ApplyFriendActionAsync(recipient,sender,1,SocialFriendAction.Accept,ct)==SocialFriendStatus.Proposed,"consented chat friendship");
-        string benign1="پیام نمونه یک",benign2="پیام نمونه دو",marker="ك د ا ز م ا ي ش ي";
+        string benign1="پیام نمونه یک",benign2="پیام نمونه دو",marker="ك د د ا ز م ا ي ش ي";
         var request=Guid.NewGuid();
         var delivered=await Task.WhenAll(Enumerable.Range(0,4).Select(_=>chat.SendAsync(sender,recipient,request,benign1,ct)));
         assert(delivered.All(x=>x.Status==SocialChatSendStatus.Accepted)&&delivered.Select(x=>x.MessageId).Distinct().Count()==1,
@@ -47,7 +65,7 @@ internal static class SocialChatPostgresSmoke
         assert((await chat.SendAsync(sender,recipient,request,benign2,ct)).Status==SocialChatSendStatus.Conflict,"changed text same request refused");
         var second=await chat.SendAsync(sender,recipient,Guid.NewGuid(),benign2,ct);
         var rejected=await chat.SendAsync(sender,recipient,Guid.NewGuid(),marker,ct);
-        var mixed=await chat.SendAsync(sender,recipient,Guid.NewGuid(),"f1xture b4d",ct);
+        var mixed=await chat.SendAsync(sender,recipient,Guid.NewGuid(),"f۱xture b۴d",ct);
         assert(rejected.Status==SocialChatSendStatus.Rejected&&mixed.Status==SocialChatSendStatus.Rejected,"spaced Arabic/Persian letters and mixed substitutions filtered before delivery");
         var inbox=await chat.ReadInboxAsync(recipient,sender,start.AddSeconds(-1),Guid.Empty,50,ct);
         assert(inbox.Count==2&&inbox.Select(x=>x.MessageId).Contains(delivered[0].MessageId!.Value)&&
@@ -70,6 +88,8 @@ internal static class SocialChatPostgresSmoke
             await chat.OpenCaseAsync(outsider,second.MessageId!.Value,SocialChatCaseReason.Abuse,ct)==null,"report only recipient and exact replay");
         assert(!await chat.DecideAsync(outsider,firstId,1,true,ct)&&
             await chat.DecideAsync(reviewer,firstId,1,true,ct)&&
+            !await chat.DecideAsync(reviewer,firstId,1,true,ct)&&
+            !await chat.DecideAsync(resolver,firstId,2,true,ct)&&
             (await chat.ReadOwnCaseAsync(sender,firstId,ct))?.SanctionTier==1,"first reviewed finding warning");
         assert(await chat.DecideAsync(reviewer,secondId,1,true,ct)&&
             (await chat.ReadOwnCaseAsync(sender,secondId,ct)) is {SanctionTier:2,ChatRestrictedUntil:not null}&&

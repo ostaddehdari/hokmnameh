@@ -57,7 +57,7 @@ internal sealed class SocialChatStore(string connectionString, ISocialChatAuthor
             if (await restricted.ExecuteScalarAsync(ct) is true)
                 return new(SocialChatSendStatus.Unavailable);
 
-        var repeatedText = words.Length == 0 ? text : string.Concat(words);
+        var repeatedText = words.Length == 0 ? text : PersianChatModeration.JoinFolded(words);
         var repeat = key.Fingerprint("repeat", repeatedText);
         var since = now - policy.Window;
         long attempts = 0, repeated = 0;

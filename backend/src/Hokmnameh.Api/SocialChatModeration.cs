@@ -56,7 +56,7 @@ internal sealed class SocialChatPolicy
             if (!Identifier(rule.Id) || !Enum.IsDefined(rule.Kind) || rule.Phrase is null ||
                 rule.Phrase.Length > 128 || !PersianChatModeration.TryFold(rule.Phrase, 128, out var tokens))
                 throw new ArgumentException("Invalid chat moderation rule.");
-            var folded = string.Concat(tokens);
+            var folded = PersianChatModeration.JoinFolded(tokens);
             if (folded.Length is < 2 or > 64) throw new ArgumentException("Invalid chat rule length.");
             return (rule.Id, folded, rule.Kind);
         }).ToArray();
@@ -148,6 +148,26 @@ internal static class PersianChatModeration
         return new Rune(value);
     }
 
+    // Keep token boundaries for matching whole words, but collapse repetitions
+    // across separators too: spacing each repeated letter must not bypass an
+    // otherwise recognized rule or repeated-send fingerprint.
+    internal static string JoinFolded(IEnumerable<string> tokens)
+    {
+        var joined = new StringBuilder();
+        Rune? previous = null;
+        foreach (var token in tokens) AppendFolded(joined, token, ref previous);
+        return joined.ToString();
+    }
+
+    private static void AppendFolded(StringBuilder joined, string token, ref Rune? previous)
+    {
+        foreach (var rune in token.EnumerateRunes())
+        {
+            if (previous != rune) joined.Append(rune.ToString());
+            previous = rune;
+        }
+    }
+
     internal static SocialChatDecision Classify(SocialChatPolicy policy, IReadOnlyList<string> tokens,
         long recentAttempts, long repeatedAttempts)
     {
@@ -157,9 +177,11 @@ internal static class PersianChatModeration
         for (int start = 0; start < tokens.Count; start++)
         {
             var candidate = new StringBuilder();
-            for (int i = start; i < tokens.Count && candidate.Length + tokens[i].Length <= 64; i++)
+            Rune? previous = null;
+            for (int i = start; i < tokens.Count; i++)
             {
-                candidate.Append(tokens[i]);
+                AppendFolded(candidate, tokens[i], ref previous);
+                if (candidate.Length > 64) break;
                 if (rules.TryGetValue(candidate.ToString(), out var rule))
                     return new(rule.Kind == SocialChatRuleKind.Abuse ? SocialChatDisposition.Abuse : SocialChatDisposition.Harassment,
                         rule.Id);
