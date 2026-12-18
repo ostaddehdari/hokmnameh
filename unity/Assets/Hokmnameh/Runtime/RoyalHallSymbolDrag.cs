@@ -11,12 +11,14 @@ namespace Hokmnameh.Unity
     {
         private RectTransform _target,_layer,_ghost;
         private Action _append;
+        private readonly RoyalHallDragFence _fence=new RoyalHallDragFence();
         internal void Bind(RectTransform target,RectTransform layer,Action append)
         {_target=target;_layer=layer;_append=append;}
         public void OnBeginDrag(PointerEventData e)
         {
-            if(_target==null||_layer==null||_append==null)return;
-            Cleanup();_ghost=new GameObject("Symbol drag preview",typeof(RectTransform),typeof(Image),typeof(CanvasGroup)).GetComponent<RectTransform>();
+            if(!isActiveAndEnabled||_target==null||!_target.gameObject.activeInHierarchy||_layer==null||
+                _append==null||e==null||!_fence.Begin(e.pointerId,e.button==PointerEventData.InputButton.Left))return;
+            _ghost=new GameObject("Symbol drag preview",typeof(RectTransform),typeof(Image),typeof(CanvasGroup)).GetComponent<RectTransform>();
             _ghost.SetParent(_layer,false);_ghost.SetAsLastSibling();
             _ghost.sizeDelta=((RectTransform)transform).rect.size;
             _ghost.GetComponent<Image>().color=new Color(.3f,.25f,.15f,.95f);
@@ -31,15 +33,19 @@ namespace Hokmnameh.Unity
         }
         public void OnDrag(PointerEventData e)
         {
-            if(_ghost!=null&&RectTransformUtility.ScreenPointToLocalPointInRectangle(_layer,e.position,e.pressEventCamera,out var pos))
+            if(e!=null&&_fence.Owns(e.pointerId)&&_ghost!=null&&
+                RectTransformUtility.ScreenPointToLocalPointInRectangle(_layer,e.position,e.pressEventCamera,out var pos))
                 _ghost.localPosition=pos;
         }
         public void OnEndDrag(PointerEventData e)
         {
-            bool accepted=_ghost!=null&&_target!=null&&RectTransformUtility.RectangleContainsScreenPoint(_target,e.position,e.pressEventCamera);
+            if(e==null||!_fence.Owns(e.pointerId))return;
+            bool inside=isActiveAndEnabled&&_ghost!=null&&_target!=null&&_target.gameObject.activeInHierarchy&&
+                RectTransformUtility.RectangleContainsScreenPoint(_target,e.position,e.pressEventCamera);
+            bool accepted=_fence.End(e.pointerId,inside);
             Cleanup();if(accepted)_append?.Invoke();
         }
-        private void Cleanup(){if(_ghost!=null){_ghost.gameObject.SetActive(false);Destroy(_ghost.gameObject);}_ghost=null;}
+        private void Cleanup(){_fence.Cancel();if(_ghost!=null){_ghost.gameObject.SetActive(false);Destroy(_ghost.gameObject);}_ghost=null;}
         private void OnDisable()=>Cleanup();
     }
 }

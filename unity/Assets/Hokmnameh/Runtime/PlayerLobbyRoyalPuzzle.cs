@@ -55,10 +55,12 @@ namespace Hokmnameh.Unity
                 Label(line,value,Paper,size,FontStyle.Bold);
                 RoyalAccountAccessible(line,spoken??value,AccessibilityRole.StaticText);
             }
-            Button Act(string title,float x0,float y0,float x1,float y1,Action action)
+            Button Act(string title,float x0,float y0,float x1,float y1,Action action,bool enabled=true)
             {
                 var b=Card(pane,title,null,x0,y0,x1,y1,action);buttons.Add(b);
-                RoyalAccountAccessible((RectTransform)b.transform,title,AccessibilityRole.Button,action);return b;
+                b.interactable=enabled;
+                RoyalAccountAccessible((RectTransform)b.transform,title,
+                    enabled?AccessibilityRole.Button:AccessibilityRole.StaticText,enabled?action:null);return b;
             }
             Line("Secret room",.90f,.98f,36);
             var hall=RoyalAccountData?.Hall;
@@ -90,18 +92,20 @@ namespace Hokmnameh.Unity
                 var chosen=_hallSequence.Values;
                 for(int i=0;i<3;i++)
                 {
-                    int col=_persian?2-i:i;float left=col/3f;
+                    int col=RoyalPanelInputPolicy.VisualColumn(i,_persian);float left=col/3f;
                     var slot=Place(drop,"Sequence slot",left+.015f,.09f,left+1f/3f-.015f,.91f);
-                    Paint(slot,Muted);string symbol=i<chosen.Length?chosen[i]:"Empty";
-                    Label(slot,symbol,Paper,25,FontStyle.Bold);RoyalAccountAccessible(slot,symbol,AccessibilityRole.StaticText);
+                    bool occupied=i<chosen.Length;
+                    Paint(slot,occupied?Brass:Muted);string symbol=occupied?chosen[i]:"Empty";
+                    Label(slot,symbol,Ink,25,FontStyle.Bold);
+                    RoyalAccountAccessible(slot,RoyalPanelInputPolicy.SlotLabel(i,symbol,_persian),AccessibilityRole.StaticText);
                 }
                 if(CanEdit())
                     for(int i=0;i<hall.symbols.Length;i++)
                     {
-                        string symbol=hall.symbols[i];float left=.08f+i*.28f;
-                        var b=Act(symbol,left,.73f,left+.265f,.805f,()=>Add(symbol));
-                        if(Array.IndexOf(chosen,symbol)>=0)b.interactable=false;
-                        else b.gameObject.AddComponent<RoyalHallSymbolDrag>().Bind(drop,pane,()=>Add(symbol));
+                        string symbol=hall.symbols[i];float left=.08f+RoyalPanelInputPolicy.VisualColumn(i,_persian)*.28f;
+                        bool available=Array.IndexOf(chosen,symbol)<0;
+                        var b=Act(symbol,left,.73f,left+.265f,.805f,()=>Add(symbol),available);
+                        if(available)b.gameObject.AddComponent<RoyalHallSymbolDrag>().Bind(drop,pane,()=>Add(symbol));
                     }
                 if(_hallReceipt?.status=="Incorrect")
                 {
