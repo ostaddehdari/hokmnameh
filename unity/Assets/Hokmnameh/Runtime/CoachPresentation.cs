@@ -136,6 +136,34 @@ namespace Hokmnameh.Unity
 
 #pragma warning restore CS0649, CS8618
 
+    // A cached private report may never regain visibility after expiry.
+    // Bind the validated server UTC expiry to a monotonic duration at receipt;
+    // a local wall-clock rollback cannot prolong that duration.
+    internal sealed class CoachReportLifetime
+    {
+        private DateTimeOffset expires;
+        private double deadline,last;
+        private bool active;
+        private static bool Finite(double value)=>!double.IsNaN(value)&&!double.IsInfinity(value);
+        internal bool Start(DateTimeOffset utcNow,double monotonicNow,DateTimeOffset serverExpiry)
+        {
+            Reset();
+            double seconds=(serverExpiry-utcNow).TotalSeconds;
+            if(!Finite(monotonicNow)||monotonicNow<0||seconds<=0||seconds>8d*24d*60d*60d)return false;
+            double end=monotonicNow+seconds;
+            if(!Finite(end)||end<=monotonicNow)return false;
+            expires=serverExpiry;deadline=end;last=monotonicNow;active=true;return true;
+        }
+        internal bool Current(DateTimeOffset utcNow,double monotonicNow)
+        {
+            if(!active)return false;
+            if(!Finite(monotonicNow)||monotonicNow<last||monotonicNow>=deadline||utcNow>=expires)
+            {Reset();return false;}
+            last=monotonicNow;return true;
+        }
+        internal void Reset(){active=false;expires=default;deadline=last=0;}
+    }
+
     internal static class CoachPresentation
     {
         // Pure display policy also used by the synthetic hosted HTTP fixture.
