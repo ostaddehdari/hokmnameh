@@ -39,12 +39,32 @@ async function readProfile(path) {
   }finally{await handle.close();}
 }
 
+// Match the existing single-target necessary geometry guard in
+// HandGridPolicy/SafeAreaLayout (C# float operations use fround). A reviewer
+// cannot claim successful touch checks on a viewport where the runtime
+// intentionally suppresses interaction. This is not a full layout audit.
+function minimumTouch(sample) {
+  const fl=Math.fround,dpi=fl(sample.dpi),dpiUsesFallback=dpi<80||dpi>640;
+  const targetPixels=dpiUsesFallback?48:Math.max(48,fl(fl(48*dpi)/160));
+  const width=fl(fl(sample.safeRight)-fl(sample.safeLeft));
+  const height=fl(fl(sample.safeTop)-fl(sample.safeBottom));
+  const scale=Math.min(fl(width/540),fl(height/950));
+  const contentWidth=Math.min(fl(fl(width/scale)-36),720);
+  const contentHeight=fl(fl(height/scale)-40);
+  const fits=scale>0&&Number.isFinite(contentWidth)&&Number.isFinite(contentHeight)&&
+    fl(sample.safeRight)-fl(sample.safeLeft)>=targetPixels&&
+    fl(sample.safeTop)-fl(sample.safeBottom)>=targetPixels&&
+    fl(fl(contentWidth-28)-8)*scale>=targetPixels&&contentHeight*scale>=targetPixels;
+  return {dpiUsesFallback,targetPixels,fits};
+}
+
 function verifySample(sample) {
   require(shape(sample,sampleKeys)&&whole(sample.width,1,16384)&&whole(sample.height,1,16384)&&
     finite(sample.safeLeft,0,sample.width)&&finite(sample.safeRight,0,sample.width)&&
     finite(sample.safeBottom,0,sample.height)&&finite(sample.safeTop,0,sample.height)&&
     sample.safeRight>sample.safeLeft&&sample.safeTop>sample.safeBottom&&finite(sample.dpi,0,5000),
     'profile-geometry');
+  require(minimumTouch(sample).fits,'profile-touch-geometry');
   // Zero means Unity profiler unavailable; these are allocator-pool counters,
   // not whole-device/GPU memory or a claim about sustained/peak allocations.
   require(whole(sample.allocatedBytes,1,128*1024**3)&&whole(sample.reservedBytes,sample.allocatedBytes,128*1024**3),
@@ -71,17 +91,19 @@ function verifyProfile({profile:p,sha256},receipt,cohort) {
   return {alias:p.alias,tier:p.tier,profileSha256:sha256,captureSha256:p.captureSha256,
     reportedSystemMemoryMiB:p.reportedSystemMemoryMiB,
     unknownDpi:p.windows.some(w=>w.start.dpi===0),
+    usesDpiFallback:p.windows.some(w=>minimumTouch(w.start).dpiUsesFallback),
     windows:p.windows.map((w,i)=>({targetFps:w.targetFps,frame:receipt.windows[i],
       allocatorStartBytes:w.start.allocatedBytes,allocatorEndBytes:w.end.allocatedBytes,
       allocatorDeltaBytes:w.end.allocatedBytes-w.start.allocatedBytes,
       reservedStartBytes:w.start.reservedBytes,reservedEndBytes:w.end.reservedBytes,
+      touchTargetPixels:minimumTouch(w.start).targetPixels,dpiUsesFallback:minimumTouch(w.start).dpiUsesFallback,
       viewport:{width:w.start.width,height:w.start.height,dpi:w.start.dpi,
         safeLeft:w.start.safeLeft,safeBottom:w.start.safeBottom,safeRight:w.start.safeRight,safeTop:w.start.safeTop}})),
     batteryDropPercentagePoints:receipt.batteryDropPercentagePoints,captureSeconds:receipt.captureSeconds};
 }
 
 const reasons=new Set(['usage','base-cohort','profile-file','profile-json','profile-shape','profile-identity',
-  'profile-tier','profile-memory','profile-review','profile-windows','profile-geometry','profile-cohort']);
+  'profile-tier','profile-memory','profile-review','profile-windows','profile-geometry','profile-touch-geometry','profile-cohort']);
 try {
   const [commit,apk,...paths]=process.argv.slice(2);
   require(/^[0-9a-f]{40}$/.test(commit??'')&&typeof apk==='string'&&paths.length===8,'usage');

@@ -44,6 +44,11 @@ try{
     ['profile-memory',p=>p[0].reportedSystemMemoryMiB=0],
     ['profile-geometry',p=>p[0].windows[0].start.safeRight=361],
     ['profile-geometry',p=>p[0].windows[0].end.safeTop=775],
+    // Stable and positive is measurement data, not a usable interactive viewport.
+    ['profile-touch-geometry',p=>{for(const s of [p[0].windows[0].start,p[0].windows[0].end])s.safeRight=12;}],
+    ['profile-touch-geometry',p=>{for(const s of [p[0].windows[0].start,p[0].windows[0].end])s.safeTop=50;}],
+    ['profile-touch-geometry',p=>{for(const s of [p[0].windows[0].start,p[0].windows[0].end]){s.safeRight=100;s.dpi=640;}}],
+    ['profile-touch-geometry',p=>{for(const s of [p[0].windows[0].start,p[0].windows[0].end])s.safeRight=48;}],
     ['profile-windows',p=>p[0].windows[0].geometryStable=false],
     ['profile-windows',p=>p[0].windows.reverse()],
     ['profile-shape',p=>p[0].unexpected='fixture'],
@@ -63,6 +68,18 @@ try{
     }
     console.log('PASS: synthetic S06 UI profile '+expected);
   }
+  for(const [dpi,expectedUnknown,expectedFallback,target] of [[0,true,true,48],[700,false,true,48],[640,false,false,192]]){
+    const data=structuredClone(profile);
+    for(const w of data[0].windows)for(const s of [w.start,w.end])s.dpi=dpi;
+    await Promise.all(ppaths.map((p,i)=>writeFile(p,JSON.stringify(data[i]))));
+    const r=spawnSync(process.execPath,['tools/verify-s06-ui-profile.mjs',commit,apk,...cpaths,...ppaths],{encoding:'utf8'});
+    if(r.status!==0)throw Error('Valid synthetic DPI profile rejected '+r.stderr);
+    const out=JSON.parse(r.stdout),device=out.devices[0];
+    if(device.unknownDpi!==expectedUnknown||device.usesDpiFallback!==expectedFallback||
+      device.windows.some(w=>w.touchTargetPixels!==target||w.dpiUsesFallback!==expectedFallback))
+      throw Error('Reported DPI and touch target provenance mismatch');
+  }
+  console.log('PASS: S06/S13 impossible touch geometry rejected and reported DPI fallback distinguished; synthetic only');
   // Existing cohort receipt changed after sidecar creation: even if still
   // valid S13 JSON, the exact original bytes are required.
   await Promise.all(ppaths.map((p,i)=>writeFile(p,JSON.stringify(profile[i]))));

@@ -70,3 +70,16 @@ hides when the clipped rectangle is smaller than one target and reevaluates
 visibility under a DPI-only change. The prior bounded DPI estimate/fallback is
 unchanged. This is a conservative necessary condition, not proof that all
 controls meet 48dp or that real Android geometry/visual acceptance passed.
+
+## Follow-up: physical touch viewport evidence preflight
+
+The S06/S13 local sidecar verifier now rejects even a stable, positive safe
+rectangle if the existing runtime single-target guard would hide it (raw
+lobby bounds and scaled IMGUI content/gaps). This uses the same bounded DPI
+estimate and float arithmetic, without introducing new performance targets.
+The output explicitly distinguishes zero/unknown reported DPI from reported
+but out-of-range DPI that uses the reference-pixel fallback; each window
+includes its derived necessary touch target. Capture JSON stays unchanged so
+failed geometry can still be recorded as raw evidence. A valid profile still
+requires actual device testing of all controls, text fit, TalkBack, GPU,
+thermal and performance; the synthetic checks are not device acceptance.
