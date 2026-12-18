@@ -96,6 +96,10 @@ internal static class RankedSettlementPostgresSmoke
             "bot substitution never creates coin; completed fixtures do not mint another piece");
         assert((await coordinator.ApplyAsync(good)).Status==RankedSettlementStatus.Replay,
             "old exact settlement replay remains no-op after later match");
+        assert(Count("SELECT count(*) FROM ranked_integrity_match_receipts_v1 WHERE match_id=@m AND eligible",good.Result.MatchId)==1&&
+            Count("SELECT count(*) FROM ranked_integrity_match_receipts_v1 WHERE match_id=@m AND NOT eligible",bot.Result.MatchId)==1&&
+            Count("SELECT count(*) FROM ranked_integrity_match_receipts_v1 WHERE match_id=@m",incomplete.Result.MatchId)==0,
+            "committed settlement records review evidence exactly once; bot substitution explicitly excluded and failed settlement absent");
         Console.WriteLine("PASS: S07-W06-T05 actual atomic PostgreSQL cups, soft coin, Royal piece/outbox, conflict rollback, concurrency and replay");
     }
 }
