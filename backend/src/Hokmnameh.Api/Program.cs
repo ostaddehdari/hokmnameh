@@ -199,6 +199,7 @@ if (app.Configuration.GetValue<bool>("Hokm:EnableSwagger"))
 var api = app.MapGroup("/hokmnameh");
 api.MapDevelopmentBetaFunnel(app);
 api.MapDevelopmentSocialProfiles(app);
+api.MapDevelopmentSocialClubs(app);
 api.MapDevelopmentArena(app);
 api.MapDevelopmentRoyalFocus(app);
 api.MapSponsoredSkinPresentation(app.Configuration);

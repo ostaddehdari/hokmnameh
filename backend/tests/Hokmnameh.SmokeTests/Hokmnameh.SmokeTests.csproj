@@ -106,6 +106,7 @@
     <Compile Include="../../src/Hokmnameh.Api/SocialClubs.cs" Link="Api/SocialClubs.cs" />
     <Compile Include="../../src/Hokmnameh.Api/SocialLeaderboard.cs" Link="Api/SocialLeaderboard.cs" />
     <Compile Include="../../src/Hokmnameh.Api/SocialClubStore.cs" Link="Api/SocialClubStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/SocialClubEndpoints.cs" Link="Api/SocialClubEndpoints.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalAwardLedger.cs" Link="Api/RoyalAwardLedger.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalRewardLedger.cs" Link="Api/RoyalRewardLedger.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoyalAwardCompletionConsumer.cs" Link="Api/RoyalAwardCompletionConsumer.cs" />

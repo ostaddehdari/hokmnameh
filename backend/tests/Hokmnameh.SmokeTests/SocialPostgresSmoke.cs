@@ -108,5 +108,6 @@ internal static class SocialPostgresSmoke
         using var row=query.ExecuteReader();assert(row.Read()&&row.GetInt64(0)==1&&row.GetInt64(1)==1&&row.GetInt64(2)==4&&row.GetInt64(3)==7,
             "social membership and score events reconcile exactly");
         await SocialProfileHttpSmoke.RunAsync(cs,assert);
+        await SocialClubHttpSmoke.RunAsync(cs,assert);
     }
 }
