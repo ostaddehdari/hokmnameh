@@ -1,5 +1,4 @@
 using System;
-using System.Globalization;
 using UnityEngine;
 
 namespace Hokmnameh.Unity
@@ -104,11 +103,11 @@ namespace Hokmnameh.Unity
             CoachLine(row.IsTrump ? "match-horizon" : "round-horizon",
                 row.IsTrump ? "Estimate for winning the match" : "Estimate for winning this round");
 
-            if (row.quality?.coach is { } choices)
+            if (CoachPresentation.TryChoice(row,out var selected,out var best,out var tip))
             {
-                DrawCoachFace("chosen-card", "You selected", choices.selectedValue, row.IsTrump);
-                DrawCoachFace("best-card", "Highest model estimate", choices.modelBestValue, row.IsTrump);
-                switch (choices.tip)
+                DrawCoachFace("chosen-card", "You selected", selected, row.IsTrump);
+                DrawCoachFace("best-card", "Highest model estimate", best, row.IsTrump);
+                switch (tip)
                 {
                     case 1: CoachLine("tip-forced", "Only one card was legal. There was no alternative."); break;
                     case 2: CoachLine("tip-lead", "When leading, compare which suit to open."); break;
@@ -117,15 +116,6 @@ namespace Hokmnameh.Unity
                     case 5: CoachLine("tip-trump", "Compare trump suits using only your initial five cards."); break;
                 }
             }
-            else if (row.IsTrump && row.quality != null)
-            {
-                foreach (var option in row.quality.options)
-                {
-                    if (option.chosen) DrawCoachFace("chosen-card", "You selected", option.ordinal, true);
-                    if (option.best) DrawCoachFace("best-card", "Highest model estimate", option.ordinal, true);
-                }
-            }
-
             CoachMetric("chosen-estimate", "Your choice", Percent(row.chosenEstimate));
             CoachMetric("best-estimate", "Best estimate", Percent(row.bestEstimate));
             CoachMetric("chosen-range", "95% sampling interval for your choice", Range(row.chosenLower, row.chosenUpper));
@@ -134,29 +124,15 @@ namespace Hokmnameh.Unity
             var gap = row.quality.headroom;
             CoachMetric("gap", "Estimated gap (percentage points)", Points(gap.estimate));
             CoachMetric("gap-range", "Gap interval (percentage points)", Range(gap.lower, gap.upper, asPoints: true));
-            if (gap.lower <= 0 && gap.estimate > 0) CoachLine("overlap", "The model cannot distinguish these choices confidently.");
+            if (CoachPresentation.Inconclusive(row)) CoachLine("overlap", "The model cannot distinguish these choices confidently.");
             DrawCoachComparison(report, row.kind);
         }
 
         private void DrawCoachComparison(CoachReport report, int kind)
         {
-            // Compare only the same horizon, and only when there are at least
-            // two scored decisions in each half. This is a match-local view.
-            int count = 0;
-            foreach (var item in report.summaries)
-                if (item.kind == kind && item.quality != null) count++;
-            if (count < 4) return;
-
-            double early = 0, late = 0;
-            int half = count / 2, index = 0;
-            foreach (var item in report.summaries)
-            {
-                if (item.kind != kind || item.quality == null) continue;
-                if (index++ < half) early += item.quality.headroom.estimate;
-                else late += item.quality.headroom.estimate;
-            }
-            CoachMetric("early-gap", "Early sampled mean gap (points)", Points(early / half));
-            CoachMetric("late-gap", "Later sampled mean gap (points)", Points(late / (count - half)));
+            if (!CoachPresentation.TryCompare(report,kind,out var early,out var late)) return;
+            CoachMetric("early-gap", "Early sampled mean gap (points)", Points(early));
+            CoachMetric("late-gap", "Later sampled mean gap (points)", Points(late));
             CoachLine("small-sample", "This small match sample is not a long-term trend.");
         }
 
@@ -204,10 +180,9 @@ namespace Hokmnameh.Unity
         private void DrawCoachValue(string value) => GUILayout.Label(value, _body,
             GUILayout.Width(132), GUILayout.Height(34));
 
-        private static string Whole(int value) => value.ToString(CultureInfo.InvariantCulture);
-        private static string Points(double value) => (100 * value).ToString("0.0", CultureInfo.InvariantCulture);
-        private static string Percent(double value) => Points(value) + "%";
-        private static string Range(double lower, double upper, bool asPoints = false) =>
-            (asPoints ? Points(lower) : Percent(lower)) + " – " + (asPoints ? Points(upper) : Percent(upper));
+        private static string Whole(int value) => CoachPresentation.Whole(value);
+        private static string Points(double value) => CoachPresentation.Points(value);
+        private static string Percent(double value) => CoachPresentation.Percent(value);
+        private static string Range(double lower, double upper, bool asPoints = false) => CoachPresentation.Range(lower,upper,asPoints);
     }
 }

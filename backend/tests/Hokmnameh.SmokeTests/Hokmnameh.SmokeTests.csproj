@@ -173,6 +173,7 @@
     <Compile Include="../../src/Hokmnameh.Api/TableReactionDelivery.cs" Link="Api/TableReactionDelivery.cs" />
     <Compile Include="../../src/Hokmnameh.Api/TableReactionEndpoints.cs" Link="Api/TableReactionEndpoints.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/ResultReactionPresentation.cs" Link="Ui/ResultReactionPresentation.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/CoachPresentation.cs" Link="Ui/CoachPresentation.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/SponsorView.cs" Link="Ui/SponsorView.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/InlineAdVisualLease.cs" Link="Ui/InlineAdVisualLease.cs" />
     <Compile Include="../../src/Hokmnameh.Api/AdInventory.cs" Link="Api/AdInventory.cs" />
