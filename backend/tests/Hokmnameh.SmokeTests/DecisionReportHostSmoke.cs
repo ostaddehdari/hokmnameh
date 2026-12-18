@@ -186,6 +186,41 @@ internal static class DecisionReportHostSmoke
             var ui=JsonSerializer.Deserialize<Hokmnameh.Unity.CoachReport>(read.Body,jsonOptions);
             assert(ui is not null&&ui.IsValid(terminalVersion,DateTimeOffset.UtcNow)&&ui.status=="ready"&&ui.summaries.Length>0,
                 "S11-W03-T02 actual hosted coach V3 HTTP maps to exact Unity wire");
+            var stamp=ui!.Expiry;
+            var at=stamp.AddMinutes(-1);
+            var utcVariants=new[]{
+                stamp.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffffzzz",System.Globalization.CultureInfo.InvariantCulture),
+                stamp.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'",System.Globalization.CultureInfo.InvariantCulture),
+                stamp.ToString("yyyy-MM-dd'T'HH:mm:sszzz",System.Globalization.CultureInfo.InvariantCulture),
+                stamp.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'",System.Globalization.CultureInfo.InvariantCulture)};
+            foreach(string validExpiry in utcVariants)
+            {
+                var value=JsonSerializer.Deserialize<Hokmnameh.Unity.CoachReport>(read.Body,jsonOptions)!;
+                value.expiresAt=validExpiry;
+                assert(value.IsValid(terminalVersion,at)&&value.Expiry.Offset==TimeSpan.Zero&&
+                    value.Expiry<=stamp&&stamp-value.Expiry<TimeSpan.FromSeconds(1),
+                    "explicit uppercase UTC timestamp with optional fractional seconds remains valid");
+            }
+            foreach(string malformedExpiry in new[]{
+                stamp.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture),
+                stamp.ToString("yyyy-MM-dd'T'HH:mm:ss",System.Globalization.CultureInfo.InvariantCulture),
+                stamp.ToOffset(TimeSpan.FromHours(2)).ToString("yyyy-MM-dd'T'HH:mm:sszzz",System.Globalization.CultureInfo.InvariantCulture),
+                stamp.ToString("yyyy-MM-dd HH:mm:ss'Z'",System.Globalization.CultureInfo.InvariantCulture),
+                " "+utcVariants[0],utcVariants[0]+" ",utcVariants[3].Replace("Z","z")})
+            {
+                var value=JsonSerializer.Deserialize<Hokmnameh.Unity.CoachReport>(read.Body,jsonOptions)!;
+                assert(value.IsValid(terminalVersion,at),"valid actual report initializes validated expiry");
+                value.expiresAt=malformedExpiry;
+                assert(!value.IsValid(terminalVersion,at)&&value.Expiry==default,
+                    "ambiguous or noncanonical expiry cannot retain previously valid cache time");
+            }
+            var invalidPayload=JsonSerializer.Deserialize<Hokmnameh.Unity.CoachReport>(read.Body,jsonOptions)!;
+            assert(invalidPayload.IsValid(terminalVersion,at),"actual report validates before mutation");
+            invalidPayload.status="unknown";
+            assert(!invalidPayload.IsValid(terminalVersion,at)&&invalidPayload.Expiry==default&&
+                !ui.IsValid(terminalVersion,DateTimeOffset.MaxValue),"invalid entire payload and extreme wall time fail closed without stale expiry");
+            assert(ui.IsValid(terminalVersion,at),"actual report can be freshly validated");
+            Console.WriteLine("PASS: S11-W03-T02 coach expiry requires explicit canonical UTC and complete validated report; isolated HTTP projection");
             // Anchor the exact validated hosted report expiry to a monotonic
             // duration; the wall clock can never revive the same cached payload.
             var lifetime=new Hokmnameh.Unity.CoachReportLifetime();
