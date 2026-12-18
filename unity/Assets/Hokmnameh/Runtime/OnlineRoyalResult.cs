@@ -19,7 +19,9 @@ namespace Hokmnameh.Unity
     }
     public sealed partial class OnlineClient
     {
+#if !HOKM_HEADLESS_UI_TESTS
         internal long RoyalResultIdentity=>_hudRefresh.CaptureIdentity();
+#endif
         internal bool ReadRoyalResult(Guid match,Action<RoyalResultSample> finished,Func<bool> stillCurrent)
         {
             if(_stopped||match==Guid.Empty||!DevPhoneEndpointGuard.IsLocalDevelopmentUrl(_baseUrl)||
