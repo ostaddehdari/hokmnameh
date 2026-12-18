@@ -127,6 +127,31 @@ namespace Hokmnameh.Unity
         {
             switch(value)
             {
+                // Fixed existing story / puzzle labels, also usable when the
+                // imported atlas is absent and native accessibility needs text.
+                case "Royal Legacy": return "میراث پادشاهان";
+                case "The Broken Crown": return "تاج شکسته";
+                case "Hall of Forgotten Kings": return "تالار پادشاهان فراموش‌شده";
+                case "Showcase": return "ویترین افتخارات";
+                case "Season archive": return "آرشیو فصل‌ها";
+                case "Secret room": return "اتاق راز";
+                case "Fiction": return "افسانه‌ای";
+                case "Back": return "بازگشت";
+                case "Back to story preview": return "بازگشت به پیش‌نمایش داستان";
+                case "Restore the Crown and all three portraits": return "تاج و هر سه پرتره را بازسازی کنید";
+                case "View puzzle result": return "نمایش نتیجه معما";
+                case "Choose symbols in order, or drag to the sequence": return "نمادها را به‌ترتیب انتخاب کنید یا به ردیف بکشید";
+                case "Root": return "ریشه";
+                case "Wave": return "موج";
+                case "Wind": return "باد";
+                case "Empty": return "خالی";
+                case "Clear sequence": return "پاک‌کردن ردیف";
+                case "Hide clue": return "پنهان‌کردن سرنخ";
+                case "Free clue": return "سرنخ رایگان";
+                case "Check sequence": return "بررسی ترتیب";
+                case "Sequence did not match": return "ترتیب درست نیست";
+                case "Try again without spending pieces or coins": return "دوباره تلاش کنید بدون مصرف قطعه یا سکه";
+                case "Return to Hall": return "بازگشت به تالار";
                 case "Archive unavailable": return "آرشیو در دسترس نیست";
                 case "Read-only archive": return "آرشیو فقط خواندنی";
                 case "Cached archive · read-only": return "آرشیو ذخیره شده فقط خواندنی";
@@ -181,6 +206,28 @@ namespace Hokmnameh.Unity
             }
         }
 
+        internal static string Pager(int current,int total,bool pieces,bool fa)
+        {
+            if(total<1||total>64||current<1||current>total)return LobbyPresentationPolicy.UnknownValue;
+            string label=pieces?(fa?"قطعات":"Pieces"):(fa?"بعدی":"Next");
+            return label+" "+LobbyAccountPresentation.DisplayNumber(current,fa)+" / "+
+                LobbyAccountPresentation.DisplayNumber(total,fa);
+        }
+        internal static string Availability(RoyalPlayerCollectionSample item,bool fa)
+        {
+            if(item?.Valid()!=true)return LobbyPresentationPolicy.UnknownValue;
+            string period=fa?Persian(item.period):item.period;
+            string middle=string.IsNullOrEmpty(item.seasonId)?(fa?Persian(item.lifecycle):item.lifecycle):item.seasonId;
+            string access=fa?Persian(item.access):item.access;
+            if(period==null||middle==null||access==null)return LobbyPresentationPolicy.UnknownValue;
+            return period+" · "+middle+" · "+access;
+        }
+        internal static string SlotOwnership(int index,bool owned,bool fa)
+        {
+            if(index<1||index>64)return LobbyPresentationPolicy.UnknownValue;
+            return (fa?"قطعه ":"Piece ")+LobbyAccountPresentation.DisplayNumber(index,fa)+
+                (owned?(fa?" موجود":" owned"):(fa?" ناموجود":" missing"));
+        }
         internal static string SelectedCount(int count,bool fa)
         {
             if(count<0||count>12)return LobbyPresentationPolicy.UnknownValue;
