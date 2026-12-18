@@ -131,12 +131,25 @@ internal static class RoyalOperationsPostgresSmoke
             second.RunOnce(50,ct);runtime.RunOnce(50,ct);
             assert(await Count("SELECT count(*) FROM royal_cosmetic_inventory_v1 WHERE account_id=@a AND reward_id=@id",("a",player.AccountId),("id",reward.Reference.Id))==1,
                 "independent worker restart cannot duplicate cosmetic");
+            var healthWindow=await RoyalHealthPostgresSmoke.RunAsync(cs,assert);
+            var query="?start="+healthWindow.StartInclusive.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture)+
+                "&end="+healthWindow.EndExclusive.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
+            assert((await Send("/staff/health"+query,HttpMethod.Get,player)).Code==403&&
+                (await Send("/staff/health?start=bad",HttpMethod.Get,admin)).Code==400,
+                "health report requires staff and bounded closed UTC window");
+            var health=await Send("/staff/health"+query,HttpMethod.Get,admin);using var healthJson=JsonDocument.Parse(health.Body);
+            assert(health.Code==200&&healthJson.RootElement.GetProperty("awardAccuracy").GetDouble()==0.5&&
+                healthJson.RootElement.GetProperty("notificationAnnoyanceRate").GetDouble()==0.5&&
+                !health.Body.Contains(player.AccountId.ToString(),StringComparison.OrdinalIgnoreCase),
+                "authorized aggregate health route returns actual denominators, never personal rows");
             var monitor=await Send("/staff/monitor",HttpMethod.Get,admin);
             assert(monitor.Code==200&&monitor.Body.Contains("backlog")&&monitor.Body.Contains("alertState")&&
                 !monitor.Body.Contains(player.AccountId.ToString()),"aggregate operational monitor excludes user identity");
-            using var req=new HttpRequestMessage(HttpMethod.Get,RoyalOperationsEndpoints.AdminPath);req.Headers.Add("X-Fixture-Admin","yes");
+            using var req=new HttpRequestMessage(HttpMethod.Get,RoyalOperationsEndpoints.AdminPath+query);req.Headers.Add("X-Fixture-Admin","yes");
             using var page=await http.SendAsync(req,ct);
-            assert(page.IsSuccessStatusCode&&(await page.Content.ReadAsStringAsync(ct)).Contains("Royal"),"admin HTML operational monitor");
+            var pageHtml=await page.Content.ReadAsStringAsync(ct);
+            assert(page.IsSuccessStatusCode&&pageHtml.Contains("Royal")&&pageHtml.Contains("50.0%")&&pageHtml.Contains("بیزاری از اعلان"),
+                "admin HTML displays calculated metrics and denominators");
         }
         finally{await app.StopAsync(CancellationToken.None);}
         assert(true,"S08-W06-T04/T05 actual scheduled Royal reconciliation, authorized lifecycle and durable authenticated in-app feed");

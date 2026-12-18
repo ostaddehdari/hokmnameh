@@ -75,6 +75,7 @@ internal sealed class RoyalLifecycleFeed(string cs)
 // permanently starves newer work. Storage adapters own idempotency and locks.
 internal sealed class RoyalOperationsRuntime
 {
+    private readonly string _database;
     private readonly RoyalAwardCompletionConsumer _awards;
     private readonly RoyalRewardLedger _rewards;
     private readonly PostgresRoyalRegistry _registry;
@@ -88,7 +89,7 @@ internal sealed class RoyalOperationsRuntime
     internal RoyalOperationsRuntime(string cs,IRoyalOperationsAuthority authority,TimeProvider clock,int? warningAgeSeconds)
     {
         if(warningAgeSeconds is <=0 or >604800)throw new ArgumentOutOfRangeException(nameof(warningAgeSeconds));
-        _clock=clock;_warningAgeSeconds=warningAgeSeconds;_registry=new(cs);_feed=new(cs);
+        _database=cs;_clock=clock;_warningAgeSeconds=warningAgeSeconds;_registry=new(cs);_feed=new(cs);
         _rewards=new(cs,authority.ReadReviewHold,clock);
         _awards=new(cs,_rewards,(id,rev)=>_registry.Read(new(id,rev)) is { } item?new(item.Definition,item.Reward):null);
     }
@@ -141,6 +142,7 @@ internal sealed class RoyalOperationsRuntime
             var cycle=new RoyalOpsCycle(_clock.GetUtcNow(),awards,grants,notices,held,conflicts,errors);Volatile.Write(ref _last,cycle);return cycle;
         }
     }
+    internal Task<RoyalHealthReport?> HealthAsync(RoyalHealthWindow window,CancellationToken ct)=>RoyalHealthReadStore.ReadAsync(_database,window,ct);
     internal RoyalOpsReport Report()
     {
         var depth=_feed.Backlog();var last=Last;

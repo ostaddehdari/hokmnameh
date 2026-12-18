@@ -1,4 +1,5 @@
 using System.Net;
+using System.Globalization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -45,6 +46,12 @@ internal static class RoyalOperationsEndpoints
             }));
         routes.MapGet("/staff/monitor",(HttpContext ctx,AuthService auth,CancellationToken ct)=>Run(ctx,auth,ct,async actor=>
             await authority.IsAdminAsync(actor,ct)?Results.Ok(runtime.Report()):Results.StatusCode(403)));
+        routes.MapGet("/staff/health",(string? start,string? end,HttpContext ctx,AuthService auth,CancellationToken ct)=>Run(ctx,auth,ct,async actor=>
+        {
+            if(!await authority.IsAdminAsync(actor,ct))return Results.StatusCode(403);
+            if(!TryWindow(start,end,out var window))return Results.BadRequest(new{code="invalid_closed_utc_window"});
+            return await runtime.HealthAsync(window,ct) is { } report?Results.Ok(report):Results.StatusCode(503);
+        }));
         routes.MapPost("/staff/availability",(Change input,HttpContext ctx,AuthService auth,CancellationToken ct)=>Run(ctx,auth,ct,async actor=>
         {
             if(!await authority.IsAdminAsync(actor,ct))return Results.StatusCode(403);
@@ -64,14 +71,29 @@ internal static class RoyalOperationsEndpoints
     internal static bool MapAdminView(WebApplication app,Func<HttpRequest,bool> isAdmin)
     {
         if(!app.Environment.IsDevelopment()||app.Services.GetService<RoyalOperationsPilot>()?.Runtime is not { } runtime)return false;
-        app.MapGet(AdminPath,(HttpContext ctx)=>
+        app.MapGet(AdminPath,async (HttpContext ctx,CancellationToken ct)=>
         {
             ctx.Response.Headers.CacheControl="private, no-store";ctx.Response.Headers["X-Content-Type-Options"]="nosniff";
             ctx.Response.Headers["Content-Security-Policy"]="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'";
             if(!isAdmin(ctx.Request))return Results.Unauthorized();
+            if(!TryWindow(ctx.Request.Query["start"].FirstOrDefault(),ctx.Request.Query["end"].FirstOrDefault(),out var window))return Results.BadRequest();
             try
             {
-                var r=runtime.Report();string H(object? x)=>WebUtility.HtmlEncode(x?.ToString()??"—");
+                var r=runtime.Report();var health=await runtime.HealthAsync(window,ct);
+                string H(object? x)=>WebUtility.HtmlEncode(x?.ToString()??"—");
+                string Rate(double? x)=>x is double value?(value*100).ToString("0.0",CultureInfo.InvariantCulture)+"%":"نامعلوم";
+                string Metrics()=>health is not { } h?"<p>گزارش این بازه در دسترس نیست.</p>":
+                    "<h2>سلامت اعطا و Claim</h2><p>بازه UTC: "+H(window.StartInclusive.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture))+
+                    " تا پیش از "+H(window.EndExclusive.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture))+"</p>"+
+                    "<table><tr><th>شاخص</th><th>صورت / مخرج</th><th>نرخ</th></tr>"+
+                    Metric("دقت اعطا",h.Review?.ConfirmedAccurateAwards,h.Review?.ReviewedAwards,h.AwardAccuracy)+
+                    Metric("تکمیل Claim",h.Counts.ClaimsSettled,h.Counts.Claims,h.ClaimCompletionRate)+
+                    Metric("توقف بررسی",h.Review?.ReviewHeldClaims,h.Review?.EvaluatedClaims,h.ReviewHoldRate)+
+                    Metric("پوشش بازخورد",h.Notifications?.FeedbackResponses,h.Notifications?.ConsentedDeliveries,h.NotificationFeedbackCoverage)+
+                    Metric("بیزاری از اعلان",h.Notifications?.AnnoyedResponses,h.Notifications?.FeedbackResponses,h.NotificationAnnoyanceRate)+
+                    "</table><p>نامعلوم به معنی فقدان مخرج یا شواهد معتبر است، نه نرخ صفر.</p>";
+                string Metric(string label,long? n,long? d,double? rate)=>"<tr><td>"+H(label)+"</td><td>"+H(n)+
+                    " / "+H(d)+"</td><td>"+Rate(rate)+"</td></tr>";
                 return Results.Content("<!doctype html><html lang='fa' dir='rtl'><meta charset='utf-8'><title>پایش Royal</title>"+
                     "<style>body{background:#101a2d;color:#f7f1df;font:16px/1.8 Tahoma;padding:32px}main{max-width:720px;margin:auto}h1,a{color:#e7bf71}td,th{padding:10px;border-bottom:1px solid #576479}</style>"+
                     "<main><a href='/hokmnameh/modirhokm/'>بازگشت</a><h1>پایش آزمایشی Royal</h1><p>وضعیت: "+H(r.AlertState)+
@@ -79,11 +101,19 @@ internal static class RoyalOperationsEndpoints
                     Row("پاداش",r.Backlog.Awards)+Row("تحویل دارایی",r.Backlog.Grants)+Row("اعلان",r.Backlog.Notices)+
                     "</table><p>آخرین چرخه: "+H(r.LastCycle?.At)+" | خطا: "+H(r.LastCycle?.Errors)+" | تعارض: "+H(r.LastCycle?.Conflicts)+
                     "</p><p>اعلان با رجیستری ناموجود: "+r.Backlog.UnpublishedRegistryNotices+"</p><p>آستانهٔ هشدار (ثانیه): "+H(r.WarningAgeSeconds)+
-                    "</p><p>اعلان‌ها در خوراک درون‌برنامه‌ای منتشر می‌شوند؛ ارسال بیرونی یا مشاهده توسط کاربر تضمین نشده است.</p></main></html>","text/html; charset=utf-8");
+                    "</p><p>اعلان‌ها در خوراک درون‌برنامه‌ای منتشر می‌شوند؛ ارسال بیرونی یا مشاهده توسط کاربر تضمین نشده است.</p>"+Metrics()+"</main></html>","text/html; charset=utf-8");
                 string Row(string label,RoyalQueueDepth d)=>"<tr><td>"+H(label)+"</td><td>"+d.Pending+"</td><td>"+H(d.Oldest)+"</td></tr>";
             }catch(NpgsqlException){return Results.StatusCode(503);}
         }).RequireRateLimiting("authenticated-command");
         return true;
+    }
+    private static bool TryWindow(string? start,string? end,out RoyalHealthWindow window)
+    {
+        var today=DateOnly.FromDateTime(DateTime.UtcNow);window=new(today.AddDays(-1),today);
+        if(start==null&&end==null)return true;
+        if(!DateOnly.TryParseExact(start,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var first)||
+            !DateOnly.TryParseExact(end,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var last))return false;
+        window=new(first,last);return window.Valid&&last<=today;
     }
     private static async Task<IResult> Run(HttpContext ctx,AuthService auth,CancellationToken ct,Func<Guid,Task<IResult>> action)
     {
