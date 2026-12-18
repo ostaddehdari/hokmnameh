@@ -59,6 +59,28 @@ internal static class RankedSkillShadowSmoke
             [first with{IndependentReviewReceipt=first.Receipt.ApprovalEvidenceId}])==null&&
             RankedSkillShadowReplay.Run(policy,seeds,[first,second with{IndependentReviewReceipt=first.Receipt.ApprovalEvidenceId}])==null,
             "outcome approval cannot serve as its own or another independent review receipt");
+        foreach(var subject in new[]{first.Receipt.Result.MatchId,first.Receipt.Result.ResultId,
+            second.Receipt.Result.MatchId,second.Receipt.Result.ResultId})
+        {
+            assert(RankedSkillShadowReplay.Run(policy,seeds,
+                [first,second with{IndependentReviewReceipt=subject}])==null,
+                "match or result identity cannot substitute for a distinct independent review receipt");
+            assert(RankedSkillShadowReplay.Run(policy,seeds,
+                [first,second with{Receipt=second.Receipt with{ApprovalEvidenceId=subject}}])==null,
+                "match or result identity cannot substitute for distinct outcome approval");
+        }
+        var sameSubject=first with{Receipt=first.Receipt with{Result=first.Receipt.Result with{ResultId=first.Receipt.Result.MatchId}}};
+        var crossSubject=second with{Receipt=second.Receipt with{Result=second.Receipt.Result with{ResultId=first.Receipt.Result.MatchId}}};
+        assert(RankedSkillShadowReplay.Run(policy,seeds,[sameSubject])==null&&
+            RankedSkillShadowReplay.Run(policy,seeds,[first,crossSubject])==null,
+            "match and result identifiers are separate subjects within and across receipts");
+        var heldWithReviewCollision=second with{IndependentReviewReceipt=first.Receipt.Result.ResultId,ReviewCleared=false};
+        assert(RankedSkillShadowReplay.Run(policy,seeds,[heldWithReviewCollision,first])==null,
+            "supplied held-review identity cannot collide with another subject under reordered input");
+        var invalidWithSubject=second with{Receipt=second.Receipt with{Result=second.Receipt.Result with{WinningTeam=99}}};
+        assert(RankedSkillShadowReplay.Run(policy,seeds,[first with{IndependentReviewReceipt=invalidWithSubject.Receipt.Result.MatchId},invalidWithSubject])==null,
+            "structurally invalid subject cannot masquerade as an independent review");
+        Console.WriteLine("PASS: S07-W01-T02 distinct match, result, approval and independent review identifier roles; synthetic only");
         foreach(bool botFirst in new[]{false,true})
         {
             var unavailable=Match(t.AddMinutes(20),0,approved:botFirst,bot:botFirst);
