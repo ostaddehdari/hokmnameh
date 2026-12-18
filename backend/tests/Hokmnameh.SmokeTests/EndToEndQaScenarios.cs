@@ -24,6 +24,7 @@ internal static class EndToEndQaScenarios
         LocalizedLayout();
         DeviceCapturePolicy();
         InstalledArtifactPolicy();
+        EvidencePairPolicy();
         CandidateBindingPolicy();
         Console.WriteLine("S13-W01 Persian/English HUD layout contract");
     }
@@ -446,6 +447,51 @@ internal static class EndToEndQaScenarios
             Console.WriteLine("PASS: S13-W01-T03 standalone installed artifact digest comparison; opaque local fixture only");
         }
         finally { Directory.Delete(folder,true); } // Only this isolated fixture directory.
+    }
+
+    private static void EvidencePairPolicy()
+    {
+        var folder=Path.Combine(Path.GetTempPath(),"hokm-s13-pair-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            byte[] receipt=System.Text.Encoding.UTF8.GetBytes("synthetic capture");
+            byte[] original=(byte[])receipt.Clone();
+            string expected=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(original)).ToLowerInvariant();
+            string first=QaEvidencePair.Write(folder,"device-a",receipt,hash=>
+            {
+                Check(hash==expected,"sidecar uses exact original receipt hash");
+                receipt[0]=0; // A caller/builder cannot mutate the published bytes.
+                return System.Text.Encoding.UTF8.GetBytes(hash);
+            });
+            var firstReceipt=Path.Combine(first,"hokm-qa-device-a.json");
+            var firstProfile=Path.Combine(first,"hokm-qa-ui-device-a.json");
+            Check(File.ReadAllBytes(firstReceipt).SequenceEqual(original)&&File.ReadAllText(firstProfile)==expected,
+                "first receipt and profile are published together with exact binding");
+            byte[] secondBytes=System.Text.Encoding.UTF8.GetBytes("second synthetic capture");
+            string second=QaEvidencePair.Write(folder,"device-a",secondBytes,hash=>System.Text.Encoding.UTF8.GetBytes(hash));
+            Check(first!=second&&File.ReadAllBytes(firstReceipt).SequenceEqual(original)&&
+                File.ReadAllText(firstProfile)==expected&&File.ReadAllBytes(Path.Combine(second,"hokm-qa-device-a.json")).SequenceEqual(secondBytes),
+                "same alias repeated export never overwrites previous evidence");
+            string root=Path.Combine(folder,"hokm-qa-evidence");
+            foreach(string alias in new[]{"../bad","device-e"})
+            {
+                bool rejected=false;
+                try{QaEvidencePair.Write(folder,alias,original,_=>original);}catch(ArgumentException){rejected=true;}
+                Check(rejected,"invalid alias cannot choose evidence paths");
+            }
+            bool invalid=false;
+            try{QaEvidencePair.Write(folder,"device-a",original,_=>new byte[32769]);}catch(ArgumentException){invalid=true;}
+            Check(invalid&&Directory.GetDirectories(root).Length==2,"oversized sidecar never publishes a partial sample");
+            bool builderFailed=false;
+            try{QaEvidencePair.Write(folder,"device-a",original,_=>throw new IOException("fixture factory failure"));}
+            catch(IOException){builderFailed=true;}
+            Check(builderFailed&&Directory.GetDirectories(root).Length==2,"sidecar generation failure leaves prior pairs intact");
+            foreach(var dir in Directory.GetDirectories(root))
+                Check(!dir.EndsWith(".partial",StringComparison.Ordinal)&&Directory.GetFiles(dir).Length==2,"final export has exactly two files");
+            Console.WriteLine("PASS: S06-W01-T03 S13-W01-T03 immutable paired QA export and exact sidecar hash; local synthetic files only");
+        }
+        finally{Directory.Delete(folder,true);} // Only this isolated fixture directory.
     }
 
     private static void DeviceCapturePolicy()

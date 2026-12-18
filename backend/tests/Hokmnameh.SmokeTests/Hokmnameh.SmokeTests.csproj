@@ -182,6 +182,7 @@
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/AndroidCandidateBinding.cs" Link="Ui/AndroidCandidateBinding.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/QA/QaFrameSampler.cs" Link="Ui/QaFrameSampler.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/QA/QaInstalledArtifact.cs" Link="Ui/QaInstalledArtifact.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/QA/QaEvidencePair.cs" Link="Ui/QaEvidencePair.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/CoachPresentation.cs" Link="Ui/CoachPresentation.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/SponsorView.cs" Link="Ui/SponsorView.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/InlineAdVisualLease.cs" Link="Ui/InlineAdVisualLease.cs" />

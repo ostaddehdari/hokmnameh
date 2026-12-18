@@ -2,7 +2,6 @@
 using System;
 using System.Globalization;
 using System.IO;
-using System.Security.Cryptography;
 using System.Text;
 using UnityEngine.Profiling;
 using System.Threading.Tasks;
@@ -115,7 +114,7 @@ namespace Hokmnameh.Unity
 
         private void StartWindow(int target)
         {
-            if (paused || !Application.isFocused || !IsHex(candidateCommit, 40) || !IsHex(apkSha256, 64))
+            if (activeTarget!=0 || paused || !Application.isFocused || !IsHex(candidateCommit, 40) || !IsHex(apkSha256, 64))
             {
                 status = "The foreground capture requires the 40-character commit and 64-character artifact hashes.";
                 return;
@@ -141,6 +140,10 @@ namespace Hokmnameh.Unity
             activeTarget = target;
             int index=target == 30 ? 0 : 1;
             windows[index] = null;
+            // A reviewer must inspect the current pair rather than silently
+            // carry prior checkboxes into a replacement measurement.
+            Array.Clear(reviewed,0,reviewed.Length);Array.Clear(uiReviewed,0,uiReviewed.Length);
+            physical=false;uiTier=0;
             var observation=ReadUiObservation();
             uiWindows[index]=new UiWindow{targetFps=target,geometryStable=Geometry(observation).Valid,start=observation};
             if (!sampler.Begin(target,Time.realtimeSinceStartupAsDouble))
@@ -286,11 +289,13 @@ namespace Hokmnameh.Unity
             GUI.enabled=started&&activeTarget==0&&artifactCheck==null;
             if(GUILayout.Button("Clear current sample (keep exported files)"))ResetCapture();
             GUI.enabled=true;
+            GUI.enabled=windows[0]!=null&&windows[1]!=null&&activeTarget==0;
             physical = GUILayout.Toggle(physical, "Reviewed on a physical Android device");
             for (int i = 0; i < reviewed.Length; i++) reviewed[i] = GUILayout.Toggle(reviewed[i], Checks[i]);
             GUILayout.Label("S06 UI cohort tier (reviewer classification, not automatic)");
             uiTier=GUILayout.SelectionGrid(uiTier,UiTiers,4);
             for(int i=0;i<uiReviewed.Length;i++)uiReviewed[i]=GUILayout.Toggle(uiReviewed[i],UiChecks[i]);
+            GUI.enabled=true;
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Hide to perform the drill")) show = false;
             GUI.enabled = windows[0] != null && windows[1] != null && activeTarget == 0 && artifactCheck==null && ArtifactReady;
@@ -328,19 +333,18 @@ namespace Hokmnameh.Unity
             try
             {
                 byte[] capture=Encoding.UTF8.GetBytes(JsonUtility.ToJson(evidence,true));
-                File.WriteAllBytes(Path.Combine(Application.persistentDataPath, "hokm-qa-" + evidence.alias + ".json"),capture);
-                string captureHash;
-                using(var hash=SHA256.Create())
-                    captureHash=BitConverter.ToString(hash.ComputeHash(capture)).Replace("-","").ToLowerInvariant();
-                var uiProfile=new UiProfile
+                string folder=QaEvidencePair.Write(Application.persistentDataPath,evidence.alias,capture,captureHash=>
                 {
-                    alias=evidence.alias,candidateCommit=evidence.candidateCommit,apkSha256=evidence.apkSha256,
-                    captureSha256=captureHash,unityVersion=evidence.unityVersion,tier=UiTiers[uiTier],
-                    reportedSystemMemoryMiB=SystemInfo.systemMemorySize,windows=uiWindows,reviewerChecks=uiReviewed
-                };
-                File.WriteAllBytes(Path.Combine(Application.persistentDataPath,"hokm-qa-ui-"+evidence.alias+".json"),
-                    Encoding.UTF8.GetBytes(JsonUtility.ToJson(uiProfile,true)));
-                status = "Local S13 receipt and S06 UI profile exported; independent review still required.";
+                    var uiProfile=new UiProfile
+                    {
+                        alias=evidence.alias,candidateCommit=evidence.candidateCommit,apkSha256=evidence.apkSha256,
+                        captureSha256=captureHash,unityVersion=evidence.unityVersion,tier=UiTiers[uiTier],
+                        reportedSystemMemoryMiB=SystemInfo.systemMemorySize,windows=uiWindows,reviewerChecks=uiReviewed
+                    };
+                    return Encoding.UTF8.GetBytes(JsonUtility.ToJson(uiProfile,true));
+                });
+                status = "Local S13/S06 pair exported in hokm-qa-evidence/"+Path.GetFileName(folder)+
+                    "; independent review still required.";
             }
             catch (IOException)
             {
@@ -349,6 +353,10 @@ namespace Hokmnameh.Unity
             catch (UnauthorizedAccessException)
             {
                 status = "Evidence storage was unavailable.";
+            }
+            catch (ArgumentException)
+            {
+                status = "Evidence pair was invalid or exceeded the local size bound.";
             }
         }
 
