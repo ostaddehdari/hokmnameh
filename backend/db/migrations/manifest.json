@@ -306,6 +306,11 @@
       "version": "061_ranked_completed_reservation",
       "file": "061_ranked_completed_reservation.sql",
       "sha256": "38f58a1d417036538f56d8acf6003aaa7241b30ccee17abc12062f128253937b"
+    },
+    {
+      "version": "062_e04_independent_audit_windows",
+      "file": "062_e04_independent_audit_windows.sql",
+      "sha256": "9bcff0a22aa823f5e05012b3c9549dd351148eae7eb87978a18210a9ea6fe7e1"
     }
   ]
 }
