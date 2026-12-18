@@ -7,7 +7,7 @@ namespace Hokmnameh.Unity
     {
         private readonly MatchStatusFa _decisionCoachFa = new MatchStatusFa("DecisionCoachFa");
         private readonly ClassicCardFace _coachCardFace = new ClassicCardFace();
-        private GUIStyle _coachRank, _coachRedRank;
+        private GUIStyle _coachRank, _coachRedRank, _coachFaValue;
         private int _coachDecision;
 
         private void DrawFinishedDecisionCoach()
@@ -75,7 +75,7 @@ namespace Hokmnameh.Unity
             bool persian = _lobby?.UsesPersian == true;
             if (persian) DrawCoachMove(+1, count);
             else DrawCoachMove(-1, count);
-            GUILayout.Label(Whole(_coachDecision + 1) + " / " + Whole(count), _body, GUILayout.Width(70), GUILayout.Height(42));
+            DrawCoachValue(Whole(_coachDecision + 1) + " / " + Whole(count),70,42);
             if (persian) DrawCoachMove(-1, count);
             else DrawCoachMove(+1, count);
             GUILayout.EndHorizontal();
@@ -169,6 +169,14 @@ namespace Hokmnameh.Unity
 
         private void CoachMetric(string key, string english, string value)
         {
+            // A full interval is more important than putting all metrics in
+            // two narrow columns. Keep both bounds on a dedicated row.
+            if(value.Contains(" – "))
+            {
+                CoachLine(key,english);
+                DrawCoachValue(value,0,34);
+                return;
+            }
             GUILayout.BeginHorizontal();
             bool persian = _lobby?.UsesPersian == true;
             if (persian) DrawCoachValue(value);
@@ -177,8 +185,20 @@ namespace Hokmnameh.Unity
             GUILayout.EndHorizontal();
         }
 
-        private void DrawCoachValue(string value) => GUILayout.Label(value, _body,
-            GUILayout.Width(132), GUILayout.Height(34));
+        private void DrawCoachValue(string value,float width=132,float height=34)
+        {
+            var style=_body;var display=value;
+            if(_lobby?.UsesPersian==true&&CoachPresentation.TryPersianMetric(value,out var logical)&&
+                LegacyPersianFont.TryVisual(logical,out var visual,out var font))
+            {
+                _coachFaValue??=new GUIStyle(_body){richText=false,fontStyle=FontStyle.Normal};
+                _coachFaValue.font=font;style=_coachFaValue;display=visual;
+            }
+            // Invariant English numeric fallback still preserves the value
+            // when the bundled Persian font is unavailable.
+            if(width>0)GUILayout.Label(display,style,GUILayout.Width(width),GUILayout.Height(height));
+            else GUILayout.Label(display,style,GUILayout.ExpandWidth(true),GUILayout.Height(height));
+        }
 
         private static string Whole(int value) => CoachPresentation.Whole(value);
         private static string Points(double value) => CoachPresentation.Points(value);

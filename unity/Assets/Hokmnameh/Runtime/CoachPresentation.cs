@@ -186,6 +186,26 @@ namespace Hokmnameh.Unity
             early/=half; late/=count-half;
             return true;
         }
+        // Only local, already-formatted numeric metrics enter this adapter.
+        // Keep invariant strings for English/fallback and the model untouched.
+        internal static bool TryPersianMetric(string invariant,out string logical)
+        {
+            logical=string.Empty;
+            if(string.IsNullOrEmpty(invariant)||invariant.Length>32)return false;
+            var chars=invariant.ToCharArray();bool digit=false;
+            for(int i=0;i<chars.Length;i++)
+            {
+                char c=chars[i];
+                if(c>='0'&&c<='9'){chars[i]=(char)('\u06f0'+c-'0');digit=true;}
+                else if(c=='.')chars[i]='\u066b';
+                else if(c=='%')chars[i]='\u066a';
+                else if(c!=' '&&c!='/'&&c!='–'&&c!='-')return false;
+            }
+            if(!digit)return false;
+            var candidate=new string(chars);
+            if(!LegacyPersianVisual.TryShape(candidate,out _))return false;
+            logical=candidate;return true;
+        }
         internal static string Whole(int value) => value.ToString(CultureInfo.InvariantCulture);
         internal static string Points(double value) => (100 * value).ToString("0.0", CultureInfo.InvariantCulture);
         internal static string Percent(double value) => Points(value) + "%";

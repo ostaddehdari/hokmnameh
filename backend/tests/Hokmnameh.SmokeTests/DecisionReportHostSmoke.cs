@@ -172,6 +172,17 @@ internal static class DecisionReportHostSmoke
                 status="pending",expiresAt=DateTimeOffset.UtcNow.AddMinutes(5),observed=(int?)null,inspected=(int?)null,summaries=(object?)null},jsonOptions);
             assert(Hokmnameh.Unity.RealtimeEnvelope.TryCoachReportJson(waitingJson),"canonical pending null payload accepted");
             Console.WriteLine("PASS: S11-W03-T02 actual hosted coach wire requires complete nested choices and intervals before defaulting parser");
+            assert(Hokmnameh.Unity.CoachPresentation.TryPersianMetric("12.5% – 100.0%",out var faRange)&&faRange=="۱۲٫۵٪ – ۱۰۰٫۰٪"&&
+                Hokmnameh.Unity.LegacyPersianVisual.TryShape(faRange,out var visualRange)&&visualRange==faRange,
+                "S11 localized numeric interval retains bound order and exact decimal/percent glyphs");
+            assert(Hokmnameh.Unity.CoachPresentation.TryPersianMetric("2 / 8",out var faPager)&&faPager=="۲ / ۸"&&
+                Hokmnameh.Unity.CoachPresentation.TryPersianMetric("0.0",out var faZero)&&faZero=="۰٫۰", "S11 localized pager and genuine zero");
+            assert(!Hokmnameh.Unity.CoachPresentation.TryPersianMetric("NaN",out _)&&
+                !Hokmnameh.Unity.CoachPresentation.TryPersianMetric("1\u202e2",out _)&&
+                !Hokmnameh.Unity.CoachPresentation.TryPersianMetric(" 1",out _)&&
+                !Hokmnameh.Unity.CoachPresentation.TryPersianMetric(new string('1',33),out _),
+                "S11 invalid numeric presentation is not shaped");
+            Console.WriteLine("PASS: S11-W03-T02 localized coach metrics preserve interval order, pager and zero");
             var ui=JsonSerializer.Deserialize<Hokmnameh.Unity.CoachReport>(read.Body,jsonOptions);
             assert(ui is not null&&ui.IsValid(terminalVersion,DateTimeOffset.UtcNow)&&ui.status=="ready"&&ui.summaries.Length>0,
                 "S11-W03-T02 actual hosted coach V3 HTTP maps to exact Unity wire");
