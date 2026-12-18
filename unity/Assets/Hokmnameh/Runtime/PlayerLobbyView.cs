@@ -999,7 +999,7 @@ namespace Hokmnameh.Unity
         }
 
         private Button Card(RectTransform parent, string title, string detail, float x0, float y0, float x1, float y1, Action action,
-            string preferredLogical=null)
+            string preferredLogical=null,bool literal=false)
         {
             var tile = _buildingPersian ? Place(parent, title, 1f - x1, y0, 1f - x0, y1)
                 : Place(parent, title, x0, y0, x1, y1);
@@ -1019,7 +1019,7 @@ namespace Hokmnameh.Unity
             }
 
             if (detail == null)
-                Label(Place(tile, "Action text", .05f, .1f, .95f, .9f), title, Paper, 32, FontStyle.Bold,preferredLogical);
+                Label(Place(tile, "Action text", .05f, .1f, .95f, .9f), title, Paper, 32, FontStyle.Bold,preferredLogical,literal);
             else
             {
                 var accent = _buildingPersian ? Place(tile, "Accent", .77f, .82f, .93f, .85f)
@@ -1031,11 +1031,11 @@ namespace Hokmnameh.Unity
             return button;
         }
 
-        private void Label(RectTransform node, string value, Color tint, int size, FontStyle style = FontStyle.Normal,string preferredLogical=null)
+        private void Label(RectTransform node, string value, Color tint, int size, FontStyle style = FontStyle.Normal,string preferredLogical=null,bool literal=false)
         {
             RectInt crop = default;
             Texture2D atlas = null;
-            if (_buildingPersian)
+            if (LobbyPresentationPolicy.CanUseUiLabelAtlas(_buildingPersian,literal))
             {
                 if (_faRects.TryGetValue(value, out crop)) atlas = _faAtlas;
                 else if (_metricFaRects.TryGetValue(value, out crop)) atlas = _metricFaAtlas;
