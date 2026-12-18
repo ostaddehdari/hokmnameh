@@ -25,6 +25,7 @@ namespace Hokmnameh.Unity
         private Button _luckyFlip, _luckyFlipFa;
         private RectTransform _luckyFrontDetails, _luckyRearDetails, _luckyFrontDetailsFa, _luckyRearDetailsFa;
         private Button _crownEntry, _crownEntryFa, _hallEntry, _hallEntryFa;
+        private Button _archiveEntry,_archiveEntryFa,_showcaseEntry,_showcaseEntryFa;
         private Button _crownBack, _crownBackFa, _hallBack, _hallBackFa, _crownPlay, _crownPlayFa;
         private RectTransform[] _crownPieces, _crownPiecesFa;
         private double _crownPreviewStarted = -1d;
@@ -659,11 +660,14 @@ namespace Hokmnameh.Unity
             Label(Place(pane, "Preview flag", .11f, .807f, .89f, .875f), "STORY PREVIEW", Muted, 21);
 
             crown = Card(pane, "The Broken Crown", "A crown scattered in pieces",
-                .08f, .59f, .92f, .80f, () => OpenLegacyDetail(false));
+                .08f, .65f, .92f, .80f, () => OpenLegacyDetail(false));
             hall = Card(pane, "Hall of Forgotten Kings", "Portraits hide another clue",
-                .08f, .38f, .92f, .58f, () => OpenLegacyDetail(true));
-            var showcase=Card(pane,"Showcase",null,.08f,.28f,.49f,.37f,OpenRoyalShowcase);
-            var secret=Card(pane,"Secret room",null,.51f,.28f,.92f,.37f,OpenRoyalPuzzle);
+                .08f, .49f, .92f, .64f, () => OpenLegacyDetail(true));
+            var showcase=Card(pane,"Showcase",null,.08f,.38f,.49f,.48f,OpenRoyalShowcase);
+            var secret=Card(pane,"Secret room",null,.51f,.38f,.92f,.48f,OpenRoyalPuzzle);
+            var archive=Card(pane,"Season archive",null,.08f,.27f,.92f,.37f,OpenRoyalArchive);
+            if(persian){_archiveEntryFa=archive;_showcaseEntryFa=showcase;}
+            else{_archiveEntry=archive;_showcaseEntry=showcase;}
 #if UNITY_EDITOR
             var rehearsal = RoyalEditorEntry(pane, persian);
 #else
@@ -671,9 +675,9 @@ namespace Hokmnameh.Unity
 #endif
             var back = Card(pane, "Back to dashboard", null, .14f, .04f, .86f, .15f, BackToDashboard);
 #if UNITY_EDITOR
-            LinkVertical(crown, hall, showcase, secret, rehearsal, back);
+            LinkVertical(crown, hall, showcase, secret, archive, rehearsal, back);
 #else
-            LinkVertical(crown, hall, showcase, secret, back);
+            LinkVertical(crown, hall, showcase, secret, archive, back);
 #endif
             return root;
         }
@@ -887,7 +891,7 @@ namespace Hokmnameh.Unity
             RenderProfileStrip(_profileParts,false);
             RenderProfileStrip(_profilePartsFa,true);
             RenderLuckyAccountLines();
-            if(_overlay==LobbyOverlay.RoyalAccount)RenderRoyalAccountPanel();
+            if(_overlay==LobbyOverlay.RoyalAccount&&!_royalAccountArchive)RenderRoyalAccountPanel();
         }
 
         private void RenderLuckyAccountLines()

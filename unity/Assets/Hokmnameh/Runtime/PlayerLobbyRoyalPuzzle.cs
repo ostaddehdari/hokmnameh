@@ -36,7 +36,7 @@ namespace Hokmnameh.Unity
         private void OpenRoyalPuzzle()
         {
             if(_overlay!=LobbyOverlay.Legacy)return;
-            ResetRoyalPuzzle();_royalAccountPuzzle=true;_royalAccountHall=true;_royalAccountShowcase=false;
+            ResetRoyalPuzzle();_royalAccountPuzzle=true;_royalAccountArchive=false;_royalAccountHall=true;_royalAccountShowcase=false;
             SyncRoyalPuzzle(_accountSnapshot);_overlay=LobbyOverlay.RoyalAccount;ShowPage();RenderRoyalAccountPanel();
         }
         internal void ReceiveRoyalHallAttempt(LobbyAccountSample account,RoyalHallSample hall,RoyalHallAttemptSample receipt)

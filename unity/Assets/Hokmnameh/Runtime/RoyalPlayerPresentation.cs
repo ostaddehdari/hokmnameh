@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Globalization;
 
 namespace Hokmnameh.Unity
 {
@@ -160,6 +161,67 @@ namespace Hokmnameh.Unity
         internal string Progress(bool fa)=>LobbyAccountPresentation.DisplayNumber(ownedPieces.Length,fa)+" / "+LobbyAccountPresentation.DisplayNumber(pieces.Length,fa);
         internal bool Owns(int index)=>index>=0&&index<pieces.Length&&ownedPieces.Contains(pieces[index]);
     }
+
+    // Only the own-account's already observed historical season metadata and
+    // progress counts enter this in-memory projection. It cannot issue claims,
+    // change Focus, publish artwork, infer a season from the client clock, or
+    // retain a bearer, puzzle answer or private peer data.
+    internal sealed class RoyalArchiveEntry
+    {
+        internal readonly string CollectionId,Revision,Season,TitleEn,TitleFa,State,Access;
+        internal readonly int Owned,Total;
+        internal RoyalArchiveEntry(RoyalPlayerCollectionSample c)
+        {
+            CollectionId=c.collectionId;Revision=c.revision;Season=c.seasonId;
+            TitleEn=c.titleEn;TitleFa=c.titleFa;State=c.State;Access=c.access;
+            Owned=c.ownedPieces.Length;Total=c.pieces.Length;
+        }
+        internal string Progress(bool fa)=>LobbyAccountPresentation.DisplayNumber(Owned,fa)+" / "+
+            LobbyAccountPresentation.DisplayNumber(Total,fa);
+    }
+
+    internal sealed class RoyalArchiveSample
+    {
+        internal readonly string ObservedAtUtc;
+        internal readonly IReadOnlyList<RoyalArchiveEntry> Entries;
+        internal RoyalArchiveSample(string at,RoyalArchiveEntry[] entries){ObservedAtUtc=at;Entries=Array.AsReadOnly(entries);}
+    }
+
+    internal sealed class RoyalArchiveCache
+    {
+        private Guid _owner;
+        private RoyalArchiveSample _sample;
+        internal void Clear(){_owner=Guid.Empty;_sample=null;}
+
+        // The Launcher separately fences endpoint, authenticated account and
+        // bearer; this additional owner fence is intentionally not persistent.
+        internal void Accept(Guid actor,LobbyAccountSample source)
+        {
+            Clear();
+            if(source?.ValidFor(actor)!=true||source.royal?.Valid()!=true||
+                !DateTimeOffset.TryParse(source.serverTime,CultureInfo.InvariantCulture,DateTimeStyles.None,out var instant)||
+                instant.Offset!=TimeSpan.Zero)return;
+            int present=instant.Year*4+(instant.Month-1)/3+1;
+            var entries=source.royal.collections.Where(c=>c.period=="Seasonal"&&
+                Quarter(c.seasonId,out int period)&&period<present&&c.access!="Open"&&
+                (c.ownedPieces.Length>0||c.completed||c.focused))
+                .OrderByDescending(c=>c.seasonId,StringComparer.Ordinal)
+                .ThenBy(c=>c.collectionId,StringComparer.Ordinal).ThenBy(c=>c.revision,StringComparer.Ordinal)
+                .Select(c=>new RoyalArchiveEntry(c)).ToArray();
+            _owner=actor;_sample=new RoyalArchiveSample(source.serverTime,entries);
+        }
+        internal RoyalArchiveSample Read(Guid actor)=>actor!=Guid.Empty&&actor==_owner?_sample:null;
+        private static bool Quarter(string value,out int ordinal)
+        {
+            ordinal=0;
+            if(value==null||value.Length!=7||value[4]!='-'||value[5]!='Q'||value[6]<'1'||value[6]>'4')return false;
+            int year=0;
+            for(int i=0;i<4;i++){if(value[i]<'0'||value[i]>'9')return false;year=year*10+value[i]-'0';}
+            if(year==0)return false;
+            ordinal=year*4+value[6]-'0';return true;
+        }
+    }
+
 }
 
 
