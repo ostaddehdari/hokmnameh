@@ -487,6 +487,9 @@ namespace Hokmnameh.Unity
             _matchTable.RequireFreshDealBaseline();
             _matchTable.ClearSelection();
             _cancelResumedCutDrag=true;
+#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
+            if(!focused)_arenaEditor.Suspend();
+#endif
         }
 
         private void OnApplicationPause(bool paused)

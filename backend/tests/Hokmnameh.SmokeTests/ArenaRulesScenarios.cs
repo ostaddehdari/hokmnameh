@@ -218,6 +218,25 @@ internal static class ArenaRulesScenarios
         Need(!reducedCue.Highlight(next.Revision,next.LastAction,Start,true,true)&&
             !reducedCue.Highlight(next.Revision,next.LastAction,Start,true,false),"reduced-motion receipt cannot replay on toggle");
         Console.WriteLine("PASS: S14-W02-T02 disabled and reduced-motion public power receipts never replay on re-enable");
+        var identityCue=new ArenaPowerCue();
+        identityCue.Observe(view.Revision,view.LastAction,Start);
+        identityCue.Observe(next.Revision,next.LastAction,Start);
+        var original=next.LastAction!.Value;
+        var wrongActor=new ArenaActionReceipt(original.Kind,(original.Seat+1)%4,-1,original.Revision,false);
+        Need(!identityCue.Highlight(next.Revision,wrongActor,Start,true,false)&&
+            !identityCue.Highlight(next.Revision,next.LastAction,Start,true,false),
+            "mismatched public actor cannot highlight or replay old cue");
+        var missingCue=new ArenaPowerCue();
+        missingCue.Observe(view.Revision,view.LastAction,Start);
+        missingCue.Observe(next.Revision,next.LastAction,Start);
+        missingCue.Observe(next.Revision,null,Start+1);
+        Need(!missingCue.Highlight(next.Revision,next.LastAction,Start+2,true,false),
+            "same revision missing public receipt permanently consumes cue");
+        foreach(bool eligible in new[]{false,true})
+        foreach(bool foreground in new[]{false,true})
+            Need(ArenaPresentationPolicy.CanInteractLocalLesson(eligible,foreground)==(eligible&&foreground),
+                "offline Arena lesson requires eligible foreground before local actions and timed bot tick");
+        Console.WriteLine("PASS: S14-W02-T01/T02/T03 foreground interaction and exact public actor receipt continuity");
         Need(!cue.Highlight(next.Revision,next.LastAction,Start+500,true,false)&&
             !cue.Highlight(next.Revision,next.LastAction,Start+1,true,false),"expired cue cannot replay on clock rollback");
         // Skip over genuine public authority revisions, then observe the next

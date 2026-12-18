@@ -8,6 +8,7 @@ namespace Hokmnameh.Unity
         // staging Android candidates only. No public/production Arena route.
         internal static bool CanOpenLocalLesson(bool editor,bool androidDevelopment,bool diagnostics,bool staging)=>
             editor||(androidDevelopment&&diagnostics&&staging);
+        internal static bool CanInteractLocalLesson(bool eligible,bool foreground)=>eligible&&foreground;
         internal static bool Has(ArenaSeatSnapshot view,ArenaActionKind kind) =>
             view!=null&&view.Phase!=ArenaPhase.Finished&&view.RemainingMs>0&&Array.IndexOf(view.AvailableActions,kind)>=0;
         internal static bool CanConfirm(ArenaSeatSnapshot view,int expectedSeat,int revision,ArenaActionKind kind,int value) =>
@@ -41,30 +42,38 @@ namespace Hokmnameh.Unity
     {
         private int revision=-1;
         private long until, clock=-1;
+        private int actor=-1;
         private ArenaActionKind? active;
-        internal void Reset(){revision=-1;until=0;clock=-1;active=null;}
+        private void Clear(){active=null;until=0;actor=-1;}
+        internal void Reset(){revision=-1;clock=-1;Clear();}
+        private bool SameReceipt(ArenaActionReceipt? action)=>
+            active.HasValue&&action is ArenaActionReceipt receipt&&!receipt.IsTimeout&&
+            receipt.Revision==revision&&receipt.Kind==active.Value&&receipt.Seat==actor;
         internal void Observe(int currentRevision,ArenaActionReceipt? action,long now)
         {
-            if(now<clock||now<0||currentRevision<revision||currentRevision<1){active=null;until=0;return;}
+            if(now<clock||now<0||currentRevision<revision||currentRevision<1){Clear();return;}
             clock=now;
-            if(currentRevision==revision)return;
+            if(currentRevision==revision)
+            {
+                if(!SameReceipt(action)||now>=until)Clear();
+                return;
+            }
             bool contiguous=revision>=1&&(long)currentRevision==(long)revision+1;
-            revision=currentRevision;active=null;until=0;
+            revision=currentRevision;Clear();
             // First view/resume and skipped revisions establish a baseline;
             // a retained public receipt is not a newly observed action.
             if(contiguous&&action is ArenaActionReceipt receipt&&receipt.Revision==currentRevision&&!receipt.IsTimeout&&
-                ArenaPresentationPolicy.IsPower(receipt.Kind)&&now<=long.MaxValue-500)
-            {active=receipt.Kind;until=now+500;}
+                receipt.Seat>=0&&receipt.Seat<4&&ArenaPresentationPolicy.IsPower(receipt.Kind)&&now<=long.MaxValue-500)
+            {active=receipt.Kind;actor=receipt.Seat;until=now+500;}
         }
         internal bool Highlight(int currentRevision,ArenaActionReceipt? action,long now,bool effects,bool reducedMotion)
         {
-            if(now<clock||now<0){active=null;until=0;return false;}
+            if(now<clock||now<0){Clear();return false;}
             clock=now;
             // Once hidden by a preference or expiry, this receipt must not
             // reappear if effects are enabled again on the same revision.
-            if(!effects||reducedMotion||now>=until){active=null;until=0;return false;}
-            return currentRevision==revision&&active.HasValue&&
-                action is ArenaActionReceipt receipt&&!receipt.IsTimeout&&receipt.Revision==revision&&receipt.Kind==active.Value;
+            if(!effects||reducedMotion||now>=until||currentRevision!=revision||!SameReceipt(action)){Clear();return false;}
+            return true;
         }
     }
 }
