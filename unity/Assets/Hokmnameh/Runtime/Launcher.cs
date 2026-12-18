@@ -155,6 +155,7 @@ namespace Hokmnameh.Unity
             _lobby?.BindRoyalFocus(SubmitRoyalFocus,SubmitRoyalClaim);
             _lobby?.BindRoyalShowcase(SubmitRoyalShowcase);
             _lobby?.BindRoyalHall(SubmitRoyalHall);
+            _lobby?.BindSocialPlayer(SubmitSocialPlayer);
         }
         private void OpenLocalTools()
         {

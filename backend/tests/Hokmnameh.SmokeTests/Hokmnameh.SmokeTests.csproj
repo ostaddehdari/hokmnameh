@@ -40,6 +40,7 @@
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/RoyalShowcasePresentation.cs" Link="Ui/RoyalShowcasePresentation.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/SocialLeaderboardPresentation.cs" Link="Ui/SocialLeaderboardPresentation.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/SocialPlayerPresentation.cs" Link="Ui/SocialPlayerPresentation.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/SocialPlayerCommand.cs" Link="Ui/SocialPlayerCommand.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/StarterAvatarId.cs" Link="Ui/StarterAvatarId.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/SafeAreaLayout.cs" Link="Ui/SafeAreaLayout.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/UiDesignSystem.cs" Link="Ui/UiDesignSystem.cs" />
