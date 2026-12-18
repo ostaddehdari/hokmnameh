@@ -22,6 +22,11 @@ void AssertCutError(Action action, string code, int status)
         Assert(e.Code == code && e.StatusCode == status, "typed cut error " + code);
     }
 }
+if (args is [var valkeyMode, var valkeyPort] && valkeyMode is ("--s12-valkey-real" or "--s12-valkey-down" or "--s12-valkey-probe"))
+{
+    await ValkeyRealSmoke.RunAsync(valkeyMode, int.Parse(valkeyPort), Assert);
+    return;
+}
 if (args is ["--s06-design"])
 {
     UiDesignSystemSmoke.Run(Assert);
