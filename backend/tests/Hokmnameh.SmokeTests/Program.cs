@@ -801,6 +801,7 @@ RankedPresentationSmoke.Run(Assert);
 Assert(RankedMm01Scenarios.Run() == 25, "25 synthetic MM-01 scenarios (candidate policies, not live matchmaking)");
 RankedRecoverySmoke.Run(Assert);
 RankedQueuePolicySmoke.Run(Assert);
+RankedSkillShadowSmoke.Run(Assert);
 RankedPolicyRegistrySmoke.Run(Assert);
 await LanHostLossSmoke.RunAsync();
 await E04AcceptanceScenarios.RunLanParityAsync();

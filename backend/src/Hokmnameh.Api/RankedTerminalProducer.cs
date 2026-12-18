@@ -158,6 +158,9 @@ internal sealed class RankedTerminalProducer(string cs,PostgresMatchStore store,
         var actual=result with{Seats=result.Seats.OrderBy(s=>s.AccountId).ToArray()};
         return JsonSerializer.Serialize(expected)==JsonSerializer.Serialize(actual);
     }
+    // Shadow/offline analysis cannot use the legacy fixture bypass.
+    internal static RankedMatchAdjudicated? ReadForShadow(NpgsqlConnection c,NpgsqlTransaction tx,Guid match)
+        =>match==Guid.Empty?null:Read(c,tx,match,out _);
     private static RankedMatchAdjudicated? Read(NpgsqlConnection c,NpgsqlTransaction tx,Guid match,out bool started)
     {
         using var cmd=new NpgsqlCommand("""
