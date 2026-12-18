@@ -161,7 +161,7 @@ namespace Hokmnameh.Unity
             if (authorityFresh)
                 _deal.Observe(view.round, view.yourSeat, view.dealCursor, view.cutIndex, phase,
                     view.trick.Length != 0 || view.lastTrick.Length != 0, offlinePractice, visualNow);
-            else _deal.SuppressMotion();
+            else _deal.RequireFreshBaseline();
             DrawSeats(GUILayoutUtility.GetRect(0f, 245f, GUILayout.ExpandWidth(true)), view, visualNow, persian, back, feltTheme,
                 authorityFresh && !offlinePractice ? sponsor : null, localSponsorAllowed);
             DrawTrumpAndTricks(view, persian);

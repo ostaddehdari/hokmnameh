@@ -281,12 +281,53 @@ internal static class E04AcceptanceScenarios
                 ExpectSame(final[seat], replay.Snapshot(seat));
             }
 
+            foreach(int speed in Enumerable.Range(0,DealAnimationTimeline.SpeedCount))
+            {
+                var jitter=new DealAnimationTimeline();
+                double now=10;
+                jitter.NotePendingCut();
+                // All four seat clocks run the identical pure runtime timeline,
+                // but include missed frames, stale packets and clock rollback.
+                jitter.Observe(initial[seat].round,seat,initial[seat].dealCursor,initial[seat].cutIndex,
+                    (GamePhase)initial[seat].phase,false,false,now,1,speed);
+                var first=jitter.At(now);
+                Need(speed==0?first.Cue==DealMotionCue.None:first.Cue==DealMotionCue.Shuffle,"speed setting uses public cue only");
+                int fps=rates[seat];
+                for(int frame=2;frame<=fps;frame++)
+                {
+                    double step=(frame%7==0?3d:1d)/fps;
+                    now+=step;
+                    jitter.Observe(initial[seat].round,seat,initial[seat].dealCursor,initial[seat].cutIndex,
+                        (GamePhase)initial[seat].phase,false,false,now,frame,speed);
+                    var cue=jitter.At(now);
+                    Need(cue.Progress is >=0 and <=1,"jitter frame bounded");
+                }
+                Need(jitter.At(now-0.01).Cue==DealMotionCue.None,"clock rollback must not replay motion");
+                now+=1d/fps;
+                jitter.Observe(final[seat].round,seat,final[seat].dealCursor,final[seat].cutIndex,
+                    (GamePhase)final[seat].phase,false,false,now,fps+1,speed);
+                Need(jitter.At(now).Cue==DealMotionCue.None,"coherent post-rollback baseline must not replay packets");
+                jitter.Observe(initial[seat].round,seat,initial[seat].dealCursor,initial[seat].cutIndex,
+                    (GamePhase)initial[seat].phase,false,false,now+.01,fps,speed);
+                Need(jitter.At(now+.01).Cue==DealMotionCue.None,"out-of-order frame must not rewind renderer");
+                now+=.02;
+                jitter.Observe(final[seat].round,seat,final[seat].dealCursor,final[seat].cutIndex,
+                    (GamePhase)final[seat].phase,false,false,now,fps+2,speed);
+                Need(jitter.At(now).Cue==DealMotionCue.None,"fresh authority baseline after stale frame");
+                jitter.RequireFreshBaseline();
+                jitter.Observe(final[seat].round,seat,final[seat].dealCursor,final[seat].cutIndex,
+                    (GamePhase)final[seat].phase,false,false,now+.02,fps+3,speed);
+                Need(jitter.At(now+.02).Cue==DealMotionCue.None,"authority loss cannot replay intervening deal steps");
+                ExpectSame(final[seat],replay.Snapshot(seat));
+            }
+
             var resumed = new DealAnimationTimeline();
             resumed.RequireFreshBaseline();
             Observe(resumed, final[seat], 5, 1);
             Need(resumed.At(5).Cue == DealMotionCue.None, "Reconnect uses current baseline without replaying deals");
         }
         Console.WriteLine("E04 presentation timeline checked at synthetic 15/30/60/120 FPS, with and without Skip.");
+        Console.WriteLine("PASS: S12-W04-T04 same four seat replay states, all motion speeds, frame gaps, stale frame, backward clock and authority-loss baselines; synthetic");
     }
 
     private static void Observe(DealAnimationTimeline timeline, GameSnapshot snapshot, double time, int frame) =>
