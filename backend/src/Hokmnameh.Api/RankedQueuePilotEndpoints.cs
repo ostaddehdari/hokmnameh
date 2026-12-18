@@ -23,8 +23,9 @@ internal static class RankedQueuePilotEndpoints
     internal sealed record Ready(Guid? ReceiptId,int? ExpectedRevision,string? Decision);
     internal static bool MapDevelopmentRankedQueue(this RouteGroupBuilder api,WebApplication app)
     {
+        var authority=app.Services.GetService<IRankedQueuePilotAuthority>()??RankedNetworkProbeEndpoints.CreateAdmissionAuthority(app);
         if(!app.Environment.IsDevelopment()||!app.Configuration.GetValue<bool>("Hokm:Ranked:DevelopmentQueueEnabled")||
-            app.Services.GetService<IRankedQueuePilotAuthority>() is not { } authority||
+            authority==null||
             app.Configuration.GetConnectionString("Postgres") is not {Length:>0} database)return false;
         var clock=app.Services.GetService<TimeProvider>()??TimeProvider.System;
         var conn=new NpgsqlConnectionStringBuilder(database){Timeout=4,CommandTimeout=5,MaxPoolSize=12,
