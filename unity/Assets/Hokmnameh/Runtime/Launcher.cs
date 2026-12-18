@@ -151,11 +151,7 @@ namespace Hokmnameh.Unity
             _cardSkins.Load();
             _tableFelt.Load();
             _lobby = PlayerLobbyView.Create(transform, StartOfflinePractice, StartOnlinePractice,
-                StartOnlineGuest, OpenLocalTools
-#if UNITY_EDITOR
-                , OpenRankedRehearsal
-#endif
-                );
+                StartOnlineGuest, OpenLocalTools, OpenRankedLobbyAccount);
         }
         private void OpenLocalTools()
         {
@@ -414,6 +410,29 @@ namespace Hokmnameh.Unity
                 if (_online != session) return;
                 var profile = session.Profile;
                 if (profile != null) session.StartPractice(profile.nickname, profile.avatarId, selected);
+            });
+            SyncLobby();
+        }
+        // Selecting a rank format navigates to authenticated account status.
+        // Never join a queue merely by opening a format preview.
+        private void OpenRankedLobbyAccount(bool duo)
+        {
+            if(_mode!=Mode.Menu)return;
+#if UNITY_EDITOR
+            if(!DevPhoneEndpointGuard.IsLocalDevelopmentUrl(_onlineUrl))
+            {
+                OpenRankedRehearsal(duo);
+                return;
+            }
+#endif
+            _online=new OnlineClient(this,_onlineUrl,_onlineSession);
+            _phoneDemo=_phoneReal=false;
+            _mode=Mode.Online;
+            var session=_online;
+            session.CreateGuest(()=>
+            {
+                if(_online==session&&_mode==Mode.Online&&session.Profile!=null&&!session.RankedPanelOpen)
+                    session.ToggleRankedPlayerStatus();
             });
             SyncLobby();
         }
