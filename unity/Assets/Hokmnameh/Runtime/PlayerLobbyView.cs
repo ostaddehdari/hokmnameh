@@ -55,6 +55,7 @@ namespace Hokmnameh.Unity
             internal RawImage Avatar;
         }
         private ProfileStripParts _profileParts,_profilePartsFa;
+        private Text[] _luckyAccountLines,_luckyAccountLinesFa;
         private static readonly Color32 Ink = Token(UiDesignSystem.Ink);
         private static readonly Color32 Panel = Token(UiDesignSystem.Panel);
         private static readonly Color32 Brass = Token(UiDesignSystem.Brass);
@@ -598,9 +599,12 @@ namespace Hokmnameh.Unity
             var ornament = HokmOrnament.Rosette;
             if (ornament != null) AddRosette(Place(front, "Decorative emblem", .32f, .28f, .68f, .92f), ornament);
             Label(Place(front, "Inspect hint", .06f, .045f, .94f, .25f), "Tap card for details", Paper, 24);
-            Label(Place(rear, "Charge state", .06f, .72f, .94f, .96f), "Charge: unavailable", Paper, 25);
-            Label(Place(rear, "Reward type and expiry", .04f, .48f, .96f, .71f), "Reward: temporary cosmetic (24 h)", Paper, 24);
-            Label(Place(rear, "Chance state", .04f, .25f, .96f, .48f), "Chance: unavailable (no active pool)", Paper, 22);
+            var details=new[]{
+                DynamicAccountText(Place(rear,"Charge state",.06f,.72f,.94f,.96f),25),
+                DynamicAccountText(Place(rear,"Reward kind, item and duration",.04f,.48f,.96f,.71f),24),
+                DynamicAccountText(Place(rear,"Pool capacity, no random draw",.04f,.25f,.96f,.48f),22)};
+            if(persian)_luckyAccountLinesFa=details;else _luckyAccountLines=details;
+            RenderLuckyAccountLines();
             Label(Place(rear, "Return hint", .05f, .04f, .95f, .24f), "Tap to turn back", Muted, 22);
             rear.gameObject.SetActive(false);
             flip.onClick.AddListener(() =>
@@ -614,8 +618,8 @@ namespace Hokmnameh.Unity
             else { _luckyFlip = flip; _luckyFrontDetails = front; _luckyRearDetails = rear; }
             Label(Place(pane, "Eligibility", .09f, .30f, .91f, .38f),
                 "Eligible online matches charge the card", Paper, 25);
-            Label(Place(pane, "Disabled rewards", .09f, .19f, .91f, .29f),
-                "Charge and rewards aren't active", Muted, 24);
+            Label(Place(pane, "Read-only rewards", .09f, .19f, .91f, .29f),
+                "PREVIEW ONLY", Muted, 24);
             back = Card(pane, "Back to dashboard", null, .19f, .04f, .81f, .151f, BackFromLuckyCard);
             LinkVertical(flip, back);
             return root;
@@ -865,6 +869,18 @@ namespace Hokmnameh.Unity
             }
             RenderProfileStrip(_profileParts,false);
             RenderProfileStrip(_profilePartsFa,true);
+            RenderLuckyAccountLines();
+        }
+
+        private void RenderLuckyAccountLines()
+        {
+            for(int lang=0;lang<2;lang++)
+            {
+                var lines=lang==0?_luckyAccountLines:_luckyAccountLinesFa;
+                if(lines==null)continue;
+                var values=LobbyLuckyPresentation.Lines(_accountSnapshot,lang==1);
+                for(int i=0;i<lines.Length;i++)lines[i].text=values[i];
+            }
         }
 
         private Text DynamicAccountText(RectTransform node,int size)

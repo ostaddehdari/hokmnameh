@@ -21,6 +21,14 @@ internal static class LobbyAccountSmoke
         assert(LobbyAccountPresentation.Avatar(sample)==0&&LobbyAccountPresentation.Metrics(sample,false)[1]==unknown,
             "invalid avatar or badge cannot become another profile's default or markup");
         sample.avatarId="avatar-03";sample.leagueId="bronze";
+        sample.lucky=new(){hasCycle=true,charged=2,required=3,hasPool=true,capacity=10,remaining=0,
+            kind="card-back",cosmeticId="fixture-back",closesAt=DateTimeOffset.UtcNow.AddHours(4).ToString("O"),
+            rule="eligible-capacity-no-draw",rewardHours=24};
+        assert(LobbyLuckyPresentation.Lines(sample,true).SequenceEqual(new[]{"Charge: ۲ / ۳","card-back / fixture-back · ۲۴ h","Pool: ۰ / ۱۰ · no draw"}),
+            "lucky exhausted pool is displayed as true zero, not chance or entitlement");
+        sample.lucky.remaining=11;
+        assert(LobbyLuckyPresentation.Lines(sample,false)[0]=="Charge: —","invalid pool fails closed");
+        sample.lucky=null;
         var tracker=new LobbyAccountTracker();int first=tracker.Begin(actor,100);
         assert(tracker.Accept(first,sample,100.2)&&tracker.Current(129.9)==sample&&tracker.Current(130.1)==null,
             "lobby snapshot expires from request time");
