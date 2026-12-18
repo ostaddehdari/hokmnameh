@@ -52,12 +52,18 @@ internal static class DecisionReportHostSmoke
             await cmd.ExecuteNonQueryAsync(ct);return bearer;
         }
         var owner=await Session(accounts[0]);var foreign=await Session(accounts[4]);
+        // The terminal replay fixture intentionally has minimal identities.
+        // Actual gameplay needs real guest registration and progress ledgers.
+        var gameAuth=app.Services.GetRequiredService<AuthService>();
+        var gameGuests=new List<GuestIdentity>();
+        for(int seat=0;seat<4;seat++)gameGuests.Add(await gameAuth.CreateGuestAsync(ct));
+        var gamePlayers=gameGuests.Select(g=>g.AccountId).ToArray();
         var id=Guid.NewGuid();
         var authority=new PostgresMatchStore(cs,auditKey,"free");
-        var room=new GameRoom(id,id.ToString("N")[..8].ToUpperInvariant(),"free",accounts[0],120,ClassicRules.ImmutableId,eventStore:authority);
-        for(int seat=1;seat<4;seat++)room.Join(accounts[seat]);
+        var room=new GameRoom(id,id.ToString("N")[..8].ToUpperInvariant(),"free",gamePlayers[0],120,ClassicRules.ImmutableId,eventStore:authority);
+        for(int seat=1;seat<4;seat++)room.Join(gamePlayers[seat]);
         var jsonOptions=new JsonSerializerOptions(JsonSerializerDefaults.Web){IncludeFields=true};
-        JsonElement State(int seat)=>JsonSerializer.SerializeToElement(room.State(accounts[seat]),jsonOptions);
+        JsonElement State(int seat)=>JsonSerializer.SerializeToElement(room.State(gamePlayers[seat]),jsonOptions);
         long Act()
         {
             var view=State(0).GetProperty("game");
@@ -71,12 +77,12 @@ internal static class DecisionReportHostSmoke
             int actor=view.GetProperty(phase==GamePhase.ChoosingTrump?"hakem":"turn").GetInt32();
             var own=State(actor);var game=own.GetProperty("game");long version=own.GetProperty("stateVersion").GetInt64();
             if(phase==GamePhase.ChoosingTrump)
-                room.ChooseTrump(accounts[actor],new VersionedTrumpRequest(0,Guid.NewGuid(),version));
+                room.ChooseTrump(gamePlayers[actor],new VersionedTrumpRequest(0,Guid.NewGuid(),version));
             else
             {
                 assert(phase==GamePhase.Playing,"independent durable game playing");
                 var legal=ClassicRules.LegalCards(game.GetProperty("hand").EnumerateArray().Select(x=>x.GetInt32()).ToArray(),game.GetProperty("ledSuit").GetInt32());
-                room.Play(accounts[actor],new VersionedPlayRequest(legal[0],Guid.NewGuid(),version));
+                room.Play(gamePlayers[actor],new VersionedPlayRequest(legal[0],Guid.NewGuid(),version));
             }
             long next=State(actor).GetProperty("stateVersion").GetInt64();
             assert(next>version,"game command durably advances monotone cursor");
@@ -103,8 +109,8 @@ internal static class DecisionReportHostSmoke
             }
             assert((await Request(terminal,HttpMethod.Get,null)).Code==401&&
                 (await Request(terminal,HttpMethod.Post,foreign)).Code==404&&
-                (await Request(id,HttpMethod.Post,owner)).Code==404&&
-                (await Request(id,HttpMethod.Get,owner)).Code==404,"actual report endpoints deny anonymous, nonmember, and unfinished game");
+                (await Request(id,HttpMethod.Post,gameGuests[0].AccessToken)).Code==404&&
+                (await Request(id,HttpMethod.Get,gameGuests[0].AccessToken)).Code==404,"actual report endpoints deny anonymous, nonmember, and unfinished game");
             var baseline=new List<double>();var during=new List<double>();
             long cursor=0;
             for(int i=0;i<12;i++)
