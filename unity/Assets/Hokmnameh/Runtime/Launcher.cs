@@ -154,6 +154,7 @@ namespace Hokmnameh.Unity
                 StartOnlineGuest, OpenLocalTools, OpenRankedLobbyAccount);
             _lobby?.BindRoyalFocus(SubmitRoyalFocus,SubmitRoyalClaim);
             _lobby?.BindRoyalShowcase(SubmitRoyalShowcase);
+            _lobby?.BindRoyalHall(SubmitRoyalHall);
         }
         private void OpenLocalTools()
         {
@@ -1544,3 +1545,4 @@ namespace Hokmnameh.Unity
         }
     }
 }
+

@@ -61,7 +61,7 @@ namespace Hokmnameh.Unity
         private void OpenRoyalShowcase()
         {
             if(_overlay!=LobbyOverlay.Legacy)return;
-            _royalAccountShowcase=true;_royalAccountIndex=_royalPiecePage=0;
+            _royalAccountPuzzle=false;_royalAccountShowcase=true;_royalAccountIndex=_royalPiecePage=0;
             _overlay=LobbyOverlay.RoyalAccount;ShowPage();RenderRoyalAccountPanel();
         }
         private RoyalPlayerSample RoyalAccountData=>_accountSnapshot?.royal?.Valid()==true?_accountSnapshot.royal:null;
@@ -69,13 +69,13 @@ namespace Hokmnameh.Unity
             Action<LobbyAccountSample,RoyalPlayerCollectionSample> claim){_submitRoyalFocus=action;_submitRoyalClaim=claim;}
         private void OpenRoyalAccount(bool hall)
         {
-            _royalAccountShowcase=false;_royalAccountHall=hall;_royalAccountIndex=_royalPiecePage=0;
+            _royalAccountPuzzle=false;_royalAccountShowcase=false;_royalAccountHall=hall;_royalAccountIndex=_royalPiecePage=0;
             _overlay=LobbyOverlay.RoyalAccount;ShowPage();RenderRoyalAccountPanel();
         }
         private void BackFromRoyalAccount()
         {
             if(_overlay!=LobbyOverlay.RoyalAccount)return;
-            _overlay=LobbyOverlay.Legacy;ShowPage();
+            ResetRoyalPuzzle();_royalAccountPuzzle=false;_overlay=LobbyOverlay.Legacy;ShowPage();
             Focus(_royalAccountHall?(_persian?_hallEntryFa:_hallEntry):(_persian?_crownEntryFa:_crownEntry));
         }
         private void ClearRoyalAccountPanel()
@@ -105,6 +105,10 @@ namespace Hokmnameh.Unity
                     var button=Card(pane,title,null,left,lower,right,upper,action);
                     RoyalAccountAccessible((RectTransform)button.transform,title,AccessibilityRole.Button,action);
                     return button;
+                }
+                if(_royalAccountPuzzle)
+                {
+                    RenderRoyalPuzzle(pane);return;
                 }
                 if(_royalAccountShowcase)
                 {
@@ -187,3 +191,4 @@ namespace Hokmnameh.Unity
         }
     }
 }
+

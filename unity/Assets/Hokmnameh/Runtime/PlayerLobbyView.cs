@@ -343,7 +343,7 @@ namespace Hokmnameh.Unity
         private void ShowPage()
         {
             EnsureActiveOverlay();
-            if(_overlay!=LobbyOverlay.RoyalAccount)ClearRoyalAccountPanel();
+            if(_overlay!=LobbyOverlay.RoyalAccount){ClearRoyalAccountPanel();ResetRoyalPuzzle();_royalAccountPuzzle=false;}
             if (_overlay != LobbyOverlay.CrownPreview) ResetCrownPreview();
             else DrawCrownPreview();
             _home.gameObject.SetActive(!_persian && !_academyOpen);
@@ -655,7 +655,8 @@ namespace Hokmnameh.Unity
                 .08f, .59f, .92f, .80f, () => OpenLegacyDetail(false));
             hall = Card(pane, "Hall of Forgotten Kings", "Portraits hide another clue",
                 .08f, .38f, .92f, .58f, () => OpenLegacyDetail(true));
-            var showcase=Card(pane,"Showcase",null,.08f,.28f,.92f,.37f,OpenRoyalShowcase);
+            var showcase=Card(pane,"Showcase",null,.08f,.28f,.49f,.37f,OpenRoyalShowcase);
+            var secret=Card(pane,"Secret room",null,.51f,.28f,.92f,.37f,OpenRoyalPuzzle);
 #if UNITY_EDITOR
             var rehearsal = RoyalEditorEntry(pane, persian);
 #else
@@ -663,9 +664,9 @@ namespace Hokmnameh.Unity
 #endif
             var back = Card(pane, "Back to dashboard", null, .14f, .04f, .86f, .15f, BackToDashboard);
 #if UNITY_EDITOR
-            LinkVertical(crown, hall, showcase, rehearsal, back);
+            LinkVertical(crown, hall, showcase, secret, rehearsal, back);
 #else
-            LinkVertical(crown, hall, showcase, back);
+            LinkVertical(crown, hall, showcase, secret, back);
 #endif
             return root;
         }
@@ -868,6 +869,7 @@ namespace Hokmnameh.Unity
 
         internal void SetAccountSnapshot(LobbyAccountSample snapshot)
         {
+            SyncRoyalPuzzle(snapshot);
             _accountSnapshot=snapshot;
             for(int lang=0;lang<2;lang++)
             {
@@ -1073,3 +1075,4 @@ namespace Hokmnameh.Unity
         }
     }
 }
+

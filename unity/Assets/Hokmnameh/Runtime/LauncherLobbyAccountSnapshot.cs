@@ -79,6 +79,28 @@ namespace Hokmnameh.Unity
             void Finished(){if(!Current())return;_lobbySnapshotClient=null;reader.Stop();_lobbySnapshotNext=0;}
             if(!reader.ModifyRoyalShowcase(settings,selected,Finished,Current))Finished();
         }
+        private bool SubmitRoyalHall(LobbyAccountSample sample,RoyalHallSample hall,string[] sequence)
+        {
+            double now=Time.realtimeSinceStartupAsDouble;
+            if(!LobbyVisible||!ReferenceEquals(sample,_lobbySnapshotTracker.Current(now))||sample?.royal?.Valid()!=true||
+                !ReferenceEquals(sample.royal.Hall,hall)||hall?.status!="Available"||!RoyalHallSample.Sequence(sequence)||
+                _lobbySnapshotClient!=null)return false;
+            string endpoint=_lobbySnapshotEndpoint,account=_lobbySnapshotAccount,bearer=_lobbySnapshotBearer;
+            if(!DevPhoneEndpointGuard.IsLocalDevelopmentUrl(endpoint))return false;
+            var reader=new OnlineClient(this,endpoint,_onlineSession);_lobbySnapshotClient=reader;
+            bool Current()=>_lobbySnapshotClient==reader&&LobbyVisible&&_onlineUrl.TrimEnd('/')==endpoint&&
+                _onlineSession.TryRestore(endpoint,out var a,out var b,out _)&&a==account&&b==bearer;
+            if(!Current()){ClearLobbySnapshot();return false;}
+            bool started=reader.SubmitRoyalHall(hall,sequence,receipt=>
+            {
+                if(!Current())return;
+                _lobby?.ReceiveRoyalHallAttempt(sample,hall,receipt);
+                _lobbySnapshotClient=null;reader.Stop();
+                _lobbySnapshotTracker.Reset();_lobbySnapshotNext=0;
+            },Current);
+            if(!started){_lobbySnapshotClient=null;reader.Stop();}
+            return started;
+        }
         private void ShowLobbySnapshot(LobbyAccountSample sample)
         {
             if(ReferenceEquals(_shownLobbySnapshot,sample))return;
@@ -94,3 +116,4 @@ namespace Hokmnameh.Unity
         }
     }
 }
+

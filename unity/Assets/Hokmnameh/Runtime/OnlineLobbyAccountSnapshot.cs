@@ -60,6 +60,27 @@ namespace Hokmnameh.Unity
                 _=>finished(),onFailure:finished,quiet:true,isCurrent:Current));
             return true;
         }
+        [Serializable] private sealed class RoyalHallBody
+        {
+            public string puzzleId,revision;
+            public string[] symbols;
+        }
+        internal bool SubmitRoyalHall(RoyalHallSample hall,string[] symbols,Action<RoyalHallAttemptSample> completed,Func<bool> stillCurrent)
+        {
+            if(_stopped||!DevPhoneEndpointGuard.IsLocalDevelopmentUrl(_baseUrl)||hall?.Valid()!=true||
+                hall.status!="Available"||!RoyalHallSample.Sequence(symbols)||
+                !Guid.TryParse(_accountId,out var actor)||actor==Guid.Empty||string.IsNullOrEmpty(_token))return false;
+            string account=_accountId,bearer=_token;
+            bool Current()=>!_stopped&&_accountId==account&&_token==bearer&&stillCurrent();
+            _runner.StartCoroutine(Request("POST","/api/v1/royal/hall/attempt",JsonUtility.ToJson(new RoyalHallBody{
+                puzzleId=hall.puzzleId,revision=hall.revision,symbols=symbols}),data=>
+                {
+                    RoyalHallAttemptSample reply=null;
+                    try{reply=JsonUtility.FromJson<RoyalHallAttemptSample>(data);}catch(ArgumentException){}
+                    completed(reply?.ValidFor(hall)==true?reply:null);
+                },onFailure:()=>completed(null),quiet:true,isCurrent:Current));
+            return true;
+        }
         // A lobby visit may read a remembered local test session, but never
         // creates/refreshes an account, writes ledger or joins a queue.
         internal bool ReadLobbyAccountSnapshot(Action<LobbyAccountSample> completed,Func<bool> stillCurrent)
@@ -77,3 +98,4 @@ namespace Hokmnameh.Unity
         }
     }
 }
+
