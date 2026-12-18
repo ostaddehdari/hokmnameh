@@ -37,16 +37,35 @@ internal sealed class PostgresRoyalVictoryLedger(string connectionString)
 
     internal RoyalVictoryDecision Record(Guid account,RoyalAdjudicatedMatch match,string participationPolicy,RoyalAwardReviewReceipt? receipt,string policy)
     {
+        using var c=Open();using var tx=c.BeginTransaction();
+        var result=RecordInTransaction(c,tx,account,match,participationPolicy,receipt,policy,false);
+        if(result==RoyalVictoryDecision.Recorded)tx.Commit();
+        return result;
+    }
+
+    internal static bool PolicyPublished(NpgsqlConnection c,NpgsqlTransaction tx,string policy,DateTimeOffset startedAt)
+    {
+        using var cmd=Cmd(c,tx,"SELECT EXISTS(SELECT 1 FROM royal_victory_policies_v1 WHERE revision=@r AND approved_at<=@at)",("r",policy),("at",startedAt));
+        return cmd.ExecuteScalar() is true&&Members(c,tx,policy).Select(x=>x.Id).Order(StringComparer.Ordinal).SequenceEqual(Required.Order(StringComparer.Ordinal));
+    }
+
+    internal static RoyalVictoryDecision RecordInTransaction(NpgsqlConnection c,NpgsqlTransaction tx,Guid account,
+        RoyalAdjudicatedMatch match,string participationPolicy,RoyalAwardReviewReceipt? receipt,string policy,bool coordinated)
+    {
         // NoFocus is returned only after all ranked final-win and participation eligibility checks pass.
         if(RoyalLegacyAwards.Plan(account,match,null,null,[],null).Status!=RoyalAwardStatus.NoFocus||
             RoyalAwardReviewGate.Evaluate(account,match,participationPolicy,receipt)!=RoyalReviewGateStatus.Clear)
             return RoyalVictoryDecision.NotEligible;
-        using var c=Open();using var tx=c.BeginTransaction();
         using(var lockMatch=Cmd(c,tx,"SELECT id FROM recorded_matches WHERE id=@m FOR UPDATE",("m",match.MatchId)))
             if(lockMatch.ExecuteScalar() is not Guid)return RoyalVictoryDecision.Conflict;
         using(var lockAccount=Cmd(c,tx,"SELECT id FROM accounts WHERE id=@a AND status='active' FOR UPDATE",("a",account)))
             if(lockAccount.ExecuteScalar() is not Guid)return RoyalVictoryDecision.Conflict;
-        if(!RoyalAwardLedger.MatchesRecordedRoster(c,tx,match))return RoyalVictoryDecision.Conflict;
+        if(!RoyalAwardLedger.MatchesRecordedRoster(c,tx,match)||!PolicyPublished(c,tx,policy,match.StartedAt))return RoyalVictoryDecision.Conflict;
+        if(!coordinated)
+        {
+            using var settled=Cmd(c,tx,"SELECT EXISTS(SELECT 1 FROM ranked_settlement_batches_v1 WHERE match_id=@m)",("m",match.MatchId));
+            if(settled.ExecuteScalar() is true)return RoyalVictoryDecision.Conflict;
+        }
         using(var prior=Cmd(c,tx,"SELECT result_id,policy_revision FROM royal_victory_records_v1 WHERE match_id=@m AND account_id=@a",("m",match.MatchId),("a",account)))
         {using var row=prior.ExecuteReader();if(row.Read())return row.GetGuid(0)==match.ResultId&&row.GetString(1)==policy?
             RoyalVictoryDecision.Replay:RoyalVictoryDecision.Conflict;}
@@ -75,7 +94,7 @@ internal sealed class PostgresRoyalVictoryLedger(string connectionString)
         using(var add=Cmd(c,tx,"INSERT INTO royal_victory_records_v1(match_id,account_id,result_id,policy_revision) VALUES(@m,@a,@result,@p)",
             ("m",match.MatchId),("a",account),("result",match.ResultId),("p",policy)))
             if(add.ExecuteNonQuery()!=1)return RoyalVictoryDecision.Conflict;
-        tx.Commit();return RoyalVictoryDecision.Recorded;
+        return RoyalVictoryDecision.Recorded;
     }
 
     internal RoyalVictoryView ReadAuthorized(Guid account)

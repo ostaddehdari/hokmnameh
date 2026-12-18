@@ -7,9 +7,9 @@ namespace Hokmnameh.Api;
 internal sealed record RankedSettlementSeatEvidence(Guid AccountId,Guid WalletEvidenceId,RoyalAwardReviewReceipt Review);
 internal sealed record RankedSettlementInput(RoyalAdjudicatedMatch Result,bool? BotEverControlledSeat,
     RankedRatingReceipt Rating,string CoinPolicy,long CoinAmount,long CoinDailyLimit,string RoyalPolicy,
-    IReadOnlyList<RankedSettlementSeatEvidence> Evidence);
+    IReadOnlyList<RankedSettlementSeatEvidence> Evidence,string? VictoryPolicy=null);
 internal enum RankedSettlementStatus { Committed, Replay, Conflict }
-internal sealed record RankedSettlementOutcome(RankedSettlementStatus Status,int WalletPosts=0,int RoyalAwards=0);
+internal sealed record RankedSettlementOutcome(RankedSettlementStatus Status,int WalletPosts=0,int RoyalAwards=0,int RoyalVictories=0);
 
 // Internal transaction adapter for an already authenticated adjudication authority.
 // No DI registration, event ingestion, public mutation or production approval.
@@ -27,7 +27,7 @@ internal sealed class RankedSettlementCoordinator(string connectionString)
             result.StartedAt.Offset!=TimeSpan.Zero||result.AdjudicatedAt.Offset!=TimeSpan.Zero||
             result.StartedAt.Ticks%10!=0||result.AdjudicatedAt.Ticks%10!=0||result.AdjudicatedAt<=result.StartedAt||
             result.WinningTeam is <0 or >1||input.BotEverControlledSeat is null||
-            !Valid(input.CoinPolicy)||!Valid(input.RoyalPolicy)||input.CoinAmount<=0||input.CoinDailyLimit<=0)
+            !Valid(input.CoinPolicy)||!Valid(input.RoyalPolicy)||(input.VictoryPolicy!=null&&!Valid(input.VictoryPolicy))||input.CoinAmount<=0||input.CoinDailyLimit<=0)
             return new(RankedSettlementStatus.Conflict);
         var seats=result.Seats.ToArray();
         var evidence=input.Evidence.ToArray();
@@ -46,9 +46,11 @@ internal sealed class RankedSettlementCoordinator(string connectionString)
             return new(RankedSettlementStatus.Conflict);
         result=result with {Seats=seats.OrderBy(s=>s.AccountId).ToArray()};
         evidence=evidence.OrderBy(e=>e.AccountId).ToArray();
-        var digest=SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {version="ranked-settlement-v1",
-            result,input.BotEverControlledSeat,rating=rows.OrderBy(r=>r.AccountId).ToArray(),
-            input.CoinPolicy,input.CoinAmount,input.CoinDailyLimit,input.RoyalPolicy,evidence}));
+        var digest=input.VictoryPolicy==null?
+            SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {version="ranked-settlement-v1",result,input.BotEverControlledSeat,
+                rating=rows.OrderBy(r=>r.AccountId).ToArray(),input.CoinPolicy,input.CoinAmount,input.CoinDailyLimit,input.RoyalPolicy,evidence})):
+            SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new {version="ranked-settlement-v2",result,input.BotEverControlledSeat,
+                rating=rows.OrderBy(r=>r.AccountId).ToArray(),input.CoinPolicy,input.CoinAmount,input.CoinDailyLimit,input.RoyalPolicy,evidence,input.VictoryPolicy}));
         await using var c=new NpgsqlConnection(connectionString);await c.OpenAsync(ct);
         await using var tx=await c.BeginTransactionAsync(ct);
         try
@@ -60,30 +62,31 @@ internal sealed class RankedSettlementCoordinator(string connectionString)
                 if(await guard.ExecuteScalarAsync(ct) is not Guid)return new(RankedSettlementStatus.Conflict);
             }
             if(!await PostgresMatchSoftCoinBudget.MatchVerified(c,tx,result,ct))return new(RankedSettlementStatus.Conflict);
-            Guid? oldResult=null;byte[]? oldDigest=null;int oldWallet=0,oldRoyal=0;
+            Guid? oldResult=null;byte[]? oldDigest=null;int oldWallet=0,oldRoyal=0,oldVictory=0;string? oldVictoryPolicy=null;
             await using(var prior=new NpgsqlCommand("""
-                SELECT result_id,request_sha256,wallet_posts,royal_awards FROM ranked_settlement_batches_v1 WHERE match_id=@m
+                SELECT result_id,request_sha256,wallet_posts,royal_awards,royal_victories,victory_policy FROM ranked_settlement_batches_v1 WHERE match_id=@m
                 """,c,tx))
             {
                 prior.Parameters.AddWithValue("m",result.MatchId);
                 await using var reader=await prior.ExecuteReaderAsync(ct);
                 if(await reader.ReadAsync(ct))
-                {oldResult=reader.GetGuid(0);oldDigest=reader.GetFieldValue<byte[]>(1);oldWallet=reader.GetInt32(2);oldRoyal=reader.GetInt32(3);}
+                {oldResult=reader.GetGuid(0);oldDigest=reader.GetFieldValue<byte[]>(1);oldWallet=reader.GetInt32(2);oldRoyal=reader.GetInt32(3);oldVictory=reader.GetInt32(4);oldVictoryPolicy=reader.IsDBNull(5)?null:reader.GetString(5);}
             }
             if(oldResult.HasValue)
             {
-                if(oldResult!=result.ResultId||oldDigest==null||!CryptographicOperations.FixedTimeEquals(oldDigest,digest)||
+                if(oldResult!=result.ResultId||oldVictoryPolicy!=input.VictoryPolicy||oldDigest==null||!CryptographicOperations.FixedTimeEquals(oldDigest,digest)||
                     await PostgresRankedRatingStore.ApplyInTransactionAsync(c,tx,input.Rating,ct)!=RankedRatingWriteDecision.AlreadyRecorded||
-                    !await ChildrenAgree(c,tx,result.MatchId,result.ResultId,oldWallet,oldRoyal,ct))
+                    !await ChildrenAgree(c,tx,result.MatchId,result.ResultId,oldWallet,oldRoyal,oldVictory,oldVictoryPolicy,ct))
                     return new(RankedSettlementStatus.Conflict);
-                return new(RankedSettlementStatus.Replay,oldWallet,oldRoyal);
+                return new(RankedSettlementStatus.Replay,oldWallet,oldRoyal,oldVictory);
             }
             // Refuse earlier partial/standalone results. An authorized migration
             // or manual reviewed repair is a separate operation, not a retry.
-            if(!await ChildrenAgree(c,tx,result.MatchId,result.ResultId,0,0,ct)||
+            if(!await ChildrenAgree(c,tx,result.MatchId,result.ResultId,0,0,0,null,ct)||
                 await PostgresRankedRatingStore.ApplyInTransactionAsync(c,tx,input.Rating,ct)!=RankedRatingWriteDecision.InsertWholeBatch)
                 return new(RankedSettlementStatus.Conflict);
-            int wallet=0,royal=0;
+            if(input.VictoryPolicy is { } approved&&!PostgresRoyalVictoryLedger.PolicyPublished(c,tx,approved,result.StartedAt))return new(RankedSettlementStatus.Conflict);
+            int wallet=0,royal=0,victories=0;
             var coin=new LuckyCardMatchEvidence(result,input.BotEverControlledSeat);
             foreach(var e in evidence)
             {
@@ -100,23 +103,34 @@ internal sealed class RankedSettlementCoordinator(string connectionString)
                 if(award.Status==RoyalAwardStatus.Proposed)royal++;
                 else if(award.Status is not(RoyalAwardStatus.NotEligible or RoyalAwardStatus.NoFocus or RoyalAwardStatus.AlreadyComplete))
                     return new(RankedSettlementStatus.Conflict);
-                // AlreadyComplete is deliberately a no-piece outcome: the
-                // separately approved Royal victory policy is not implemented here.
+                // A match that awarded a piece cannot also award a victory to
+                // that account. Bot-substitution and unapproved policy never
+                // generate a victory. Ownership and review are checked under
+                // the same account/match locks as the cross-domain batch.
+                if(input.VictoryPolicy is { } victory&&input.BotEverControlledSeat==false&&
+                    award.Status is RoyalAwardStatus.NoFocus or RoyalAwardStatus.AlreadyComplete)
+                {
+                    var outcome=PostgresRoyalVictoryLedger.RecordInTransaction(c,tx,e.AccountId,result,input.RoyalPolicy,e.Review,victory,true);
+                    if(outcome==RoyalVictoryDecision.Recorded)victories++;
+                    else if(outcome is not(RoyalVictoryDecision.Incomplete or RoyalVictoryDecision.NotEligible))
+                        return new(RankedSettlementStatus.Conflict);
+                }
             }
-            if(!await ChildrenAgree(c,tx,result.MatchId,result.ResultId,wallet,royal,ct))return new(RankedSettlementStatus.Conflict);
+            if(!await ChildrenAgree(c,tx,result.MatchId,result.ResultId,wallet,royal,victories,input.VictoryPolicy,ct))return new(RankedSettlementStatus.Conflict);
             await using(var insert=new NpgsqlCommand("""
-                INSERT INTO ranked_settlement_batches_v1(match_id,result_id,request_sha256,wallet_posts,royal_awards)
-                VALUES(@m,@r,@digest,@wallet,@royal)
+                INSERT INTO ranked_settlement_batches_v1(match_id,result_id,request_sha256,wallet_posts,royal_awards,royal_victories,victory_policy)
+                VALUES(@m,@r,@digest,@wallet,@royal,@victories,@policy)
                 """,c,tx))
             {
                 insert.Parameters.AddWithValue("m",result.MatchId);insert.Parameters.AddWithValue("r",result.ResultId);
                 insert.Parameters.AddWithValue("digest",digest);insert.Parameters.AddWithValue("wallet",wallet);
-                insert.Parameters.AddWithValue("royal",royal);
+                insert.Parameters.AddWithValue("royal",royal);insert.Parameters.AddWithValue("victories",victories);
+                insert.Parameters.Add("policy",NpgsqlTypes.NpgsqlDbType.Text).Value=(object?)input.VictoryPolicy??DBNull.Value;
                 if(await insert.ExecuteNonQueryAsync(ct)!=1)return new(RankedSettlementStatus.Conflict);
             }
             await PostgresRankedIntegrityStore.RecordSettlementAsync(c,tx,result,input.BotEverControlledSeat==false,ct);
             await tx.CommitAsync(ct);
-            return new(RankedSettlementStatus.Committed,wallet,royal);
+            return new(RankedSettlementStatus.Committed,wallet,royal,victories);
         }
         catch(PostgresException e) when(e.SqlState is PostgresErrorCodes.UniqueViolation or PostgresErrorCodes.CheckViolation or
             PostgresErrorCodes.ForeignKeyViolation or PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.SerializationFailure)
@@ -124,7 +138,7 @@ internal sealed class RankedSettlementCoordinator(string connectionString)
     }
 
     private static bool Valid(string? value)=>!string.IsNullOrWhiteSpace(value)&&value.Length<=128;
-    private static async Task<bool> ChildrenAgree(NpgsqlConnection c,NpgsqlTransaction tx,Guid match,Guid result,int wallet,int royal,CancellationToken ct)
+    private static async Task<bool> ChildrenAgree(NpgsqlConnection c,NpgsqlTransaction tx,Guid match,Guid result,int wallet,int royal,int victories,string? policy,CancellationToken ct)
     {
         await using var q=new NpgsqlCommand("""
             SELECT
@@ -137,11 +151,14 @@ internal sealed class RankedSettlementCoordinator(string connectionString)
                 JOIN royal_award_outbox_v1 o ON o.match_id=a.match_id AND o.account_id=a.account_id AND o.kind='piece-awarded'
                 WHERE a.match_id=@m AND a.result_id=@r AND a.collection_id=p.collection_id
                 AND a.collection_revision=p.collection_revision AND a.piece_id=p.piece_id),
-              (SELECT count(*) FROM royal_victory_records_v1 WHERE match_id=@m)
+              (SELECT count(*) FROM royal_victory_records_v1 WHERE match_id=@m),
+              (SELECT count(*) FROM royal_victory_records_v1 v WHERE v.match_id=@m AND v.result_id=@r AND v.policy_revision=@policy
+                  AND NOT EXISTS(SELECT 1 FROM royal_piece_awards_v1 a WHERE a.match_id=v.match_id AND a.account_id=v.account_id))
             """,c,tx);
         q.Parameters.AddWithValue("m",match);q.Parameters.AddWithValue("r",result);q.Parameters.AddWithValue("soft",(short)WalletCurrency.Soft);
+        q.Parameters.Add("policy",NpgsqlTypes.NpgsqlDbType.Text).Value=(object?)policy??DBNull.Value;
         await using var r=await q.ExecuteReaderAsync(ct);
         return await r.ReadAsync(ct)&&r.GetInt64(0)==wallet&&r.GetInt64(1)==wallet&&r.GetInt64(2)==royal&&
-            r.GetInt64(3)==royal&&r.GetInt64(4)==0;
+            r.GetInt64(3)==royal&&r.GetInt64(4)==victories&&r.GetInt64(5)==victories;
     }
 }
