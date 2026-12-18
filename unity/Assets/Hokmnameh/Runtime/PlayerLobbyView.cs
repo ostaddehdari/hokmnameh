@@ -133,6 +133,7 @@ namespace Hokmnameh.Unity
 #if UNITY_EDITOR
             UpdateRoyalRehearsal();
 #endif
+            UpdateRoyalAccountAccessibility();
             RestoreFocusIfMissing();
         }
 
@@ -645,14 +646,16 @@ namespace Hokmnameh.Unity
 
         private RectTransform BuildLegacy(bool persian, out Button crown, out Button hall)
         {
+            LoadRoyalAccountLabels();
             var root = OverlayFrame("Royal Legacy", persian, out var pane);
             Label(Place(pane, "Section", .08f, .88f, .92f, .97f), "Royal Legacy", Brass, 41, FontStyle.Bold);
             Label(Place(pane, "Preview flag", .11f, .807f, .89f, .875f), "STORY PREVIEW", Muted, 21);
 
             crown = Card(pane, "The Broken Crown", "A crown scattered in pieces",
-                .08f, .55f, .92f, .80f, () => OpenLegacyDetail(false));
+                .08f, .59f, .92f, .80f, () => OpenLegacyDetail(false));
             hall = Card(pane, "Hall of Forgotten Kings", "Portraits hide another clue",
-                .08f, .29f, .92f, .54f, () => OpenLegacyDetail(true));
+                .08f, .38f, .92f, .58f, () => OpenLegacyDetail(true));
+            var showcase=Card(pane,"Showcase",null,.08f,.28f,.92f,.37f,OpenRoyalShowcase);
 #if UNITY_EDITOR
             var rehearsal = RoyalEditorEntry(pane, persian);
 #else
@@ -660,9 +663,9 @@ namespace Hokmnameh.Unity
 #endif
             var back = Card(pane, "Back to dashboard", null, .14f, .04f, .86f, .15f, BackToDashboard);
 #if UNITY_EDITOR
-            LinkVertical(crown, hall, rehearsal, back);
+            LinkVertical(crown, hall, showcase, rehearsal, back);
 #else
-            LinkVertical(crown, hall, back);
+            LinkVertical(crown, hall, showcase, back);
 #endif
             return root;
         }
@@ -1017,6 +1020,7 @@ namespace Hokmnameh.Unity
                 else if (_luckyDetailFaRects.TryGetValue(value, out crop)) atlas = _luckyDetailFaAtlas;
                 else if (_rankedFaRects.TryGetValue(value, out crop)) atlas = _rankedFaAtlas;
                 else if (_crownMotionFaRects.TryGetValue(value, out crop)) atlas = _crownMotionFaAtlas;
+                else if (_royalAccountFaRects.TryGetValue(value,out crop)) atlas=_royalAccountFaAtlas;
 #if UNITY_EDITOR
                 else if (_royalFaRects.TryGetValue(value, out crop)) atlas = _royalFaAtlas;
 #endif

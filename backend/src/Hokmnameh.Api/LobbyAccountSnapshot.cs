@@ -17,7 +17,7 @@ internal sealed record LobbyAccountSnapshot(int SchemaVersion,Guid AccountId,Dat
     bool HasDiamonds,long Diamonds,bool HasMissions,int Missions,
     string Nickname,string? AvatarId,long AvatarVersion,int Level,bool HasReputation,int Reputation,long ReputationVersion,LobbyLuckySnapshot Lucky,RoyalPlayerSnapshot? Royal=null);
 
-internal sealed class LobbyAccountSnapshotStore(string cs,bool includeRoyal=false,bool royalClaimEnabled=false)
+internal sealed class LobbyAccountSnapshotStore(string cs,bool includeRoyal=false,bool royalClaimEnabled=false,RoyalProfileShowcaseStore? showcase=null)
 {
     internal async Task<LobbyAccountSnapshot?> ReadAsync(Guid actor,DateTimeOffset now,CancellationToken ct)
     {
@@ -59,7 +59,18 @@ internal sealed class LobbyAccountSnapshotStore(string cs,bool includeRoyal=fals
         if(!includeRoyal)return result;
         // Royal is optional and independently gated; a failed Royal read
         // cannot fabricate zeros or take the existing lobby metrics offline.
-        try{return result with {Royal=new RoyalPlayerSnapshotStore(cs,royalClaimEnabled).Read(actor,now)};}
+        try
+        {
+            var royal=new RoyalPlayerSnapshotStore(cs,royalClaimEnabled).Read(actor,now);
+            if(royal==null)return result;
+            if(showcase!=null)
+            {
+                try{royal=royal with {Showcase=await showcase.ReadOwnAsync(actor,ct)};}
+                catch(NpgsqlException){/* private status unavailable */}
+                catch(InvalidOperationException){/* private status unavailable */}
+            }
+            return result with {Royal=royal};
+        }
         catch(NpgsqlException){return result;}
         catch(InvalidOperationException){return result;}
     }
@@ -73,7 +84,8 @@ internal static class LobbyAccountSnapshotEndpoints
             app.Configuration.GetConnectionString("Postgres") is not {Length:>0} db)return;
         var connection=new NpgsqlConnectionStringBuilder(db){Timeout=4,CommandTimeout=5,MaxPoolSize=8,
             ApplicationName="hokm-lobby-snapshot-development"}.ConnectionString;
-        var store=new LobbyAccountSnapshotStore(connection,app.Configuration.GetValue<bool>("Hokm:Royal:DevelopmentFocusEnabled"),RoyalPlayerEndpoints.ClaimEnabled(app));
+        var store=new LobbyAccountSnapshotStore(connection,app.Configuration.GetValue<bool>("Hokm:Royal:DevelopmentFocusEnabled"),RoyalPlayerEndpoints.ClaimEnabled(app),
+            app.Configuration.GetValue<bool>("Hokm:Royal:DevelopmentShowcaseEnabled")?app.Services.GetService<RoyalProfileShowcaseStore>():null);
         var clock=app.Services.GetService<TimeProvider>()??TimeProvider.System;
         api.MapGet("/api/v1/lobby/me",async (HttpContext http,AuthService auth,CancellationToken ct)=>
         {
