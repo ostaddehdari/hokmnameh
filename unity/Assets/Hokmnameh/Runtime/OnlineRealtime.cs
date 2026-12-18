@@ -283,6 +283,43 @@ namespace Hokmnameh.Unity
         internal static bool TryCoachReportJson(string text)=>
             ExactWireObject(text,CoachFields,40960)||ExactWireObject(text,CoachWaitingFields,40960);
 
+        private static readonly Dictionary<string,char> SocialRelationshipFields=new Dictionary<string,char>(StringComparer.Ordinal)
+        {["publicProfileId"]='s',["version"]='i',["connection"]='s',["blockedByMe"]='b'};
+        private static readonly Dictionary<string,char> SocialClubFields=new Dictionary<string,char>(StringComparer.Ordinal)
+        {["clubId"]='s',["name"]='s',["version"]='i',["role"]='s',["invitationId"]='n',["invitationExpiresBefore"]='n'};
+        private static readonly Dictionary<string,char> SocialClubDetailFields=new Dictionary<string,char>(SocialClubFields,StringComparer.Ordinal)
+        {["members"]='M',["invitations"]='J'};
+        private static readonly Dictionary<string,char> SocialMemberFields=new Dictionary<string,char>(StringComparer.Ordinal)
+        {["publicProfileId"]='s',["role"]='s'};
+        private static readonly Dictionary<string,char> SocialInviteFields=new Dictionary<string,char>(StringComparer.Ordinal)
+        {["publicProfileId"]='s',["invitationId"]='s',["expiresBefore"]='s'};
+        private static readonly Dictionary<string,char> SocialRankingFields=new Dictionary<string,char>(StringComparer.Ordinal)
+        {["schemaVersion"]='i',["seasonId"]='s',["scope"]='s',["metric"]='s',["total"]='i',
+            ["validForMs"]='i',["truncated"]='b',["rows"]='B'};
+        private static readonly Dictionary<string,char> SocialRankingRowFields=new Dictionary<string,char>(StringComparer.Ordinal)
+        {["rank"]='i',["publicProfileId"]='s',["nickname"]='s',["avatarId"]='s',["cups"]='i',["played"]='i',
+            ["wins"]='i',["hasMetrics"]='b',["hasWinPercent"]='b',["displayWinPercent"]='d',["winPercent"]='N'};
+        private static readonly Dictionary<string,char> SocialConsentFields=new Dictionary<string,char>(StringComparer.Ordinal)
+        {["known"]='b',["enabled"]='b'};
+        internal static bool TrySocialProjectionJson(string text,SocialPlayerPage page)
+        {
+            const int max=250000;
+            if(string.IsNullOrEmpty(text)||text.Length>max)return false;
+            switch(page)
+            {
+                case SocialPlayerPage.Relationship:return ExactWireObject(text,SocialRelationshipFields,max);
+                case SocialPlayerPage.Club:return ExactWireObject(text,SocialClubDetailFields,max);
+                case SocialPlayerPage.ClubConsent:return ExactWireObject(text,SocialConsentFields,max);
+                case SocialPlayerPage.Rankings:return ExactWireObject(text,SocialRankingFields,max);
+                case SocialPlayerPage.Friends:
+                case SocialPlayerPage.Clubs:
+                    int i=0;White(text,ref i);
+                    if(!ObjectArray(text,ref i,page==SocialPlayerPage.Friends?SocialRelationshipFields:SocialClubFields,25,1))return false;
+                    White(text,ref i);return i==text.Length;
+                default:return false;
+            }
+        }
+
         private static readonly Dictionary<string,char> LanPacketFields = new Dictionary<string,char>(StringComparer.Ordinal)
         { ["type"]='s',["seat"]='i',["card"]='i',["suit"]='i',["cutIndex"]='i',["cutSeat"]='i',
             ["round"]='i',["commitment"]='s',["version"]='i',["replacementMask"]='i',["state"]='s',["message"]='s' };
@@ -340,6 +377,10 @@ namespace Hokmnameh.Unity
             if(type=='E')return RequiredObject(text,ref i,CoachEstimateFields,depth,true);
             if(type=='Q')return RequiredObject(text,ref i,CoachQualityFields,depth,true,CoachQualityOptional);
             if(type=='C')return RequiredObject(text,ref i,CoachChoiceFields,depth,true);
+            if(type=='M')return ObjectArray(text,ref i,SocialMemberFields,100,depth);
+            if(type=='J')return ObjectArray(text,ref i,SocialInviteFields,100,depth);
+            if(type=='B')return ObjectArray(text,ref i,SocialRankingRowFields,100,depth);
+            if(type=='N')return first=='n'?Literal(text,ref i,"null"):Number(text,ref i);
             return false;
         }
 
