@@ -8,7 +8,8 @@ internal static class PresentationAssetSmoke
     private sealed class Handle:IDisposable
     {
         public int Releases;
-        public void Dispose()=>Releases++;
+        public Action? OnRelease;
+        public void Dispose(){Releases++;OnRelease?.Invoke();}
     }
     internal static void Run(Action<bool,string> assert)
     {
@@ -21,7 +22,16 @@ internal static class PresentationAssetSmoke
             "new screen cancels old resource and ignores obsolete completion");
         assert(lease.Attach(current,live)&&!lease.Attach(current,live)&&live.Releases==0,"one owner per handle");
         var duplicate=new Handle();
-        assert(!lease.Attach(current,duplicate)&&duplicate.Releases==1,"unexpected second handle released");
+        assert(!lease.Attach(current,duplicate)&&!lease.Attach(current,duplicate)&&duplicate.Releases==1,
+            "unexpected second handle released exactly once across duplicate rejection");
+        var other=new LocalScreenAssetLease<string>(new[]{key});
+        var otherTicket=other.Begin(key);
+        assert(!other.Attach(otherTicket,live)&&live.Releases==0,"another lease cannot dispose a transferred handle");
+        assert(!other.Attach(otherTicket,duplicate)&&duplicate.Releases==1,"rejected handle is not reissued on a new lease");
+        var wrong=new Handle();
+        assert(!other.Attach(current,wrong)&&!other.Attach(current,wrong)&&wrong.Releases==1,
+            "a newly transferred but foreign-ticket handle is released once");
+        other.Close();
         int publishes=0;
         assert(lease.Complete(current,"asset",_=>publishes++)&&!lease.Complete(current,"again",_=>publishes++)&&publishes==1,
             "only one current completion is published");
@@ -34,6 +44,16 @@ internal static class PresentationAssetSmoke
         assert(!lease.Complete(failure,null!,_=>publishes++)&&failed.Releases==1,"failed local load releases");
         var reentrant=lease.Begin(key);var reentrantHandle=new Handle();lease.Attach(reentrant,reentrantHandle);
         assert(lease.Complete(reentrant,"asset",_=>lease.Close())&&reentrantHandle.Releases==1,"publish can close without double release");
+        var previous=lease.Begin(key);
+        var nestedHandle=new Handle();
+        LocalScreenAssetLease<string>.Ticket? nested=null;
+        var navigating=new Handle{OnRelease=()=>{nested=lease.Begin(key);lease.Attach(nested,nestedHandle);}};
+        lease.Attach(previous,navigating);
+        assert(lease.Begin(key)==null&&navigating.Releases==1&&nested!=null&&
+            lease.Complete(nested,"newest",_=>publishes++),"reentrant disposal navigation wins without losing its handle");
+        lease.Close();
+        assert(nestedHandle.Releases==1&&!lease.Attach(previous,nestedHandle)&&nestedHandle.Releases==1,
+            "reentrant winner still releases once; old ticket cannot reacquire it");
         var error=lease.Begin(key);var errorHandle=new Handle();lease.Attach(error,errorHandle);
         bool threw=false;
         try{lease.Complete(error,"asset",_=>throw new InvalidOperationException());}catch(InvalidOperationException){threw=true;}
@@ -80,6 +100,18 @@ internal static class PresentationAssetSmoke
         {
             assert(LegacyPersianVisual.TryShape(value,out var visual)&&visual.All(Has),"font covers sample visual glyphs");
         }
-        Console.WriteLine("PASS: S06 exact bundled font checksum and Unicode cmap for Persian visual fixtures (not Unity rendering)");
+        // Exercise every supported letter in isolated and connected positions,
+        // including both contextual lam-alef forms and the complete LTR alphabet.
+        const string letters="ءآأؤإابتثجحخدذرزژسشصضطظعغفقكلمنهويىةپچگکیە";
+        foreach(char letter in letters)
+        foreach(string value in new[]{letter.ToString(),"ب"+letter,letter+"ب","ب"+letter+"ب"})
+            assert(LegacyPersianVisual.TryShape(value,out var shaped)&&shaped.All(Has),
+                "font covers all supported contextual letter forms");
+        foreach(char alef in "آأإا")
+        foreach(string value in new[]{"ل"+alef,"بل"+alef})
+            assert(LegacyPersianVisual.TryShape(value,out var ligature)&&ligature.All(Has),"font covers contextual lam-alef");
+        assert("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩-_./:·—–✓…٪٫٬% ".All(Has),
+            "font covers complete bounded LTR grammar");
+        Console.WriteLine("PASS: S06 exact bundled font checksum and contextual Unicode cmap coverage (not Unity rendering)");
     }
 }

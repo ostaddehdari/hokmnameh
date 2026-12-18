@@ -20,3 +20,7 @@ all bundle dependencies are local, disable remote catalog updates, transfer
 one handle to LocalScreenAssetLease, and release on screen hide/exit.
 No art IDs/bundles are activated by this change; no remote transport is
 implemented. Local lease tests do not establish Addressables or device PASS.
+
+## Follow-up ownership and glyph fence
+
+A provider acquisition must transfer a distinct one-shot handle object, never reuse the same `IDisposable` instance. Repeated delivery (including rejected second/foreign tickets or across screens) is ignored rather than disposing the same object twice. A weak-key transfer fence does not retain abandoned assets. Navigation triggered synchronously during old-handle disposal wins over the outer request; that outer `Begin` returns no current ticket. The portable fixtures cover these cases, every supported contextual letter and lam-alef form, and the complete bounded LTR glyph vocabulary. Actual Unity import and Addressables adapter acceptance remain open.
