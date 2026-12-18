@@ -117,8 +117,11 @@ namespace Hokmnameh.Unity
             foreach (var played in view.lastTrick)
             {
                 if (played == null || played.seat < 0 || played.seat > 3 ||
-                    played.card < 0 || played.card > 51 || (seats & (1 << played.seat)) != 0 ||
-                    (seen & (1UL << played.card)) != 0) return false;
+                    played.card < 0 || played.card > 51 ||
+                    played.seat != (view.lastTrick[0].seat + offset++) % 4 ||
+                    (seats & (1 << played.seat)) != 0 || (seen & (1UL << played.card)) != 0) return false;
+                if (HokmGame.SuitOf(played.card) != HokmGame.SuitOf(view.lastTrick[0].card) &&
+                    (view.observedVoidSuits[played.seat] & (1 << HokmGame.SuitOf(view.lastTrick[0].card))) == 0) return false;
                 seats |= 1 << played.seat;
                 seen |= 1UL << played.card;
             }
