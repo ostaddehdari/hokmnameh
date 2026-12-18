@@ -111,6 +111,7 @@
     <Compile Include="../../src/Hokmnameh.Api/RankedReadyCheck.cs" Link="Api/RankedReadyCheck.cs" />
     <Compile Include="../../src/Hokmnameh.Api/PostgresRankedReadyStore.cs" Link="Api/PostgresRankedReadyStore.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedSkillQuality.cs" Link="Api/RankedSkillQuality.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedSkillShadowReplay.cs" Link="Api/RankedSkillShadowReplay.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedSessionAllocator.cs" Link="Api/RankedSessionAllocator.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedSessionStarter.cs" Link="Api/RankedSessionStarter.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedTerminalProducer.cs" Link="Api/RankedTerminalProducer.cs" />

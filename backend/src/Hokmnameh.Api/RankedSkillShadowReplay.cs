@@ -1,0 +1,89 @@
+namespace Hokmnameh.Api;
+
+// Versioned candidate parameters, deliberately no defaults and no active policy
+// pointer. This is an offline shadow model, not a production MMR writer.
+internal sealed record RankedSkillShadowPolicy(string Version,double PerformanceScale,double UncertaintyMultiplier,
+    double LearningStep,double UncertaintyRetention,double MinimumUncertainty,double UnexpectedWinnerMaximum)
+{
+    internal bool Valid()=>!string.IsNullOrWhiteSpace(Version)&&Version.Length<=64&&
+        double.IsFinite(PerformanceScale)&&PerformanceScale>=.001&&PerformanceScale<=1_000_000&&
+        double.IsFinite(UncertaintyMultiplier)&&UncertaintyMultiplier>0&&UncertaintyMultiplier<=10&&
+        double.IsFinite(LearningStep)&&LearningStep>0&&LearningStep<=100_000&&
+        double.IsFinite(UncertaintyRetention)&&UncertaintyRetention>0&&UncertaintyRetention<=1&&
+        double.IsFinite(MinimumUncertainty)&&MinimumUncertainty>0&&MinimumUncertainty<=1_000_000&&
+        double.IsFinite(UnexpectedWinnerMaximum)&&UnexpectedWinnerMaximum>0&&UnexpectedWinnerMaximum<.5;
+}
+internal sealed record RankedSkillShadowSeed(Guid Account,RankedSkill Skill,DateTimeOffset AsOf);
+internal sealed record RankedSkillShadowObservation(RankedMatchAdjudicated Receipt,Guid? IndependentReviewReceipt,bool ReviewCleared);
+internal enum RankedSkillShadowDisposition { Applied, ExcludedParticipation, HeldReview, InvalidInput, MissingOrOverlappingSeed }
+internal sealed record RankedSkillShadowChange(Guid Account,RankedSkill Before,RankedSkill After);
+internal sealed record RankedSkillShadowMatch(Guid Match,Guid Result,RankedSkillShadowDisposition Disposition,
+    double? PredictedTeam0,bool? UnexpectedWinner,IReadOnlyList<RankedSkillShadowChange> Changes);
+internal sealed record RankedSkillShadowReport(string Policy,IReadOnlyList<RankedSkillShadowMatch> Matches,
+    int Observed,int Applied,int Held,int Excluded,double? BrierScore,
+    IReadOnlyDictionary<Guid,RankedSkill> Final);
+
+// Only server-side audit-bound ranked adjudications and separately supplied
+// reviewed scope may enter this replay. No player JSON, cups, wallet, VIP,
+// cosmetic ownership, device fingerprint, paid features or automatic sanctions.
+internal static class RankedSkillShadowReplay
+{
+    internal const int MaximumSamples=4096;
+    internal static RankedSkillShadowReport? Run(RankedSkillShadowPolicy policy,IReadOnlyList<RankedSkillShadowSeed> seeds,
+        IReadOnlyList<RankedSkillShadowObservation> observations)
+    {
+        if(policy?.Valid()!=true||seeds==null||observations==null||seeds.Count>MaximumSamples*4||observations.Count>MaximumSamples)return null;
+        var current=new Dictionary<Guid,(RankedSkill Skill,DateTimeOffset AsOf)>();
+        foreach(var seed in seeds)
+            if(seed==null||seed.Account==Guid.Empty||!RankedSkillQuality.Valid(seed.Skill)||
+                seed.Skill.Uncertainty<policy.MinimumUncertainty||seed.AsOf==default||seed.AsOf.Offset!=TimeSpan.Zero||
+                !current.TryAdd(seed.Account,(seed.Skill,seed.AsOf)))return null;
+        var matches=new HashSet<Guid>();var results=new HashSet<Guid>();var approvals=new HashSet<Guid>();var reviews=new HashSet<Guid>();
+        foreach(var obs in observations)
+        {
+            if(obs?.Receipt?.Result is not { } r||r.MatchId==Guid.Empty||r.ResultId==Guid.Empty||!matches.Add(r.MatchId)||
+                !results.Add(r.ResultId)||obs.Receipt.ApprovalEvidenceId==Guid.Empty||!approvals.Add(obs.Receipt.ApprovalEvidenceId)||
+                (obs.IndependentReviewReceipt is { } review&&(review==Guid.Empty||!reviews.Add(review)))||
+                obs.ReviewCleared&&!obs.IndependentReviewReceipt.HasValue)return null;
+        }
+        var model=new RankedSkillQuality(policy.Version,policy.PerformanceScale,policy.UncertaintyMultiplier);
+        var rows=new List<RankedSkillShadowMatch>();int held=0,excluded=0,applied=0;double squared=0;
+        foreach(var obs in observations.OrderBy(x=>x.Receipt.Result.StartedAt).ThenBy(x=>x.Receipt.Result.MatchId))
+        {
+            var receipt=obs.Receipt;var r=receipt.Result;
+            RankedSkillShadowMatch No(RankedSkillShadowDisposition state)=>new(r.MatchId,r.ResultId,state,null,null,[]);
+            if(r.Mode!=RoyalMatchMode.Ranked||r.Status!=RoyalAdjudicationStatus.Final||
+                r.StartedAt==default||r.StartedAt.Offset!=TimeSpan.Zero||r.AdjudicatedAt.Offset!=TimeSpan.Zero||
+                r.AdjudicatedAt<=r.StartedAt||r.WinningTeam is not (0 or 1)||r.Seats==null||r.Seats.Count!=4||
+                receipt.AuditSequence<=0||receipt.AuditChecksum is not {Length:64} checksum||!checksum.All(Uri.IsHexDigit)||
+                string.IsNullOrWhiteSpace(receipt.ParticipationPolicy)||receipt.ParticipationPolicy.Length>128||
+                r.Seats.Any(s=>s==null||s.AccountId==Guid.Empty||s.Team is not (0 or 1))||
+                r.Seats.Select(s=>s.AccountId).Distinct().Count()!=4||r.Seats.Count(s=>s.Team==0)!=2)
+            {rows.Add(No(RankedSkillShadowDisposition.InvalidInput));excluded++;continue;}
+            if(receipt.BotEverControlledSeat||r.Seats.Any(s=>!s.OriginalHuman||!s.ParticipationApproved||s.DeliberateLeave))
+            {rows.Add(No(RankedSkillShadowDisposition.ExcludedParticipation));excluded++;continue;}
+            if(!obs.ReviewCleared){rows.Add(No(RankedSkillShadowDisposition.HeldReview));held++;continue;}
+            var seats=r.Seats.OrderBy(s=>s.Team).ThenBy(s=>s.AccountId).ToArray();
+            if(seats.Any(s=>!current.TryGetValue(s.AccountId,out var before)||before.AsOf>r.StartedAt))
+            {rows.Add(No(RankedSkillShadowDisposition.MissingOrOverlappingSeed));excluded++;continue;}
+            var skills=seats.Select(s=>current[s.AccountId].Skill).ToArray();
+            var estimate=model.Estimate(skills[0],skills[1],skills[2],skills[3]);
+            if(estimate is not { } e){rows.Add(No(RankedSkillShadowDisposition.InvalidInput));excluded++;continue;}
+            var outcome=r.WinningTeam==0?1d:0d;
+            var delta=policy.LearningStep*(outcome-e.Team0Win);
+            var changes=seats.Select((s,i)=>new RankedSkillShadowChange(s.AccountId,skills[i],new(
+                skills[i].Mean+(s.Team==0?delta:-delta),Math.Max(policy.MinimumUncertainty,skills[i].Uncertainty*policy.UncertaintyRetention)))).ToArray();
+            if(changes.Any(x=>!RankedSkillQuality.Valid(x.After)))
+            {rows.Add(No(RankedSkillShadowDisposition.InvalidInput));excluded++;continue;}
+            foreach(var ch in changes)current[ch.Account]=(ch.After,r.AdjudicatedAt);
+            squared+=(outcome-e.Team0Win)*(outcome-e.Team0Win);applied++;
+            // A high confidence unexpected outcome is only a review observation;
+            // it is NOT proof of smurfing/collusion and does not punish anyone.
+            bool surprise=(r.WinningTeam==0?e.UpperBound:1-e.LowerBound)<=policy.UnexpectedWinnerMaximum;
+            rows.Add(new(r.MatchId,r.ResultId,RankedSkillShadowDisposition.Applied,e.Team0Win,surprise,Array.AsReadOnly(changes)));
+        }
+        return new(policy.Version,rows.AsReadOnly(),observations.Count,applied,held,excluded,
+            applied==0?null:squared/applied,new System.Collections.ObjectModel.ReadOnlyDictionary<Guid,RankedSkill>(
+                current.ToDictionary(x=>x.Key,x=>x.Value.Skill)));
+    }
+}

@@ -233,6 +233,19 @@ internal static class RankedStartPostgresSmoke
         finalAuthority.Clear=false;
         assert((await producer.FinalizeAsync(started.MatchId))?.Result.ResultId==final.Result.ResultId,
             "durable terminal replay uses prior exact result without reapproval");
+        // Read the real stored, audit-bound terminal receipt. It contains bot
+        // takeover; shadow MMR must exclude it rather than use its cup result.
+        await using(var shadowTx=await db.BeginTransactionAsync())
+        {
+            var shadowReceipt=RankedTerminalProducer.ReadForShadow(db,shadowTx,started.MatchId);
+            var shadow=RankedSkillShadowReplay.Run(new("synthetic-terminal-shadow",100,1,20,.9,1,.1),
+                final.Result.Seats.Select(s=>new RankedSkillShadowSeed(s.AccountId,new(0,10),final.Result.StartedAt)).ToArray(),
+                [new(shadowReceipt!,Guid.NewGuid(),true)]);
+            assert(shadowReceipt?.Result.ResultId==final.Result.ResultId&&shadow is {Applied:0,Excluded:1,BrierScore:null},
+                "S07-W01-T02 actual persisted terminal bot takeover excluded from independent shadow MMR");
+            assert(RankedTerminalProducer.ReadForShadow(db,shadowTx,Guid.NewGuid())==null,"no legacy or missing terminal receipt accepted");
+            await shadowTx.RollbackAsync();
+        }
         var season=RankedSeasonPolicy.WindowContaining(final.Result.StartedAt);
         async Task<object?> Scalar(string sql,params (string Name,object Value)[] args)
         {await using var q=new NpgsqlCommand(sql,db);foreach(var a in args)q.Parameters.AddWithValue(a.Name,a.Value);return await q.ExecuteScalarAsync();}
