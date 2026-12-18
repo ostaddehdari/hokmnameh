@@ -12,6 +12,7 @@ namespace Hokmnameh.Unity
         private long _sponsorIdentity = -1;
         private double _sponsorNextAttempt;
         private bool _sponsorReadPending, _sponsorReadFinal;
+        private readonly RoomProjectionFence _sponsorFence = new RoomProjectionFence();
         private SponsoredSkinCatalog _sponsorCatalog;
         private SponsoredSkinPresentation _sponsorPresentation;
 
@@ -27,6 +28,7 @@ namespace Hokmnameh.Unity
             var identity = _hudRefresh.CaptureIdentity();
             if (_sponsorRoomGeneration != _roomGeneration || _sponsorIdentity != identity || _sponsorCatalog != catalog)
             {
+                _sponsorFence.Invalidate();
                 _sponsorRoomGeneration = _roomGeneration;
                 _sponsorIdentity = identity;
                 _sponsorCatalog = catalog;
@@ -40,9 +42,20 @@ namespace Hokmnameh.Unity
             {
                 _sponsorReadPending = true;
                 _sponsorAttempts++;
-                _runner.StartCoroutine(ReadSponsorPresentation(match, _roomGeneration, identity, catalog));
+                _runner.StartCoroutine(ReadSponsorPresentation(match, _roomGeneration, identity, catalog, _sponsorFence.Generation));
             }
             return _sponsorPresentation;
+        }
+
+        private void InvalidateSponsorAuthority()
+        {
+            if (!_sponsorReadPending && !_sponsorReadFinal && _sponsorPresentation == null && _sponsorAttempts == 0) return;
+            _sponsorFence.Invalidate();
+            _sponsorReadPending = _sponsorReadFinal = false;
+            _sponsorPresentation = null;
+            _sponsorAttempts = 0;
+            _sponsorNextAttempt = 0d;
+            // Read-only: once room authority is restored, require a new GET.
         }
 
         private bool CurrentSponsorMatch(int generation, long identity, out Guid match)
@@ -56,7 +69,7 @@ namespace Hokmnameh.Unity
                 Guid.TryParse(_roomId, out match) && match != Guid.Empty;
         }
 
-        private IEnumerator ReadSponsorPresentation(Guid match, int generation, long identity, SponsoredSkinCatalog catalog)
+        private IEnumerator ReadSponsorPresentation(Guid match, int generation, long identity, SponsoredSkinCatalog catalog, long ticket)
         {
             var path = "/api/v1/rooms/" + match.ToString("D") + "/sponsor-skins";
             using (var request = UnityWebRequest.Get(_baseUrl + path))
@@ -65,10 +78,11 @@ namespace Hokmnameh.Unity
                 request.redirectLimit = 0;
                 request.timeout = 6;
                 yield return request.SendWebRequest();
-                if (_stopped || generation != _sponsorRoomGeneration || identity != _sponsorIdentity ||
+                if (_stopped || !_sponsorFence.Accept(ticket, true) || generation != _sponsorRoomGeneration || identity != _sponsorIdentity ||
                     catalog != _sponsorCatalog) yield break;
                 _sponsorReadPending = false;
-                if (!CurrentSponsorMatch(generation, identity, out var current) || current != match) yield break;
+                if (!CurrentSponsorMatch(generation, identity, out var current) || current != match)
+                { InvalidateSponsorAuthority(); yield break; }
                 if (request.responseCode == 0 || request.responseCode == 503)
                 {
                     _sponsorNextAttempt = Time.realtimeSinceStartupAsDouble + 5d;

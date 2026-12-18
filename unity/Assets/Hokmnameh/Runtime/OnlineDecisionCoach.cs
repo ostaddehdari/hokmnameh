@@ -19,19 +19,21 @@ namespace Hokmnameh.Unity
         {
             internal readonly Guid MatchId;
             internal readonly int RoomGeneration, Seat;
-            internal readonly long Identity, TerminalVersion;
+            internal readonly long Identity, TerminalVersion, AuthorityGeneration;
 
-            internal CoachScope(Guid match, int roomGeneration, long identity, long version, int seat)
+            internal CoachScope(Guid match, int roomGeneration, long identity, long version, int seat, long authorityGeneration)
             {
                 MatchId = match;
                 RoomGeneration = roomGeneration;
                 Identity = identity;
                 TerminalVersion = version;
                 Seat = seat;
+                AuthorityGeneration = authorityGeneration;
             }
 
             internal bool SameAs(CoachScope other) => MatchId == other.MatchId && RoomGeneration == other.RoomGeneration &&
-                Identity == other.Identity && TerminalVersion == other.TerminalVersion && Seat == other.Seat;
+                Identity == other.Identity && TerminalVersion == other.TerminalVersion && Seat == other.Seat &&
+                RoomProjectionFence.Matches(AuthorityGeneration, other.AuthorityGeneration, true);
         }
 
         private CoachScope _coachScope;
@@ -99,6 +101,14 @@ namespace Hokmnameh.Unity
             _coachRetryAfter = 0d;
         }
 
+        private void InvalidateCoachAuthority()
+        {
+            // A ready or in-flight report is no longer an authorized projection
+            // after loss. Require an explicit open on the next fresh terminal state.
+            if (_coachScope.MatchId != Guid.Empty || _coachState != DecisionCoachState.Closed || _coachReport != null)
+                ResetDecisionCoach();
+        }
+
         private bool TryCoachScope(out CoachScope scope)
         {
             scope = default;
@@ -112,7 +122,7 @@ namespace Hokmnameh.Unity
                 !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment) ||
                 (uri.Scheme != Uri.UriSchemeHttps && !DevPhoneEndpointGuard.IsLocalDevelopmentUrl(_baseUrl)))
                 return false;
-            scope = new CoachScope(match, _roomGeneration, _hudRefresh.CaptureIdentity(), State.stateVersion, _roomSeat);
+            scope = new CoachScope(match, _roomGeneration, _hudRefresh.CaptureIdentity(), State.stateVersion, _roomSeat, DealPresentationEpoch);
             return true;
         }
 

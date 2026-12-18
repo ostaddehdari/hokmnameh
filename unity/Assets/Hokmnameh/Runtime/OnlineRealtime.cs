@@ -115,6 +115,17 @@ namespace Hokmnameh.Unity
             (waiting || !liveSocket || !Recent(now, Math.Max(httpAt, socketAt), VerifyAfterSeconds));
     }
 
+    // Scope auxiliary presentation reads to one authority generation, even
+    // when the same room, identity and exact terminal version survive a loss.
+    internal sealed class RoomProjectionFence
+    {
+        internal long Generation { get; private set; }
+        internal void Invalidate() => Generation++;
+        internal bool Accept(long ticket, bool authorityFresh) => Matches(ticket, Generation, authorityFresh);
+        internal static bool Matches(long captured, long current, bool authorityFresh) =>
+            authorityFresh && captured == current;
+    }
+
     // Transport only. The Unity main thread drains snapshots and updates the UI.
     internal sealed class OnlineRealtime : IDisposable
     {
