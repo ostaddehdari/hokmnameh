@@ -542,7 +542,7 @@ namespace Hokmnameh.Unity
             Label(Place(soloNote, "Rule", .01f, .17f, .99f, .56f), "Choose Solo to queue on your own", Paper, 24);
             Label(Place(duoNote, "Selection", .01f, .57f, .99f, .94f), "DUO SELECTED", Brass, 26, FontStyle.Bold);
             Label(Place(duoNote, "Rule", .01f, .17f, .99f, .56f), "A partner must accept your invitation", Paper, 24);
-            Label(Place(pane, "Open status", .08f, .16f, .92f, .26f), "Ranked queue is not active", Muted, 25);
+            Label(Place(pane, "Open status", .08f, .16f, .92f, .26f), "Open account status • pilot when enabled", Muted, 25);
             var back = Card(pane, "Back to tables", null, .19f, .04f, .81f, .151f, BackFromRankedPreview);
             solo.navigation = new Navigation { mode = Navigation.Mode.Explicit,
                 selectOnLeft = persian ? duo : null, selectOnRight = persian ? null : duo, selectOnDown = back };
