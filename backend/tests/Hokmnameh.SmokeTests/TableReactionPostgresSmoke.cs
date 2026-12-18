@@ -169,8 +169,19 @@ internal static class TableReactionPostgresSmoke
                 if(body!=null)req.Content=JsonContent.Create(body);
                 using var result=await http.SendAsync(req,ct);
                 assert(result.Headers.CacheControl?.NoStore==true,"result reaction HTTP responses no-store");
-                return ((int)result.StatusCode,result.StatusCode==System.Net.HttpStatusCode.OK?
-                    JsonUtility.FromJson<ResultReactionView>(await result.Content.ReadAsStringAsync(ct)):null);
+                if(result.StatusCode!=System.Net.HttpStatusCode.OK)return ((int)result.StatusCode,null);
+                string raw=await result.Content.ReadAsStringAsync(ct);
+                assert(RealtimeEnvelope.TryResultReactionJson(raw),"exact authenticated reaction wire before Unity parser");
+                foreach(string field in new[]{"ownSeat","phase","canChoose","remainingMilliseconds"})
+                {
+                    var altered=System.Text.Json.Nodes.JsonNode.Parse(raw)!.AsObject();
+                    altered.Remove(field);
+                    assert(!RealtimeEnvelope.TryResultReactionJson(altered.ToJsonString()),"missing reaction "+field+" must not become default");
+                }
+                var duplicate=System.Text.Json.Nodes.JsonNode.Parse(raw)!.AsObject();
+                duplicate["OwnSeat"]=0;
+                assert(!RealtimeEnvelope.TryResultReactionJson(duplicate.ToJsonString()),"ambiguous reaction seat rejected");
+                return ((int)result.StatusCode,JsonUtility.FromJson<ResultReactionView>(raw));
             }
             int done=(int)GamePhase.Finished;
             assert(ResultReactionPanelPolicy.FinishedFree("free",done,done,false)&&
@@ -207,6 +218,7 @@ internal static class TableReactionPostgresSmoke
             assert(expired.View?.IsValidFor(0)==true&&expired.View.phase==ResultReactionView.Closed&&
                 !ResultReactionPanelPolicy.Choose(expired.View,"gg")&&!ResultReactionPanelPolicy.Mute(expired.View,1),
                 "expired result view has no mutation buttons");
+            Console.WriteLine("PASS: S09-W03-T03 authenticated terminal reaction wire requires complete seat, phase, timer and choice fields");
             Console.WriteLine("PASS: S09-W03-T03 actual authenticated reaction HTTP -> Unity result wire and isolated controls, no active decision overlay");
         }
         finally{await host.StopAsync();}
