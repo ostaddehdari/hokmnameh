@@ -53,3 +53,22 @@ headless test covers the shared decision predicate using synthetic layout
 observations. The component and generator behaviour, geometry under actual
 scaling, screen reader and readable Persian typography remain uncompiled and
 unverified in an actual Unity Editor or phone. No visual acceptance claimed.
+
+## Follow-up: executable Editor geometry diagnostic
+
+After the actual local font import check, run **Hokmnameh → QA → Check S06
+Persian Geometry** in settled Edit Mode from the approved clean candidate
+checkout. The diagnostic creates only temporary preview-scene objects,
+uses the real imported local font, the actual bounded Text component and
+its mesh-generation path for a synthetic Persian nickname, Persian numeric
+label and an explicit fallback. It obtains width from real font metrics:
+checks complete wide geometry, omission-marker geometry at narrow width,
+empty mesh at an unfittable rect, intact visual string and restoration at
+wide width; then checks the normal fallback path. The preview scene is
+closed without saving it. The Editor Console reports a blocked diagnostic
+or `S06_PERSIAN_GEOMETRY_EDITOR_CHECK`; no acceptance receipt or artifact
+is issued automatically. It does not activate TextMeshPro or Addressables,
+test an installed APK, reproduce a real screen layout, or verify visual
+reading/accessibility. The diagnostic itself is not compiled or run in
+the current headless environment; human execution and visual/device
+review remain mandatory.

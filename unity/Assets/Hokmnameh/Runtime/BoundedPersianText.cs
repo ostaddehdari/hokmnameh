@@ -50,6 +50,21 @@ namespace Hokmnameh.Unity
             }
         }
 
+#if UNITY_EDITOR
+        // Explicit editor-only preflight of the same mesh path as the
+        // real Graphic. No alternate synthetic renderer or player hook.
+        internal UIVertex[] CaptureQaVertices()
+        {
+            using(var mesh=new VertexHelper())
+            {
+                OnPopulateMesh(mesh);
+                var vertices=new UIVertex[mesh.currentVertCount];
+                for(int i=0;i<vertices.Length;i++)mesh.PopulateUIVertex(ref vertices[i],i);
+                return vertices;
+            }
+        }
+#endif
+
         private bool WholeMesh(VertexHelper mesh,int expected)
         {
             var rect=GetPixelAdjustedRect();
