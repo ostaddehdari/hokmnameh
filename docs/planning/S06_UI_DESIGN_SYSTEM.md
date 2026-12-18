@@ -27,3 +27,35 @@ Target stable memory after repeated navigation (no unbounded growth), no sustain
 Physical low, mid and high Android cohorts, record candidate commit/APK SHA, resolution/density/cutouts, Unity version, OS, profiler frame p95, batches, peak and post-loop memory, battery start/end over equal 15-minute foreground play at fixed brightness/connection type, and observed RTL/EN touch/focus/readability. Use existing QA capture for foreground 30/60 frame timing as a starting point; use Unity Profiler or ADB for memory/GPU metrics. Run home->academy->dashboard->match->result->home 20 times, rotate/return from background and change system bars. Accessibility: focus order, font scaling, contrast, TalkBack, reduced motion. Record failures separately. Synthetic screen geometry and palette checks do not satisfy this physical gate.
 
 See Unity's [Addressables overview](https://docs.unity3d.com/6000.0/Documentation/Manual/com.unity.addressables.html) for package architecture; choose and lock the actual package version only at verified Editor import.
+
+## QA-only S06 local profile sidecar (candidate)
+
+The existing QA overlay keeps its S13 v2 receipt unchanged and exports a separate
+`hokm-qa-ui-device-*.json` profile with the SHA-256 of those exact receipt bytes.
+During each 30/60 FPS capture it records the viewport and safe rectangle, and
+flags a geometry change. Memory counters are sampled outside the frame window
+at its boundaries. The counters are Unity allocator allocated/reserved bytes
+([allocated](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Profiling.Profiler.GetTotalAllocatedMemoryLong.html),
+[reserved](https://docs.unity3d.com/6000.0/Documentation/ScriptReference/Profiling.Profiler.GetTotalReservedMemoryLong.html));
+they are not peak, PSS, GPU texture budget or system memory consumption.
+Reported RAM/DPI are OS estimates; a zero DPI is unknown, not a measured density.
+A reviewer assigns low/mid/high and checks safe-area/touch, screen reader, reduced
+motion and 20 navigation returns. An unclassified or unavailable memory receipt
+is rejected by the profile shape verifier. Keep an independent cohort rationale,
+physical measurements, profiler frame/batch/texture and loop records, and reviewer
+notes; the sidecar does not prove any of these by itself.
+
+After collecting all four existing S13 receipts and their four S06 sidecars:
+
+```bash
+node tools/verify-s06-ui-profile.mjs <candidate-commit> <standalone-qa-apk> capture-a.json capture-b.json capture-c.json capture-d.json profile-a.json profile-b.json profile-c.json profile-d.json
+```
+
+The verifier first invokes the existing S13 cohort validation, then binds each
+sidecar to the exact receipt hash, alias, artifact, source and Unity version.
+Four distinct aliases and coverage of all three reviewer tiers are required.
+`UI_PROFILE_SHAPE_VALID` is not a pass against performance/accessibility targets
+or independent device acceptance. All supplied automated fixtures are synthetic;
+actual Unity compilation/import, approved cohort, device runs and GPU/profile
+acceptance remain open. No user ID, device serial, private telemetry or credentials
+are captured in the sidecar.
