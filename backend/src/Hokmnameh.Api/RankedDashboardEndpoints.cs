@@ -39,6 +39,7 @@ internal static class RankedDashboardEndpoints
                 return json?Results.Ok(report):Results.Content(Render(report),"text/html; charset=utf-8");
             }
             catch(RankedDashboardWindowTooLargeException){return Results.Json(new{code="window_too_large"},statusCode:422);}
+            catch(RankedDashboardReceiptInvalidException){return Results.Json(new{code="telemetry_invalid"},statusCode:503);}
             catch(NpgsqlException){return Results.Json(new{code="telemetry_unavailable"},statusCode:503);}
         }
     }

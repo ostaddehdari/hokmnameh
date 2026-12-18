@@ -60,6 +60,39 @@ internal static class RankedDashboardPostgresSmoke
             result.Calibration.Sum(x=>x.Samples)==3&&row.Matched==1&&row.Unmatched==1&&
             row.MatchedWaitP50Seconds==60&&row.MatchedWaitP95Seconds==60&&row.ReadyAcceptanceRate==1&&
             Math.Abs(k.BrierScore-.16)<1e-9&&Math.Abs(result.Calibration.Single(x=>x.ModelVersion=="fixture-model-b").BrierScore-.36)<1e-9,"real PostgreSQL KPI dashboard window aggregate excludes end boundary");
+        // Corrupt rows are seeded exclusively in the disposable CI database,
+        // outside the valid 24h report, and must never become plausible samples.
+        var corruptAt=now.AddDays(-2);
+        var brokenQueue=q with{TicketId=Guid.NewGuid(),EnqueuedAt=corruptAt.AddMinutes(-1),ObservedUntil=corruptAt};
+        var laterQueue=q with{TicketId=Guid.NewGuid(),EnqueuedAt=corruptAt.AddDays(-1).AddMinutes(-2),
+            ObservedUntil=corruptAt.AddDays(-1).AddMinutes(-1)};
+        var wrongMatch=match with{MatchId=Guid.NewGuid()};
+        var missingOutcome=match with{MatchId=Guid.NewGuid()};
+        await using(var db=new NpgsqlConnection(cs))
+        {
+            await db.OpenAsync(ct);
+            async Task Insert(bool queue,Guid id,DateTimeOffset at,string body)
+            {
+                var table=queue?"ranked_queue_kpi_receipts_v1":"ranked_calibration_kpi_receipts_v1";
+                var key=queue?"ticket_id":"match_id";
+                await using var cmd=new NpgsqlCommand($"INSERT INTO {table}({key},observed_at,body) VALUES(@id,@at,@body::jsonb)",db);
+                cmd.Parameters.AddWithValue("id",id);cmd.Parameters.AddWithValue("at",at);cmd.Parameters.AddWithValue("body",body);
+                await cmd.ExecuteNonQueryAsync(ct);
+            }
+            await Insert(true,Guid.NewGuid(),corruptAt,JsonSerializer.Serialize(brokenQueue));
+            await Insert(true,laterQueue.TicketId,corruptAt.AddDays(-1),JsonSerializer.Serialize(laterQueue));
+            await Insert(false,Guid.NewGuid(),corruptAt.AddDays(-2),JsonSerializer.Serialize(wrongMatch));
+            await Insert(false,missingOutcome.MatchId,corruptAt.AddDays(-3),JsonSerializer.Serialize(new{
+                missingOutcome.MatchId,missingOutcome.Kind,missingOutcome.SkillBand,missingOutcome.PredictedTeam0Win,
+                missingOutcome.PolicyVersion,missingOutcome.ModelVersion}));
+        }
+        for(var i=0;i<4;i++)
+        {
+            bool invalidReceipt=false;var at=corruptAt.AddDays(-i);
+            try{await store.ReadAsync(at.AddMinutes(-1),at.AddMinutes(1),ct);}
+            catch(RankedDashboardReceiptInvalidException){invalidReceipt=true;}
+            assert(invalidReceipt,"corrupt receipt identity, queue time or required outcome fails entire selected window");
+        }
         WebApplication Build(string env,bool enabled)
         {
             var b=WebApplication.CreateBuilder(new WebApplicationOptions{EnvironmentName=env});
@@ -104,11 +137,20 @@ internal static class RankedDashboardPostgresSmoke
             assert(html.IsSuccessStatusCode&&page.Contains("fixture-band")&&page.Contains("fixture-model-b")&&page.Contains("fixture-policy-b")&&
                 page.Contains("قدیمی بدون نسخه")&&page.Contains("Brier")&&page.Contains("P95")&&
                 !page.Contains(q.TicketId.ToString(),StringComparison.OrdinalIgnoreCase),"admin HTML renders the same aggregate");
+            using var corrupt=await client.GetAsync(RankedDashboardEndpoints.Path+"/data?hours=168",ct);
+            var corruptBody=await corrupt.Content.ReadAsStringAsync(ct);
+            assert((int)corrupt.StatusCode==503&&corrupt.Headers.CacheControl?.NoStore==true&&
+                corruptBody.Contains("telemetry_invalid")&&!corruptBody.Contains("fixture-band")&&
+                !corruptBody.Contains(missingOutcome.MatchId.ToString(),StringComparison.OrdinalIgnoreCase),
+                "corrupt window fails closed, without partial aggregate or private receipt details");
+            using var corruptHtml=await client.GetAsync(RankedDashboardEndpoints.Path+"?hours=168",ct);
+            assert((int)corruptHtml.StatusCode==503,"HTML dashboard also rejects entire corrupt report window");
             using var invalid=await client.GetAsync(RankedDashboardEndpoints.Path+"?hours=2",ct);
             assert((int)invalid.StatusCode==400,"KPI window is bounded");
         }
         finally{await app.StopAsync(CancellationToken.None);}
         assert(true,"S07-W07-T03 isolated durable KPI receipts and admin dashboard HTTP");
         Console.WriteLine("PASS: S07-W07-T04 isolated PostgreSQL and HTTP calibration model/policy separation and unversioned count");
+        Console.WriteLine("PASS: S07-W07-T04 receipt row binding and missing outcome fail closed; isolated PostgreSQL and HTTP");
     }
 }
