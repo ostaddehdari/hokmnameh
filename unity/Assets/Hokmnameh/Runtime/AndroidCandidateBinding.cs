@@ -56,6 +56,39 @@ namespace Hokmnameh.Unity
     // output extension cross into this helper. No key material or paths.
     public static class AndroidCandidateBuildPolicy
     {
+        // Result of local read-only git inspection at build time. No path or
+        // credential is part of the output. The generated binding is the only
+        // allowed ignored source file (+ Unity's metadata file).
+        public static bool SourceMatches(string expected,string before,string after,string trackedStatus,
+            string indexFlags,string untrackedSources,string ignoredSources)
+        {
+            if(!AndroidCandidateBinding.ValidCommit(expected)||before!=expected||after!=expected||
+                trackedStatus!=""||untrackedSources!=""||string.IsNullOrEmpty(indexFlags)||
+                !indexFlags.EndsWith("\0",StringComparison.Ordinal)||ignoredSources==null)return false;
+            bool asset=false,package=false,settings=false;
+            var entries=indexFlags.Split('\0');
+            for(int i=0;i<entries.Length-1;i++)
+            {
+                string entry=entries[i];
+                // H means unmodified tracked metadata status; lower case is
+                // assume-unchanged, S is skip-worktree. Neither may hide inputs.
+                if(entry.Length<3||entry[0]!='H'||entry[1]!=' ')return false;
+                string path=entry.Substring(2);
+                asset|=path.StartsWith("unity/Assets/",StringComparison.Ordinal);
+                package|=path.StartsWith("unity/Packages/",StringComparison.Ordinal);
+                settings|=path.StartsWith("unity/ProjectSettings/",StringComparison.Ordinal);
+            }
+            if(!asset||!package||!settings)return false;
+            if(ignoredSources=="")return true;
+            if(!ignoredSources.EndsWith("\0",StringComparison.Ordinal))return false;
+            const string binding="unity/Assets/Hokmnameh/Resources/Hokmnameh/AndroidCandidateBinding.json";
+            var allowed=new HashSet<string>(StringComparer.Ordinal);
+            entries=ignoredSources.Split('\0');
+            for(int i=0;i<entries.Length-1;i++)
+                if((entries[i]!=binding&&entries[i]!=binding+".meta")||!allowed.Add(entries[i]))return false;
+            return true;
+        }
+
         public static IReadOnlyList<string> Blockers(string channel,bool bundle,string outputExtension,
             bool diagnosticBuild,bool customSigning,bool keyStoreMatches,bool aliasMatches,bool signingInputsMatch)
         {

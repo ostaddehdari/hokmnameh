@@ -406,6 +406,21 @@ internal static class EndToEndQaScenarios
             Profile("production",true,".aab",alias:false).Contains("candidate-signing-profile-mismatch")&&
             Profile("production",true,".aab",inputs:false).Contains("candidate-signing-profile-mismatch"),
             "actual build must match custom signing configuration");
+        const string flagFixture="H unity/Assets/Test.cs\0H unity/Packages/manifest.json\0H unity/ProjectSettings/ProjectVersion.txt\0";
+        const string allowedLocal="unity/Assets/Hokmnameh/Resources/Hokmnameh/AndroidCandidateBinding.json\0"+
+            "unity/Assets/Hokmnameh/Resources/Hokmnameh/AndroidCandidateBinding.json.meta\0";
+        static bool Source(string expected,string before,string after,string changes="",string flags=flagFixture,
+            string untracked="",string ignored="")=>AndroidCandidateBuildPolicy.SourceMatches(expected,before,after,changes,flags,untracked,ignored);
+        Check(Source(commit,commit,commit)&&Source(commit,commit,commit,ignored:allowedLocal),"only exact clean candidate and local generated binding permitted");
+        Check(!Source(commit,new string('b',40),commit)&&!Source(commit,commit,new string('b',40))&&
+            !Source(commit,commit,commit,changes:" M unity/Assets/Test.cs\0")&&
+            !Source(commit,commit,commit,flags:flagFixture.Replace("H unity/Assets","S unity/Assets"))&&
+            !Source(commit,commit,commit,flags:flagFixture.Replace("H unity/Assets","h unity/Assets"))&&
+            !Source(commit,commit,commit,untracked:"unity/Assets/New.cs\0")&&
+            !Source(commit,commit,commit,ignored:allowedLocal+"unity/Assets/hidden.cs\0")&&
+            !Source(commit,commit,commit,flags:"H unrelated.txt\0"),
+            "candidate checkout fails closed on ref drift, tracked edits, hidden index entries and unexpected local source");
+        Console.WriteLine("PASS: S13-W02-T01 exact source HEAD, clean tracked source, index flags and generated-binding-only fence");
         Console.WriteLine("PASS: S13-W02-T01/T02 candidate profile rejects debug signing, wrong key configuration and production non-AAB or diagnostics; synthetic policy only");
         Console.WriteLine("PASS: S13-W02-T01 shared Android candidate binding rejects mixed channels, ambiguous endpoint, stale candidate; no real endpoint or build");
     }
