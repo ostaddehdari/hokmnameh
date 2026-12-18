@@ -114,12 +114,28 @@ namespace Hokmnameh.Unity
             var approved=new HashSet<string>(StringComparer.Ordinal);
             // Exact catalog matching remains case-sensitive, but the reviewed
             // build must also be portable to a case-insensitive filesystem.
-            var portable=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var portable=new Dictionary<string,(string Path,bool Directory)>(StringComparer.OrdinalIgnoreCase);
             foreach(string path in reviewedRelativeBundles)
-                if(!Relative(path)||!path.EndsWith(".bundle",StringComparison.Ordinal)||!approved.Add(path)||!portable.Add(path))return false;
-            foreach(string path in approved)
-                for(int slash=path.IndexOf('/');slash>=0;slash=path.IndexOf('/',slash+1))
-                    if(portable.Contains(path.Substring(0,slash)))return false; // bundle cannot also be a directory
+            {
+                if(!Relative(path)||!path.EndsWith(".bundle",StringComparison.Ordinal)||!approved.Add(path))return false;
+                // Mirror the reviewed desktop byte preflight: every ancestor
+                // has one exact spelling and role, even for different leaves.
+                // Android/case-sensitive input must not merge two directories
+                // on a case-insensitive build host or provider.
+                int slash=path.IndexOf('/');
+                while(true)
+                {
+                    bool directory=slash>=0;
+                    string component=directory?path.Substring(0,slash):path;
+                    if(portable.TryGetValue(component,out var prior))
+                    {
+                        if(!directory||!prior.Directory||prior.Path!=component)return false;
+                    }
+                    else portable.Add(component,(component,directory));
+                    if(!directory)break;
+                    slash=path.IndexOf('/',slash+1);
+                }
+            }
             string prefix=streamingRoot+"/";
             int edges=0;
             var used=new HashSet<string>(StringComparer.Ordinal);

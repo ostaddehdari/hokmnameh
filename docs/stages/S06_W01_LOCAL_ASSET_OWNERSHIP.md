@@ -122,3 +122,6 @@ only reports exact bytes of the inspected export; real Editor build,
 independent approval, local-only catalog/dependency resolution and
 continuous runtime assurance still required. CI runs real disposable
 filesystem fixtures with opaque synthetic contents, not Unity bundles.
+
+## Follow-up: same portable ancestor contract as reviewed desktop bytes
+The detached graph gate now enforces the same naming rule as the independent desktop byte preflight on every ancestor, not just leaf bundle paths. Differently spelled case-insensitive directories (including nested directories with distinct leaves) and file/directory conflicts in either insertion order fail closed for desktop and Android roots. A shared directory with one exact spelling remains allowed. Portable synthetic graph fixtures exercise both conflicts and successful shared paths. This reconciles structural path policy only; it is not an actual Unity provider, Android archive, installed package, catalog, bundle load or display acceptance.
