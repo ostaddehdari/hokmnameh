@@ -320,6 +320,12 @@ namespace Hokmnameh.Unity
             }
         }
 
+        private static readonly Dictionary<string,char> ReactionFields=new Dictionary<string,char>(StringComparer.Ordinal)
+        {["revision"]='s',["phase"]='i',["ownSeat"]='i',["canChoose"]='b',["remainingMilliseconds"]='i',
+            ["ownChoice"]='n',["mutedSeats"]='L',["items"]='T',["reportedSeats"]='L'};
+        private static readonly Dictionary<string,char> ReactionItemFields=new Dictionary<string,char>(StringComparer.Ordinal)
+        {["seat"]='i',["presetId"]='s'};
+        internal static bool TryResultReactionJson(string text)=>ExactWireObject(text,ReactionFields,4096);
         private static readonly Dictionary<string,char> LanPacketFields = new Dictionary<string,char>(StringComparer.Ordinal)
         { ["type"]='s',["seat"]='i',["card"]='i',["suit"]='i',["cutIndex"]='i',["cutSeat"]='i',
             ["round"]='i',["commitment"]='s',["version"]='i',["replacementMask"]='i',["state"]='s',["message"]='s' };
@@ -381,6 +387,8 @@ namespace Hokmnameh.Unity
             if(type=='J')return ObjectArray(text,ref i,SocialInviteFields,100,depth);
             if(type=='B')return ObjectArray(text,ref i,SocialRankingRowFields,100,depth);
             if(type=='N')return first=='n'?Literal(text,ref i,"null"):Number(text,ref i);
+            if(type=='L')return SeatArray(text,ref i);
+            if(type=='T')return ObjectArray(text,ref i,ReactionItemFields,4,depth);
             return false;
         }
 
@@ -397,6 +405,21 @@ namespace Hokmnameh.Unity
                 if(++count>limit||!RequiredObject(text,ref i,fields,depth+1,true,optional))return false;
                 White(text,ref i);
                 if(Take(text,ref i,']'))return true;
+                if(!Take(text,ref i,','))return false;
+            }
+        }
+
+        private static bool SeatArray(string text,ref int i)
+        {
+            if(!Take(text,ref i,'['))return false;
+            White(text,ref i);if(Take(text,ref i,']'))return true;
+            int count=0,previous=-1;
+            while(true)
+            {
+                White(text,ref i);
+                if(++count>3||!ReadInteger(text,ref i,out long value)||value<0||value>3||value<=previous)return false;
+                previous=(int)value;
+                White(text,ref i);if(Take(text,ref i,']'))return true;
                 if(!Take(text,ref i,','))return false;
             }
         }

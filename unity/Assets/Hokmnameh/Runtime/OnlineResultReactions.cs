@@ -94,8 +94,9 @@ namespace Hokmnameh.Unity
         }
 
         private bool IsCurrentReactionRoom(int generation) =>
-            !_stopped && generation == _roomGeneration && !string.IsNullOrEmpty(_token) &&
-            State?.room is { } room && State.game is { } game &&
+            !_stopped && !SessionRejected && generation == _roomGeneration && !string.IsNullOrEmpty(_token) &&
+            State?.room is { started:true } room && State.game is { } game &&
+            _roomSeat>=0&&_roomSeat<=3&&game.yourSeat==_roomSeat&&State.stateVersion>=1&&State.stateVersion==_lastAcceptedRoomVersion&&
             string.Equals(room.id, _roomId, StringComparison.OrdinalIgnoreCase) &&
             ResultReactionPanelPolicy.FinishedFree(room.mode,room.phase,game.phase,AwaitingRoomState);
 
@@ -104,6 +105,7 @@ namespace Hokmnameh.Unity
             if (!ResultReactionsOpen || _reactionPending || !ReactionDeliveryEnabled ||
                 !Guid.TryParse(_roomId, out var match) || match == Guid.Empty ||
                 !Uri.TryCreate(_baseUrl, UriKind.Absolute, out var uri) ||
+                !string.IsNullOrEmpty(uri.UserInfo)||!string.IsNullOrEmpty(uri.Query)||!string.IsNullOrEmpty(uri.Fragment)||
                 (uri.Scheme != Uri.UriSchemeHttps && !DevPhoneEndpointGuard.IsLocalDevelopmentUrl(_baseUrl)))
                 return;
             _reactionPending = true;
@@ -117,20 +119,28 @@ namespace Hokmnameh.Unity
             var sentAt = Time.realtimeSinceStartupAsDouble;
             using (var request = new UnityWebRequest(_baseUrl + path, method))
             {
-                request.downloadHandler = new DownloadHandlerBuffer();
+                var download=new BoundedReactionDownload();request.downloadHandler=download;
                 if (json != null)
                 {
                     request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
                     request.SetRequestHeader("Content-Type", "application/json");
                 }
                 request.SetRequestHeader("Authorization", "Bearer " + _token);
+                request.SetRequestHeader("Accept","application/json");
                 request.redirectLimit = 0;
                 request.timeout = 6;
-                yield return request.SendWebRequest();
+                var transfer=request.SendWebRequest();
+                while(!transfer.isDone)
+                {
+                    if(!_reactionFence.Accept(ticket,ResultReactionsOpen)||!_hudRefresh.IsCurrentIdentity(identity))
+                    {request.Abort();if(_reactionFence.Accept(ticket,true))InvalidateReactionAuthority();yield break;}
+                    yield return null;
+                }
                 if (_stopped || !_reactionFence.Accept(ticket, true) || !_hudRefresh.IsCurrentIdentity(identity)) yield break;
                 _reactionPending = false;
                 if (!_reactionFence.Accept(ticket, ResultReactionsOpen))
                 { InvalidateReactionAuthority(); yield break; }
+                if(request.responseCode==401){RejectRoomSession();yield break;}
                 if (method != "GET" && request.responseCode is 204 or 409)
                 {
                     _reactionView = null;
@@ -138,11 +148,8 @@ namespace Hokmnameh.Unity
                     yield break;
                 }
                 ResultReactionView incoming = null;
-                if (method == "GET" && request.responseCode == 200 && request.downloadedBytes <= 4096)
-                {
-                    try { incoming = JsonUtility.FromJson<ResultReactionView>(request.downloadHandler.text); }
-                    catch (ArgumentException) { }
-                }
+                if (method == "GET" && request.responseCode == 200 && request.result == UnityWebRequest.Result.Success)
+                    incoming=download.Decode();
                 if (incoming == null || !incoming.IsValidFor(_roomSeat))
                 {
                     _reactionView = null;
