@@ -136,6 +136,17 @@ namespace Hokmnameh.Unity
     // authorization or success from a translated label.
     internal static class RoyalUiWords
     {
+        // Server-authored title/hint text is a literal, never a UI dictionary
+        // key. An explicit approved translation takes precedence without a
+        // second lookup, even when it happens to equal a fixed command label.
+        internal static string ResolveLabel(string value,string explicitLogical,bool persian,bool literal,
+            IReadOnlyDictionary<string,string> atlasNames)
+        {
+            if(explicitLogical!=null)return explicitLogical;
+            if(!persian||literal)return value;
+            return Persian(value)??LobbyPresentationPolicy.ResolveUiLabel(value,persian,false,atlasNames);
+        }
+
         internal static string Persian(string value)
         {
             switch(value)
