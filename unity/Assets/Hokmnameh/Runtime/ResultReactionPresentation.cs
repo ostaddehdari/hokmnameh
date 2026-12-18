@@ -2,6 +2,8 @@ using System;
 using Hokmnameh.Core;
 namespace Hokmnameh.Unity
 {
+    // Public wire fields are populated by Unity JsonUtility / fixture JSON deserialization.
+#pragma warning disable CS0649, CS8618
     [Serializable] internal sealed class ResultReactionItem
     {
         public int seat;
@@ -64,6 +66,7 @@ namespace Hokmnameh.Unity
         }
     }
 
+#pragma warning restore CS0649, CS8618
     // The panel is deliberately not a tactical/live table feature.
     internal static class ResultReactionPanelPolicy
     {
