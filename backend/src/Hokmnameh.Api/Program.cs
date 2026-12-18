@@ -152,6 +152,8 @@ builder.Services.AddRateLimiter(options =>
         FixedWindow(RatePartition(context), 10, TimeSpan.FromMinutes(5)));
     options.AddPolicy("authenticated-command", context =>
         FixedWindow(RatePartition(context), 120, TimeSpan.FromMinutes(1)));
+    options.AddPolicy("social-write", context =>
+        FixedWindow(RatePartition(context), 20, TimeSpan.FromMinutes(1)));
     options.AddPolicy("arena-command", context =>
         FixedWindow(RatePartition(context), 240, TimeSpan.FromMinutes(1)));
     options.AddPolicy("websocket-connect", context =>
@@ -196,6 +198,7 @@ if (app.Configuration.GetValue<bool>("Hokm:EnableSwagger"))
 }
 var api = app.MapGroup("/hokmnameh");
 api.MapDevelopmentBetaFunnel(app);
+api.MapDevelopmentSocialProfiles(app);
 api.MapDevelopmentArena(app);
 api.MapDevelopmentRoyalFocus(app);
 api.MapSponsoredSkinPresentation(app.Configuration);
