@@ -8,6 +8,23 @@ namespace Hokmnameh.Unity
         public double measuredSeconds, p95FrameMs;
     }
     internal enum QaFrameSampleStatus { Pending, Complete, Invalid }
+    // Same geometry contract as S06 sidecar shape verifier; unknown DPI
+    // remains explicit zero, not a guessed density. No Unity APIs.
+    internal readonly struct QaGeometrySnapshot
+    {
+        private readonly int width,height;
+        private readonly float left,bottom,right,top,dpi;
+        internal QaGeometrySnapshot(int width,int height,float left,float bottom,float right,float top,float dpi)
+        {
+            this.width=width;this.height=height;this.left=left;this.bottom=bottom;this.right=right;this.top=top;
+            this.dpi=NormalizeDpi(dpi);
+        }
+        internal static float NormalizeDpi(float raw)=>float.IsNaN(raw)||float.IsInfinity(raw)||raw<0?0:raw;
+        internal bool Valid=>width>=1&&width<=16384&&height>=1&&height<=16384&&
+            left>=0&&right<=width&&right>left&&bottom>=0&&top<=height&&top>bottom&&dpi>=0&&dpi<=5000;
+        internal bool Matches(QaGeometrySnapshot other)=>Valid&&other.Valid&&width==other.width&&height==other.height&&
+            left==other.left&&bottom==other.bottom&&right==other.right&&top==other.top&&dpi==other.dpi;
+    }
     // No Unity calls or personal data; exact sampler is used by the QA-only UI
     // and deterministic headless tests. A target is not a measured FPS claim.
     #pragma warning disable CS8632
