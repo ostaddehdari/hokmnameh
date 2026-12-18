@@ -41,10 +41,10 @@ namespace Hokmnameh.Unity
     // This opaque epoch is not an advertiser credential or billing receipt.
     internal sealed class LobbyInlineAdRoute
     {
-        private Guid scope,epoch;
+        private Guid scope,epoch,pendingTicket,pendingRoute;
         private bool persian;
         private double last=-1;
-        internal void Reset(){scope=epoch=Guid.Empty;last=-1;}
+        internal void Reset(){scope=epoch=Guid.Empty;last=-1;CancelTicket();}
         internal static bool Fits(double width,double height) =>
             Finite(width)&&Finite(height)&&width>=144&&height>=72;
         internal Guid Observe(Guid accountSession,bool safe,bool fa,double now)
@@ -52,13 +52,28 @@ namespace Hokmnameh.Unity
             if(accountSession==Guid.Empty||!safe||!Finite(now)||now<0||
                 (last>=0&&now<last)){Reset();return Guid.Empty;}
             if(epoch==Guid.Empty||scope!=accountSession||persian!=fa||
-                last<0||now-last>.25d)epoch=Guid.NewGuid();
+                last<0||now-last>.25d){epoch=Guid.NewGuid();CancelTicket();}
             scope=accountSession;persian=fa;last=now;return epoch;
         }
         internal Guid Capture(double now) =>
             epoch!=Guid.Empty&&Finite(now)&&now>=last&&now-last<=.25d?epoch:Guid.Empty;
         internal bool Allows(Guid expected,double now) =>
             expected!=Guid.Empty&&expected==Capture(now);
+        // A route epoch alone does not distinguish two requests on the
+        // same foreground page. Only the newest ticket can be consumed once.
+        internal Guid Issue(double now)
+        {
+            CancelTicket();pendingRoute=Capture(now);
+            if(pendingRoute==Guid.Empty)return Guid.Empty;
+            return pendingTicket=Guid.NewGuid();
+        }
+        internal bool TryConsume(Guid ticket,double now)
+        {
+            if(ticket==Guid.Empty||ticket!=pendingTicket)return false;
+            var expected=pendingRoute;CancelTicket();
+            return Allows(expected,now);
+        }
+        private void CancelTicket(){pendingTicket=pendingRoute=Guid.Empty;}
         private static bool Finite(double v)=>!double.IsNaN(v)&&!double.IsInfinity(v);
     }
 }
