@@ -4,6 +4,7 @@ using System.Linq;
 using Hokmnameh.Api;
 using Hokmnameh.Core;
 using Hokmnameh.Core.Arena;
+using Hokmnameh.Unity;
 using Microsoft.Extensions.Configuration;
 
 // Opt-in, deterministic and entirely local. Fixtures use synthetic decks and
@@ -20,6 +21,7 @@ internal static class ArenaRulesScenarios
         VerifyDeadlineAndReplay();
         VerifySeatLegalProjection();
         VerifyTimeoutLiveness();
+        VerifyPresentation();
         Console.WriteLine("PASS: Arena authority isolation, precedence, deadlines, retries, ownership and terminal liveness");
     }
 
@@ -170,6 +172,38 @@ internal static class ArenaRulesScenarios
         Need(after.YourCharges == 0 && !after.Hand.Contains(13) && after.Trick.Length == 2 &&
             after.Trick[1].Seat == 1 && after.Trick[1].Card == 13 && round.ActiveSeat == 2,
             "Break spends both charges exactly once and grants no extra turn");
+    }
+
+    private static void VerifyPresentation()
+    {
+        var round=Practice();
+        var view=round.Snapshot(0,Start);
+        Need(ArenaPresentationPolicy.CanConfirm(view,0,view.Revision,ArenaActionKind.DelegateTrump,-1)&&
+            ArenaPresentationPolicy.CanConfirm(view,0,view.Revision,ArenaActionKind.ChooseTrump,0)&&
+            !ArenaPresentationPolicy.CanConfirm(view,1,view.Revision,ArenaActionKind.ChooseTrump,0)&&
+            !ArenaPresentationPolicy.CanConfirm(view,0,view.Revision,ArenaActionKind.ChooseTrump,4)&&
+            !ArenaPresentationPolicy.CanConfirm(view,0,view.Revision,ArenaActionKind.DelegateTrump,0),
+            "Arena own-seat exact tactical selection and valid value");
+        Need(ArenaPresentationPolicy.SecondsRemaining(view)==12&&
+            !ArenaPresentationPolicy.CanConfirm(round.Snapshot(0,round.TurnDeadlineMs),0,view.Revision,ArenaActionKind.ChooseTrump,0),
+            "exclusive deadline blocks tactical confirmation");
+        RequireAccepted(Take(round,0,90,ArenaActionKind.DelegateTrump),"explicit delegate move");
+        var next=round.Snapshot(0,Start);
+        Need(!ArenaPresentationPolicy.CanConfirm(next,0,view.Revision,ArenaActionKind.DelegateTrump,-1)&&
+            ArenaPresentationPolicy.CanConfirm(round.Snapshot(2,Start),2,next.Revision,ArenaActionKind.ChooseTrump,1),
+            "stale selection closed on revision and correct delegated seat");
+        var cue=new ArenaPowerCue();cue.Observe(next.Revision,next.LastAction,Start);
+        foreach(int seat in Enumerable.Range(0,4))
+        {
+            var own=round.Snapshot(seat,Start);
+            Need(cue.Highlight(own.Revision,own.LastAction,Start,true,false)&&
+                !cue.Highlight(own.Revision,own.LastAction,Start,false,false)&&
+                !cue.Highlight(own.Revision,own.LastAction,Start,true,true),
+                "public power effect same for four private projections, optional and reduced motion off");
+        }
+        Need(!cue.Highlight(next.Revision,next.LastAction,Start+500,true,false)&&
+            !cue.Highlight(next.Revision,next.LastAction,Start+1,true,false),"expired cue cannot replay on clock rollback");
+        Console.WriteLine("PASS: S14-W02-T01/T02/T03 tactical selection exact revision/seat/deadline, public-only optional cue and reduced motion; synthetic");
     }
 
     private static void VerifyTimeoutLiveness()
