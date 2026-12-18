@@ -293,6 +293,22 @@ internal static class RankedStartPostgresSmoke
             assert((await queue.ReadOwnAsync(users[i]))?.TicketId==nextTickets[i]&&
                 await starter.ReadOwnAsync(users[i],started.MatchId)==started,
                 "old settlement keeps fresh claim and historical result");
+        var lastQuarter=RankedSeasonPolicy.WindowContaining(now.AddMonths(-3));
+        await Scalar("INSERT INTO ranked_rating_seasons_v1(season_id,starts_at,ends_before,policy_version) VALUES(@s,@at,@end,@p) ON CONFLICT DO NOTHING",
+            ("s",lastQuarter.Id),("at",lastQuarter.StartsAt),("end",lastQuarter.EndsBefore),("p",defaultRating));
+        await Scalar("INSERT INTO ranked_rating_ladders_v1(season_id,account_id,cups) VALUES(@s,@a,42) ON CONFLICT DO NOTHING",
+            ("s",lastQuarter.Id),("a",users[0]));
+        var playerStatus=new RankedPlayerStatusStore(cs);
+        for(int i=0;i<4;i++)
+        {
+            var read=await playerStatus.ReadAsync(users[i],now.AddSeconds(31),true);
+            int expectedCups=changes.Single(x=>x.AccountId==users[i]).CupsAfter;
+            var won=final.Result.Seats.Single(x=>x.AccountId==users[i]).Team==final.Result.WinningTeam;
+            assert(read is {CurrentSeason:{HasCups:true,SettledMatches:1} current}&&current.Cups==expectedCups&&current.Wins==(won?1:0)&&
+                read.Queue.TicketId==nextTickets[i]&&read.RecentSeasons.Length==(i==0?1:0)&&
+                (i!=0||read.RecentSeasons[0].Cups==42),"own current cups, official win count and private prior-season report from real settlement");
+        }
+        Console.WriteLine("PASS: S07-W02-T03 actual ranked settlement drives own cup and season report, no cross-account history");
         Console.WriteLine("PASS: completed ranked match retires active claims without deleting history; four actual reentries and replay isolation");
         Console.WriteLine("PASS: S08-W05-T01 authoritative terminal E04 replay, explicit approval, exact participation and real Royal settlement");
         clock.Current=now.AddSeconds(31);

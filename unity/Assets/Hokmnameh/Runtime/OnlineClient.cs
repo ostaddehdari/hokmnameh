@@ -427,6 +427,7 @@ namespace Hokmnameh.Unity
 
         private void ResetRoomRequestsForBearerChange()
         {
+            CloseRankedPlayerStatus();
             ResetDecisionCoach();
             _roomGeneration++;
             if (_roomJoinPending) _onboarding.EndPractice();
@@ -1081,7 +1082,7 @@ namespace Hokmnameh.Unity
                 }
                 if (!string.IsNullOrEmpty(_token)) request.SetRequestHeader("Authorization", "Bearer " + _token);
                 bool funnel = path.StartsWith("/api/v1/beta-funnel/", StringComparison.Ordinal);
-                if (funnel || (method == "GET" && path.Contains("?afterStateVersion="))) request.redirectLimit = 0;
+                if (funnel || path.StartsWith("/api/v1/ranked/pilot/",StringComparison.Ordinal) || (method == "GET" && path.Contains("?afterStateVersion="))) request.redirectLimit = 0;
                 if (!funnel) request.SetRequestHeader("X-Hokm-Device-Id", _deviceId);
                 request.SetRequestHeader(ClientReleaseProtocol.Header, ClientReleaseProtocol.Version);
                 request.SetRequestHeader(ClientReleaseProtocol.RulesHeader, ClientReleaseProtocol.Rules);
@@ -1112,6 +1113,7 @@ namespace Hokmnameh.Unity
         public void Stop()
         {
             _stopped = true;
+            CloseRankedPlayerStatus();
             _token = _accountId = "";
             ResetAcademy();
             _hudRefresh.Reset();

@@ -31,8 +31,14 @@ internal static class RankedQueuePilotEndpoints
         var conn=new NpgsqlConnectionStringBuilder(database){Timeout=4,CommandTimeout=5,MaxPoolSize=12,
             ApplicationName="hokm-ranked-queue-development"}.ConnectionString;
         var queue=new PostgresRankedQueueStore(conn);var ready=new PostgresRankedReadyStore(conn);
+        var statusStore=new RankedPlayerStatusStore(conn);
         DateTimeOffset Now(){var time=clock.GetUtcNow().ToUniversalTime();return new(time.Ticks-time.Ticks%10,TimeSpan.Zero);}
         var routes=api.MapGroup("/api/v1/ranked/pilot").RequireRateLimiting("authenticated-command");
+        routes.MapGet("/status",(HttpContext http,AuthService auth,CancellationToken ct)=>Run(http,auth,ct,async actor=>
+        {
+            var status=await statusStore.ReadAsync(actor,Now(),app.Configuration.GetValue<int?>("Hokm:Ranked:DevelopmentInviteSeconds") is int seconds&&seconds is >=5 and <=300,ct);
+            return status==null?Results.StatusCode(503):Results.Ok(status);
+        }));
         routes.MapPost("/solo",(Join input,HttpContext http,AuthService auth,CancellationToken ct)=>Run(http,auth,ct,async actor=>
         {
             if(input.TicketId is not Guid ticket||ticket==Guid.Empty)return Results.BadRequest(new{code="invalid_ticket"});
