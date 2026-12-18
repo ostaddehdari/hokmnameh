@@ -170,11 +170,22 @@ internal static class ArenaRulesScenarios
             !ArenaPresentationPolicy.TryConfirmationCard(own,1,own.Revision,ArenaActionKind.PlayCard,13,out _)&&
             !ArenaPresentationPolicy.TryConfirmationCard(own,1,own.Revision-1,ArenaActionKind.BreakSuit,13,out _),
             "confirmation preview carries only valid exact selected own card; no foreign, off-suit or stale preview");
+        var breakDraft=new ArenaBreakDraft();
+        Need(!breakDraft.TryArm(other,1)&&breakDraft.TryArm(own,1)&&breakDraft.Active(own,1),
+            "explicit Break opt-in requires current own legal Break card");
+        Need(!breakDraft.Active(round.Snapshot(1,round.TurnDeadlineMs),1)&&!breakDraft.Active(own,1),
+            "expired same-revision Break mode cannot reappear on retained projection");
+        Need(breakDraft.TryArm(own,1)&&!breakDraft.Active(other,1)&&!breakDraft.Active(own,1),
+            "foreign seat observation consumes opt-in even when revision matches");
+        Need(breakDraft.TryArm(own,1),"another explicit current opt-in is allowed");
         Need(Take(round, 1, 105, ArenaActionKind.PlayCard, 13).Status == ArenaActionStatus.NotAllowed &&
             Take(round, 1, 106, ArenaActionKind.BreakSuit, 1).Status == ArenaActionStatus.NotAllowed &&
             round.Snapshot(1, Start).YourCharges == 2, "ordinary off-suit and same-suit Break are both refused");
         RequireAccepted(Take(round, 1, 107, ArenaActionKind.BreakSuit, 13), "Break plays one own off-suit card");
         var after = round.Snapshot(1, Start);
+        Need(!breakDraft.Active(after,1)&&!breakDraft.Active(own,1)&&!breakDraft.TryArm(after,1),
+            "observed turn revision/charge change clears Break mode before selecting another card");
+        Console.WriteLine("PASS: S14-W02-T01/T03 BreakSuit opt-in expires on revision, seat or deadline; synthetic only");
         Need(after.YourCharges == 0 && !after.Hand.Contains(13) && after.Trick.Length == 2 &&
             after.Trick[1].Seat == 1 && after.Trick[1].Card == 13 && round.ActiveSeat == 2,
             "Break spends both charges exactly once and grants no extra turn");

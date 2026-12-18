@@ -15,3 +15,16 @@ lesson from silently consuming a timed human window during resize/density
 changes. It does not pause or change live match authority, gameplay rules,
 account state, or production Arena. Actual Unity/mobile timing and accessibility
 acceptance remain unverified.
+
+## Follow-up: revision-scoped BreakSuit opt-in
+
+Selecting Break Suit mode without yet choosing a card is a transient local
+draft, not a preference that can survive a turn. It now requires an exact
+current seat/revision and at least one valid own BreakSuit card; every
+observed tick or draw retires the mode on deadline, revision, seat or legal
+availability change, even without a selected card. A retained old snapshot
+cannot revive a consumed opt-in. The existing final confirmation still
+checks the fresh authority projection. Tests use actual synthetic Arena
+round projections at a live turn, its exclusive deadline and after the
+accepted Break action. No change to power costs, gameplay or live routing;
+actual Unity/phone input and usability not accepted here.
