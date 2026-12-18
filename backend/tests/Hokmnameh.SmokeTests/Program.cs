@@ -448,6 +448,7 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     await RankedQueuePolicySmoke.RunAsync(otpDb, Assert);
     await RankedReadyPostgresSmoke.RunAsync(otpDb, Assert);
     await RankedQueuePilotHttpSmoke.RunAsync(otpDb, Assert);
+    await LobbyAccountHttpSmoke.RunAsync(otpDb, Assert);
     await RankedStartPostgresSmoke.RunAsync(otpDb, Assert);
     await RankedNetworkProbePostgresSmoke.RunAsync(otpDb, Assert);
     await RankedPolicyRegistrySmoke.RunAsync(otpDb, Assert);
@@ -586,6 +587,7 @@ Assert(StarterAvatarId.ParseOrDefault("avatar-08") == 8 &&
     StarterAvatarId.ParseOrDefault(null!) == 1 &&
     StarterAvatarId.ParseOrDefault("avatar-99") == 1,
     "Unity profile avatar falls back safely for malformed or missing IDs");
+LobbyAccountSmoke.Run(Assert);
 Assert(ProfileHudText.Nickname(null!,true) == "مهمان" &&
     ProfileHudText.Nickname("آزمایش حکم",true) == "آزمایش حکم" &&
     ProfileHudText.Level(4,true) == "سطح ۴" &&

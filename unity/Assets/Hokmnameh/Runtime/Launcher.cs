@@ -166,7 +166,7 @@ namespace Hokmnameh.Unity
             && !_rankedRehearsal.IsOpen
 #endif
             ;
-        private void SyncLobby() { _lobby?.SetVisible(LobbyVisible); }
+        private void SyncLobby() { bool visible=LobbyVisible; _lobby?.SetVisible(visible); SyncLobbySnapshot(visible); }
 
         private void StartOfflinePractice(int difficulty)
         {

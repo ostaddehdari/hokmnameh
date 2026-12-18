@@ -45,6 +45,16 @@ namespace Hokmnameh.Unity
         private bool _persian, _buildingPersian, _academyOpen;
         private Font _font;
         private readonly LobbySafeAreaState _safeAreaState = new LobbySafeAreaState();
+        private readonly Text[] _metricValues=new Text[5],_metricValuesFa=new Text[5];
+        private LobbyAccountSample _accountSnapshot;
+        private Texture2D _profileFaAtlas;
+        private readonly Dictionary<string,RectInt> _profileFaRects=new Dictionary<string,RectInt>(StringComparer.Ordinal);
+        private sealed class ProfileStripParts
+        {
+            internal Text Name,Level,Trust,AvatarUnknown;
+            internal RawImage Avatar;
+        }
+        private ProfileStripParts _profileParts,_profilePartsFa;
         private static readonly Color32 Ink = Token(UiDesignSystem.Ink);
         private static readonly Color32 Panel = Token(UiDesignSystem.Panel);
         private static readonly Color32 Brass = Token(UiDesignSystem.Brass);
@@ -224,6 +234,9 @@ namespace Hokmnameh.Unity
             _faAtlas = Resources.Load<Texture2D>("Hokmnameh/LobbyFa");
             var list = Resources.Load<TextAsset>("Hokmnameh/LobbyFaRects");
             if (!TryReadLabels(_faAtlas, list, _faRects)) return false;
+            _profileFaAtlas=Resources.Load<Texture2D>("Hokmnameh/ProfileHudFa");
+            if(!TryReadLabels(_profileFaAtlas,Resources.Load<TextAsset>("Hokmnameh/ProfileHudFaRects"),_profileFaRects))
+                _profileFaRects.Clear();
             _metricFaAtlas = Resources.Load<Texture2D>("Hokmnameh/LobbyMetricFa");
             if (!TryReadLabels(_metricFaAtlas, Resources.Load<TextAsset>("Hokmnameh/LobbyMetricFaRects"), _metricFaRects))
                 _metricFaRects.Clear();
@@ -509,8 +522,8 @@ namespace Hokmnameh.Unity
         private RectTransform BuildDashboard(bool persian, Action onlineProfile, out Button close, out Button legacy, out Button lucky)
         {
             var root = OverlayFrame("Dashboard", persian, out var pane);
-            Label(Place(pane, "Dashboard title", .08f, .80f, .92f, .95f), "Dashboard", Brass, 53, FontStyle.Bold);
-            Label(Place(pane, "Entry note", .09f, .71f, .91f, .79f), "No coin entry fee", Muted, 25);
+            Label(Place(pane, "Dashboard title", .08f, .865f, .92f, .98f), "Dashboard", Brass, 53, FontStyle.Bold);
+            BuildProfileStrip(pane,persian);
             var profile = Card(pane, "Online profile", "VIEW ACCOUNT ONLINE", .09f, .547f, .91f, .691f, () =>
             {
                 CloseDashboard(false);
@@ -836,9 +849,67 @@ namespace Hokmnameh.Unity
                 var tile = Place(strip, labels[i], left + .006f, 0, right - .006f, 1);
                 Paint(tile, Panel);
                 Label(Place(tile, "Metric label", .05f, .48f, .95f, .95f), labels[i], Muted, 20);
-                Label(Place(tile, "Unknown until verified", .06f, .06f, .94f, .46f),
-                    LobbyPresentationPolicy.UnknownValue, Paper, 24, FontStyle.Bold);
+                (persian?_metricValuesFa:_metricValues)[i]=DynamicAccountText(
+                    Place(tile,"Authoritative metric",.06f,.06f,.94f,.46f),24);
             }
+        }
+
+        internal void SetAccountSnapshot(LobbyAccountSample snapshot)
+        {
+            _accountSnapshot=snapshot;
+            for(int lang=0;lang<2;lang++)
+            {
+                var labels=lang==0?_metricValues:_metricValuesFa;
+                var values=LobbyAccountPresentation.Metrics(snapshot,lang==1);
+                for(int i=0;i<labels.Length;i++)if(labels[i]!=null)labels[i].text=values[i];
+            }
+            RenderProfileStrip(_profileParts,false);
+            RenderProfileStrip(_profilePartsFa,true);
+        }
+
+        private Text DynamicAccountText(RectTransform node,int size)
+        {
+            var text=node.gameObject.AddComponent<Text>();
+            text.font=_font;text.text=LobbyPresentationPolicy.UnknownValue;text.supportRichText=false;
+            text.fontStyle=FontStyle.Bold;text.color=Paper;text.alignment=TextAnchor.MiddleCenter;
+            text.resizeTextForBestFit=true;text.resizeTextMinSize=10;text.resizeTextMaxSize=size;
+            text.raycastTarget=false;
+            return text;
+        }
+
+        // Profile identity, progress and trust are separate widgets and source
+        // fields. No fallback portrait/zero is shown for unverified accounts.
+        private void BuildProfileStrip(RectTransform pane,bool persian)
+        {
+            var row=Place(pane,"ProfileBar",.09f,.70f,.91f,.855f);
+            Paint(row,Panel);
+            RectTransform Slot(string name,float l,float r)=>Place(row,name,persian?1-r:l,.05f,persian?1-l:r,.95f);
+            var avatar=Slot("Avatar",.01f,.19f);
+            var img=Place(avatar,"Portrait",.08f,.05f,.92f,.95f).gameObject.AddComponent<RawImage>();
+            img.raycastTarget=false;
+            var fit=img.gameObject.AddComponent<AspectRatioFitter>();
+            fit.aspectMode=AspectRatioFitter.AspectMode.FitInParent;fit.aspectRatio=1f;
+            var parts=new ProfileStripParts{Avatar=img,AvatarUnknown=DynamicAccountText(Place(avatar,"Avatar unknown",0,0,1,1),24),
+                Name=DynamicAccountText(Slot("Nickname",.20f,.54f),28)};
+            var level=Slot("LevelBadge",.55f,.76f);var trust=Slot("TrustBadge",.77f,.99f);
+            Label(Place(level,"Level label",0,.48f,1,1),persian?"level":"Lv",Muted,20);
+            Label(Place(trust,"Trust label",0,.48f,1,1),persian?"reputation":"Rep",Muted,20);
+            parts.Level=DynamicAccountText(Place(level,"Level value",0,0,1,.48f),24);
+            parts.Trust=DynamicAccountText(Place(trust,"Trust value",0,0,1,.48f),24);
+            if(persian)_profilePartsFa=parts;else _profileParts=parts;
+            RenderProfileStrip(parts,persian);
+        }
+
+        private void RenderProfileStrip(ProfileStripParts parts,bool persian)
+        {
+            if(parts==null)return;
+            var sample=_accountSnapshot;
+            parts.Name.text=sample==null?LobbyPresentationPolicy.UnknownValue:sample.nickname;
+            parts.Level.text=LobbyAccountPresentation.Level(sample,persian);
+            parts.Trust.text=LobbyAccountPresentation.Trust(sample,persian);
+            int avatar=LobbyAccountPresentation.Avatar(sample);
+            parts.Avatar.texture=avatar==0?null:StarterAvatarPreview.Get(avatar);
+            parts.Avatar.enabled=avatar>0;parts.AvatarUnknown.enabled=avatar==0;
         }
 
         private void Title(RectTransform page, string heading, string subheading)
@@ -919,6 +990,7 @@ namespace Hokmnameh.Unity
             {
                 if (_faRects.TryGetValue(value, out crop)) atlas = _faAtlas;
                 else if (_metricFaRects.TryGetValue(value, out crop)) atlas = _metricFaAtlas;
+                else if (_profileFaRects.TryGetValue(value, out crop)) atlas = _profileFaAtlas;
                 else if (_luckyFaRects.TryGetValue(value, out crop)) atlas = _luckyFaAtlas;
                 else if (_luckyDetailFaRects.TryGetValue(value, out crop)) atlas = _luckyDetailFaAtlas;
                 else if (_rankedFaRects.TryGetValue(value, out crop)) atlas = _rankedFaAtlas;
