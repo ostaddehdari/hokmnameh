@@ -29,3 +29,15 @@ interactive cancels its preview without a local append. These are client-side
 presentation fences, not changes to server authority, catalog, claim or puzzle rules.
 The portable test enumerates all 64 account mutation combinations and verifies
 the fixed status vocabulary in the bounded shaping grammar. No physical UI pass.
+
+## Follow-up: literal title and clue identity
+
+An approved collection title (Crown/Hall, showcase, cached archive) or issued
+Hall clue remains literal even when its English or approved logical string
+happens to equal a UI key such as Back, Locked or Solved. These paths bypass
+fixed-label atlas lookup and resolve spoken text once from the explicit
+approved language value, not through the control-label dictionary again.
+Fixed status/command labels still use their existing translation route.
+Synthetic fixtures cover fixed and literal collisions including an atlas-only
+key. No new clue, artwork, reward, content approval or real UI/TalkBack
+acceptance is introduced.

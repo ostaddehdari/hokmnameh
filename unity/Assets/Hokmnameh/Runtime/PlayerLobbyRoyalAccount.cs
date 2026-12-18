@@ -36,15 +36,11 @@ namespace Hokmnameh.Unity
             if(names!=null)foreach(var row in names.text.Split(new[]{'\n','\r'},StringSplitOptions.RemoveEmptyEntries))
             {int i=row.IndexOf('|');if(i>0)_royalAccountFaNames[row.Substring(0,i)]=row.Substring(i+1);}
         }
-        private void RoyalAccountAccessible(RectTransform control,string label,AccessibilityRole role,Action action=null)
+        private void RoyalAccountAccessible(RectTransform control,string label,AccessibilityRole role,Action action=null,bool literal=false)
         {
             var hierarchy=_royalAccountAccessibility;
             if(hierarchy==null)return;
-            if(_persian)
-            {
-                if(RoyalUiWords.Persian(label) is string logical)label=logical;
-                else if(_royalAccountFaNames.TryGetValue(label,out var translated))label=translated;
-            }
+            label=RoyalUiWords.ResolveLabel(label,null,_persian,literal,_royalAccountFaNames);
             var node=hierarchy.AddNode(label,null);node.role=role;
             node.frameGetter=()=>
             {
@@ -131,13 +127,13 @@ namespace Hokmnameh.Unity
                 var hierarchy=_royalAccountAccessibility;
                 _royalAccountRoot=OverlayFrame("Royal own account",_persian,out var pane);
                 void Line(string value,float lower,float upper,int size=25,string spoken=null,bool approvedTranslation=false,
-                    float left=.07f,float right=.93f)
+                    float left=.07f,float right=.93f,bool literal=false)
                 {
                     var node=Place(pane,"Server text",left,lower,right,upper);
-                    if(_persian&&spoken==null&&RoyalUiWords.Persian(value) is string translated)
-                    {spoken=translated;approvedTranslation=true;}
-                    Label(node,value,Paper,size,FontStyle.Bold,approvedTranslation&&_persian?spoken:null);
-                    RoyalAccountAccessible(node,spoken??value,AccessibilityRole.StaticText);
+                    string logical=RoyalUiWords.ResolveLabel(value,spoken,_persian,literal,_royalAccountFaNames);
+                    bool prefer=_persian&&(approvedTranslation||!literal&&spoken==null&&logical!=value);
+                    Label(node,value,Paper,size,FontStyle.Bold,prefer?logical:null,literal);
+                    RoyalAccountAccessible(node,logical,AccessibilityRole.StaticText,literal:true);
                 }
                 Button ActionCard(string title,float left,float lower,float right,float upper,Action action,bool accountMutation=false,string preferredLogical=null)
                 {
@@ -168,14 +164,14 @@ namespace Hokmnameh.Unity
                     else
                     {
                         Line(_royalArchiveFresh?"Read-only archive":"Cached archive · read-only",.80f,.89f,25);
-                        Line(archive.ObservedAtUtc,.73f,.80f,19);
+                        Line(archive.ObservedAtUtc,.73f,.80f,19,literal:true);
                         if(archive.Entries.Count==0)Line("No past season progress",.45f,.64f,27);
                         else
                         {
                             _royalAccountIndex=Mathf.Clamp(_royalAccountIndex,0,archive.Entries.Count-1);
                             var entry=archive.Entries[_royalAccountIndex];
-                            Line(entry.Season,.65f,.73f,28);
-                            Line(entry.TitleEn,.53f,.65f,34,_persian?entry.TitleFa:entry.TitleEn,true);
+                            Line(entry.Season,.65f,.73f,28,literal:true);
+                            Line(entry.TitleEn,.53f,.65f,34,_persian?entry.TitleFa:entry.TitleEn,true,literal:true);
                             Line("Fiction",.48f,.53f,18);
                             Line(entry.State,.40f,.48f,25);
                             Line(entry.Progress(_persian),.31f,.40f,30);
@@ -211,7 +207,7 @@ namespace Hokmnameh.Unity
                         {
                             _royalAccountIndex=Mathf.Clamp(_royalAccountIndex,0,eligible.Length-1);
                             var chosen=eligible[_royalAccountIndex];
-                            Line(chosen.titleEn,.58f,.72f,35,_persian?chosen.titleFa:chosen.titleEn,true);
+                            Line(chosen.titleEn,.58f,.72f,35,_persian?chosen.titleFa:chosen.titleEn,true,literal:true);
                             Line(settings.selected.Any(x=>x.Matches(chosen))?"Selected":"Not selected",.49f,.57f);
                             var selection=settings.Toggle(chosen);
                             if(selection!=null&&_modifyRoyalShowcase!=null)
@@ -240,7 +236,7 @@ namespace Hokmnameh.Unity
                     var c=all[_royalAccountIndex];int pages=(c.pieces.Length+15)/16;
                     _royalPiecePage=Mathf.Clamp(_royalPiecePage,0,pages-1);
                     // Prefer supported Persian visual text; approved English is the bounded-renderer fallback.
-                    Line(c.titleEn,.82f,.89f,30,_persian?c.titleFa:c.titleEn,true);
+                    Line(c.titleEn,.82f,.89f,30,_persian?c.titleFa:c.titleEn,true,literal:true);
                     Line("Fiction",.79f,.82f,18);
                     Line(c.State,.752f,.79f,21);
                     if(c.focused)

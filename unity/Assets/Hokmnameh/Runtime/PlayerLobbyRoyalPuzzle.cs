@@ -66,13 +66,13 @@ namespace Hokmnameh.Unity
             bool CurrentPanel()=>RoyalPanelInputPolicy.CanInvokeAction(
                 ReferenceEquals(hierarchy,_royalAccountAccessibility),_overlay==LobbyOverlay.RoyalAccount&&_royalAccountPuzzle,
                 isActiveAndEnabled&&pane!=null&&pane.gameObject.activeInHierarchy,true);
-            void Line(string value,float lo,float hi,int size=25,string spoken=null,bool approvedTranslation=false)
+            void Line(string value,float lo,float hi,int size=25,string spoken=null,bool approvedTranslation=false,bool literal=false)
             {
                 var line=Place(pane,"Hall text",.06f,lo,.94f,hi);
-                if(_persian&&spoken==null&&RoyalUiWords.Persian(value) is string translated)
-                {spoken=translated;approvedTranslation=true;}
-                Label(line,value,Paper,size,FontStyle.Bold,approvedTranslation&&_persian?spoken:null);
-                RoyalAccountAccessible(line,spoken??value,AccessibilityRole.StaticText);
+                string logical=RoyalUiWords.ResolveLabel(value,spoken,_persian,literal,_royalAccountFaNames);
+                bool prefer=_persian&&(approvedTranslation||!literal&&spoken==null&&logical!=value);
+                Label(line,value,Paper,size,FontStyle.Bold,prefer?logical:null,literal);
+                RoyalAccountAccessible(line,logical,AccessibilityRole.StaticText,literal:true);
             }
             Button Act(string title,float x0,float y0,float x1,float y1,Action action,bool enabled=true)
             {
@@ -145,7 +145,7 @@ namespace Hokmnameh.Unity
                 }
                 else if(_hallBusy||_hallUnknown||_hallReceipt?.status=="Solved"||AwaitingSolved())
                     Line("Progress and rewards are not live",.415f,.555f);
-                else if(_hallHintShown)Line(hall.hintEn,.385f,.555f,23,_persian?hall.hintFa:hall.hintEn,true);
+                else if(_hallHintShown)Line(hall.hintEn,.385f,.555f,23,_persian?hall.hintFa:hall.hintEn,true,literal:true);
                 if(CanEdit())
                 {
                     Act(_hallHintShown?"Hide clue":"Free clue",.08f,.27f,.49f,.38f,()=>

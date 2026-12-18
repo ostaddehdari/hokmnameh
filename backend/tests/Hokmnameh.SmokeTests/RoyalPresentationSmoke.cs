@@ -77,6 +77,20 @@ internal static class RoyalPresentationSmoke
         for(int bits=0;bits<64;bits++)
             assert(RoyalPanelInputPolicy.CanInvokeAccountMutation((bits&1)!=0,(bits&2)!=0,(bits&4)!=0,(bits&8)!=0,
                 (bits&16)!=0,(bits&32)!=0)==(bits==63),"exact account, modal, pane and button required for mutation");
+        var atlasNames=new Dictionary<string,string>{{"Back","Atlas back"},{"LegacyClue","سرنخ ثابت"}};
+        assert(RoyalUiWords.ResolveLabel("Back",null,true,false,atlasNames)=="بازگشت"&&
+            RoyalUiWords.ResolveLabel("LegacyClue",null,true,false,atlasNames)=="سرنخ ثابت",
+            "fixed Royal controls retain logical and atlas-name translation");
+        foreach(string value in new[]{"Back","Solved","Locked","LegacyClue"})
+        {
+            assert(RoyalUiWords.ResolveLabel(value,null,true,true,atlasNames)==value&&
+                RoyalUiWords.ResolveLabel(value,"نام مصوب",true,true,atlasNames)=="نام مصوب"&&
+                RoyalUiWords.ResolveLabel("عنوان",value,true,true,atlasNames)==value&&
+                RoyalUiWords.ResolveLabel(value,null,false,true,atlasNames)==value&&
+                !LobbyPresentationPolicy.CanUseUiLabelAtlas(true,true),
+                "literal server title or clue and its explicit logical translation cannot become fixed UI text");
+        }
+        Console.WriteLine("PASS: S06-W06-T01/T02/T04/T05 literal Royal title and clue cannot alias fixed UI or spoken labels; synthetic only");
         Console.WriteLine("PASS: Royal claim/access/showcase localized status grammar and exact account mutation fence (64 cases)");
         var collection=new RoyalPlayerCollectionSample{collectionId="CROWN_GOLD_01",revision="r1",titleFa="تاج‌شکسته",
             titleEn="Broken Crown",classificationFa="افسانه‌ای",classificationEn="Fiction",artworkKey="crown",rewardKind="Avatar",
