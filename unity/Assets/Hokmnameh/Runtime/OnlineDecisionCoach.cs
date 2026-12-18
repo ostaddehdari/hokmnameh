@@ -1,6 +1,5 @@
 using System;
 using System.Collections;
-using System.Globalization;
 using System.Text;
 using Hokmnameh.Core;
 using UnityEngine;
@@ -8,133 +7,6 @@ using UnityEngine.Networking;
 
 namespace Hokmnameh.Unity
 {
-    [Serializable] internal sealed class CoachEstimate
-    {
-        public double estimate, lower, upper;
-
-        internal bool IsProbability() => lower >= 0 && lower <= estimate && estimate <= upper && upper <= 1;
-    }
-
-    [Serializable] internal sealed class CoachOption
-    {
-        public int ordinal;
-        public bool chosen, best;
-        public CoachEstimate winRate;
-    }
-
-    [Serializable] internal sealed class CoachChoice
-    {
-        public int selectedValue, modelBestValue, tip;
-    }
-
-    [Serializable] internal sealed class CoachQuality
-    {
-        public long beforeSequence;
-        public int round, kind, horizon, samples;
-        public string model;
-        public CoachEstimate headroom;
-        public CoachOption[] options;
-        public CoachChoice coach;
-
-        internal bool IsValidFor(CoachDecision row, bool expectsLabels)
-        {
-            if (beforeSequence != row.beforeSequence || round != row.round || kind != row.kind ||
-                horizon != (row.IsTrump ? 1 : 0) || samples != row.samples || model != row.model ||
-                headroom == null || !headroom.IsProbability() ||
-                Math.Abs(headroom.estimate - (row.bestEstimate - row.chosenEstimate)) > 1e-9 ||
-                options == null || options.Length is < 1 or > 13 || (row.IsTrump && options.Length != 4))
-                return false;
-
-            int selected = -1, best = -1;
-            for (int i = 0; i < options.Length; i++)
-            {
-                var option = options[i];
-                if (option == null || option.ordinal != i || option.winRate == null ||
-                    !option.winRate.IsProbability() || option.winRate.estimate > row.bestEstimate)
-                    return false;
-                if (option.chosen)
-                {
-                    if (selected >= 0 || option.winRate.estimate != row.chosenEstimate ||
-                        option.winRate.lower != row.chosenLower || option.winRate.upper != row.chosenUpper)
-                        return false;
-                    selected = i;
-                }
-                if (option.best)
-                {
-                    if (best >= 0 || option.winRate.estimate != row.bestEstimate) return false;
-                    best = i;
-                }
-            }
-            if (selected < 0 || best < 0) return false;
-            if (!expectsLabels) return coach == null;
-            if (coach == null) return false;
-            if (row.IsTrump) return coach.tip == 5 && coach.selectedValue == selected && coach.modelBestValue == best;
-            if ((uint)coach.selectedValue >= 52u || (uint)coach.modelBestValue >= 52u ||
-                coach.selectedValue.CompareTo(coach.modelBestValue) != selected.CompareTo(best))
-                return false;
-            return coach.tip switch
-            {
-                1 => options.Length == 1,
-                2 or 4 => options.Length > 1,
-                3 => options.Length > 1 &&
-                    HokmGame.SuitOf(coach.selectedValue) == HokmGame.SuitOf(coach.modelBestValue),
-                _ => false
-            };
-        }
-    }
-
-    [Serializable] internal sealed class CoachDecision
-    {
-        public long beforeSequence;
-        public int round, kind, samples;
-        public string model;
-        public double chosenEstimate, bestEstimate, chosenLower, chosenUpper;
-        public CoachQuality quality;
-
-        internal bool IsTrump => kind == 0;
-
-        internal bool IsValid(long terminalVersion, bool expectsQuality, bool expectsLabels) =>
-            beforeSequence > 0 && beforeSequence < terminalVersion && round is >= 1 and <= 13 &&
-            kind is 0 or 1 && samples == 128 &&
-            model == (IsTrump ? "classic-match-uniform-first-five-low-rank-v1" : "classic-round-uniform-low-rank-v1") &&
-            chosenLower >= 0 && chosenLower <= chosenEstimate && chosenEstimate <= chosenUpper && chosenUpper <= 1 &&
-            bestEstimate >= chosenEstimate && bestEstimate <= 1 &&
-            (expectsQuality ? quality != null && quality.IsValidFor(this, expectsLabels) : quality == null);
-    }
-
-    [Serializable] internal sealed class CoachReport
-    {
-        public string modelVersion, observationVersion, status, expiresAt;
-        public int observed, inspected;
-        public CoachDecision[] summaries;
-
-        [NonSerialized] internal DateTimeOffset Expiry;
-
-        internal bool IsValid(long terminalVersion, DateTimeOffset now)
-        {
-            bool hasLabels = modelVersion == "classic-seat-coach-report-v3";
-            bool hasQuality = hasLabels || modelVersion == "classic-seat-quality-report-v2";
-            if ((!hasQuality && modelVersion != "classic-seat-baseline-report-v1") ||
-                observationVersion != "hokmnameh-decision-observation-v2" ||
-                !DateTimeOffset.TryParse(expiresAt, CultureInfo.InvariantCulture, DateTimeStyles.None, out var expiry) ||
-                expiry <= now || expiry > now.AddDays(8))
-                return false;
-            Expiry = expiry;
-            if (status is "pending" or "unavailable") return summaries == null || summaries.Length == 0;
-            if (status != "ready" || observed < 0 || observed >= terminalVersion || inspected < 0 ||
-                inspected > observed || inspected > 8 || summaries == null || summaries.Length > inspected)
-                return false;
-            long previous = 0;
-            foreach (var row in summaries)
-            {
-                if (row == null || row.beforeSequence <= previous ||
-                    !row.IsValid(terminalVersion, hasQuality, hasLabels)) return false;
-                previous = row.beforeSequence;
-            }
-            return true;
-        }
-    }
-
     internal enum DecisionCoachState { Closed, Loading, Pending, Ready, Retry, Unavailable }
 
     public sealed partial class OnlineClient
@@ -231,10 +103,9 @@ namespace Hokmnameh.Unity
         {
             scope = default;
             if (_stopped || SessionRejected || string.IsNullOrEmpty(_token) || AwaitingRoomState ||
-                State?.room is not { started: true, mode: "free" or "practice", phase: (int)GamePhase.Finished } room ||
-                State.game?.phase != (int)GamePhase.Finished || State.game.yourSeat != _roomSeat ||
-                _roomSeat is < 0 or > 3 || State.stateVersion is < 1 or > 2048 ||
-                State.stateVersion != _lastAcceptedRoomVersion ||
+                State?.room is not { } room || State.game == null ||
+                !CoachPresentation.FinishedScope(room.mode,room.started,room.phase,State.game.phase,
+                    _roomSeat,State.game.yourSeat,State.stateVersion,_lastAcceptedRoomVersion,AwaitingRoomState) ||
                 !string.Equals(room.id, _roomId, StringComparison.OrdinalIgnoreCase) ||
                 !Guid.TryParse(_roomId, out var match) || match == Guid.Empty ||
                 !Uri.TryCreate(_baseUrl, UriKind.Absolute, out var uri) ||

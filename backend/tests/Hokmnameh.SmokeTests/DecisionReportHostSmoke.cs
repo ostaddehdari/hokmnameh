@@ -32,7 +32,7 @@ internal static class DecisionReportHostSmoke
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Configuration.AddInMemoryCollection(new Dictionary<string,string?>{
             ["ConnectionStrings:Postgres"]=cs,["Hokm:AuditKeyBase64"]=auditKey,
-            ["Hokm:DecisionReports:Enabled"]="true",["Hokm:DecisionReports:ApprovedRevision"]=DecisionReportStore.QualityModel});
+            ["Hokm:DecisionReports:Enabled"]="true",["Hokm:DecisionReports:ApprovedRevision"]=DecisionReportStore.CoachModel});
         builder.Services.AddSingleton<AuthService>();
         builder.Services.AddRateLimiter(options=>options.AddFixedWindowLimiter("authenticated-command",o=>
         {o.PermitLimit=300;o.Window=TimeSpan.FromMinutes(1);o.QueueLimit=0;}));
@@ -92,7 +92,7 @@ internal static class DecisionReportHostSmoke
         async Task<string?> Status()
         {
             using var cmd=new NpgsqlCommand("SELECT status FROM decision_report_jobs_v1 WHERE match_id=@m AND owner_id=@a AND model_version=@v",db);
-            cmd.Parameters.AddWithValue("m",terminal);cmd.Parameters.AddWithValue("a",accounts[0]);cmd.Parameters.AddWithValue("v",DecisionReportStore.QualityModel);
+            cmd.Parameters.AddWithValue("m",terminal);cmd.Parameters.AddWithValue("a",accounts[0]);cmd.Parameters.AddWithValue("v",DecisionReportStore.CoachModel);
             return (await cmd.ExecuteScalarAsync(ct)) as string;
         }
         await app.StartAsync(ct);
@@ -145,9 +145,49 @@ internal static class DecisionReportHostSmoke
                     result.RootElement.GetProperty("status").GetString()=="ready"&&result.RootElement.GetProperty("summaries").GetArrayLength()>0&&
                     (await Request(terminal,HttpMethod.Get,foreign)).Code==404,
                     "hosted worker produces owner-only completed report and idempotent request");
+            // Exact response from the authenticated hosted route, consumed by
+            // the same pure DTO and display policy that Unity calls.
+            long terminalVersion;
+            using (var seq=new NpgsqlCommand("SELECT audit_sequence FROM recorded_matches WHERE id=@m",db))
+            {
+                seq.Parameters.AddWithValue("m",terminal);
+                terminalVersion=(long)(await seq.ExecuteScalarAsync(ct))!;
+            }
+            var ui=JsonSerializer.Deserialize<Hokmnameh.Unity.CoachReport>(read.Body,jsonOptions);
+            assert(ui is not null&&ui.IsValid(terminalVersion,DateTimeOffset.UtcNow)&&ui.status=="ready"&&ui.summaries.Length>0,
+                "S11-W03-T02 actual hosted coach V3 HTTP maps to exact Unity wire");
+            foreach(var row in ui!.summaries)
+            {
+                assert(Hokmnameh.Unity.CoachPresentation.TryChoice(row,out var selected,out var best,out var tip)&&
+                    selected>=0&&best>=0&&tip is >=1 and <=5&&
+                    Hokmnameh.Unity.CoachPresentation.Range(row.chosenLower,row.chosenUpper).Contains("%")&&
+                    Hokmnameh.Unity.CoachPresentation.Inconclusive(row)==(row.quality.headroom.estimate>0&&row.quality.headroom.lower<=0),
+                    "S11-W03-T02 own choice, model choice, tip and bounded uncertainty display from actual report");
+            }
+            int finished=(int)GamePhase.Finished;
+            assert(Hokmnameh.Unity.CoachPresentation.FinishedScope("free",true,finished,finished,0,0,terminalVersion,terminalVersion,false)&&
+                !Hokmnameh.Unity.CoachPresentation.FinishedScope("ranked",true,finished,finished,0,0,terminalVersion,terminalVersion,false)&&
+                !Hokmnameh.Unity.CoachPresentation.FinishedScope("free",true,finished,finished,0,1,terminalVersion,terminalVersion,false)&&
+                !Hokmnameh.Unity.CoachPresentation.FinishedScope("free",true,finished,finished,0,0,terminalVersion,terminalVersion-1,false)&&
+                !Hokmnameh.Unity.CoachPresentation.FinishedScope("free",true,finished,finished,0,0,terminalVersion,terminalVersion,true),
+                "S11-W03-T02 terminal-only same-seat fresh-cursor learning policy");
+            // Compare the actual validated rows, never mix round and match horizons.
+            foreach(int kind in new[]{0,1})
+            {
+                var gaps=ui.summaries.Where(x=>x.kind==kind&&x.quality!=null).Select(x=>x.quality.headroom.estimate).ToArray();
+                bool compared=Hokmnameh.Unity.CoachPresentation.TryCompare(ui,kind,out var early,out var late);
+                assert(compared==(gaps.Length>=4)&&(!compared||(Math.Abs(early-gaps.Take(gaps.Length/2).Average())<1e-10&&
+                    Math.Abs(late-gaps.Skip(gaps.Length/2).Average())<1e-10)),
+                    "S11-W03-T02 matched-horizon progress comparison with at least two observations per half");
+            }
+            var invalid=JsonSerializer.Deserialize<Hokmnameh.Unity.CoachReport>(read.Body,jsonOptions)!;
+            invalid.summaries[0].quality.coach.selectedValue=99;
+            assert(!invalid.IsValid(terminalVersion,DateTimeOffset.UtcNow)&&!ui.IsValid(0,DateTimeOffset.UtcNow)&&
+                !ui.IsValid(terminalVersion,DateTimeOffset.UtcNow.AddDays(9)),
+                "S11-W03-T02 malformed own choice, cursor and expired report fail closed");
             using(var count=new NpgsqlCommand("SELECT count(*) FROM decision_report_jobs_v1 WHERE match_id=@m AND owner_id=@a AND model_version=@v",db))
             {
-                count.Parameters.AddWithValue("m",terminal);count.Parameters.AddWithValue("a",accounts[0]);count.Parameters.AddWithValue("v",DecisionReportStore.QualityModel);
+                count.Parameters.AddWithValue("m",terminal);count.Parameters.AddWithValue("a",accounts[0]);count.Parameters.AddWithValue("v",DecisionReportStore.CoachModel);
                 assert((long)(await count.ExecuteScalarAsync(ct))! == 1,"hosted report request is durable and unique");
             }
             // Guard against a gross synchronous stall, not an asserted SLA.
