@@ -69,10 +69,24 @@ internal static class RealtimeTransportSmoke
             "{\"type\":\"state\",\"payload\":{\"stateVersion\":12}}",
             "{\"type\":\"state\",\"stateVersion\":12}{}",
             "{\"\\u0074ype\":\"state\",\"stateVersion\":12}",
-            "{\"type\":\"state\",\"stateVersion\":12,\"payload\":[}}"
+            "{\"type\":\"state\",\"stateVersion\":12,\"payload\":[}}",
+            "{\"type\":\"state\",\"stateVersion\":999,\"payload\":{\"note\":}}",
+            "{\"type\":\"state\",\"stateVersion\":999,\"payload\":{\"note\":true,}}",
+            "{\"type\":\"state\",\"stateVersion\":999,\"payload\":[1,]}",
+            "{\"type\":\"state\",\"stateVersion\":999,\"payload\":[1 2]}",
+            "{\"type\":\"state\",\"stateVersion\":999,\"payload\":{\"x\":01}}",
+            "{\"type\":\"state\",\"stateVersion\":999,\"payload\":{\"x\":1e}}",
+            "{\"type\":\"state\",\"stateVersion\":999,\"payload\":{\"x\":truex}}",
+            "{\"type\":\"state\",\"stateVersion\":999,\"payload\":{\"x\":\"\\q\"}}",
+            "{\"type\":\"state\",\"stateVersion\":999,\"payload\":{\"x\":1,\"x\":2}}",
+            "{\"type\":\"state\",\"stateVersion\":999,\"payload\":{\"x\":1,\"\\u0078\":2}}",
+            "{\"type\":\"state\",\"stateVersion\":999,\"roomId\":\"first\",\"roomId\":\"other\"}",
+            "{\"type\":\"state\",\"stateVersion\":999,\"payload\":" + new string('[', 65) + "0" + new string(']', 65) + "}"
         }) Check(!RealtimeEnvelope.TryStateVersion(invalid, out _), "non-state or ambiguous top-level frame");
         const string newest = "{ \"stateVersion\" : 12, \"payload\":{\"note\":\"سلام\",\"type\":\"other\"}, \"type\" : \"state\" }";
         Check(RealtimeEnvelope.TryStateVersion(newest, out var version) && version == 12, "top-level field order and fragmented Unicode");
+        Check(RealtimeEnvelope.TryStateVersion("{\"type\":\"state\",\"stateVersion\":13,\"payload\":{\"nested\":[null,true,false,{},[], -0.5e+2, 0, \"\\u0633\\n\"]}}", out var nestedVersion)
+            && nestedVersion == 13, "canonical nested values and escaped text");
         var mailbox = new RealtimeMailbox();
         long mb = mailbox.Begin();
         mailbox.Publish(mb, newest, 12);
@@ -109,6 +123,10 @@ internal static class RealtimeTransportSmoke
             {
                 if (attempt == 1)
                 {
+                    // A malformed high version must not poison the mailbox's
+                    // version fence. Both poison frames precede the healthy frame.
+                    await Text(socket, "{\"type\":\"state\",\"stateVersion\":9999,\"payload\":{\"state\":}}", ct.Token);
+                    await Text(socket, "{\"type\":\"state\",\"stateVersion\":9998,\"payload\":{\"seat\":0,\"seat\":1}}", ct.Token);
                     await Text(socket, newest, ct.Token, fragment: true);
                     await Text(socket, "{\"type\":\"state\",\"stateVersion\":11}", ct.Token);
                     await Text(socket, "{\"type\":\"pong\",\"hidden\":{\"type\":\"state\",\"stateVersion\":999}}", ct.Token);
@@ -153,6 +171,7 @@ internal static class RealtimeTransportSmoke
             Check(await secondAck.Task.WaitAsync(deadline.Token) == 14, "old transport ACK not sent on new socket");
             Check(Volatile.Read(ref connections) == 2, "exactly two isolated connections");
             Console.WriteLine("PASS: S04-W02-T03 actual ClientWebSocket loopback, fragmented Persian UTF-8, stale/ambiguous frame rejection, oversized reconnect and ACK isolation");
+            Console.WriteLine("PASS: S04-W02-T03 malformed nested JSON and duplicate-property versions cannot poison the real transport mailbox");
         }
         finally
         {

@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Diagnostics;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Net.WebSockets;
@@ -130,8 +131,9 @@ namespace Hokmnameh.Unity
     }
 
     // Inspect only the canonical top-level wire envelope, not a nested
-    // payload or a quoted occurrence of "type". Unity's main thread still
-    // decodes and validates the complete room snapshot before ACK/input.
+    // payload or a quoted occurrence of "type". Validate the entire bounded
+    // JSON grammar and canonical unique property names before advancing the
+    // mailbox high-watermark. Unity still validates room/seat/proof before ACK.
     internal static class RealtimeEnvelope
     {
         internal static bool TryStateVersion(string text, out long version)
@@ -142,10 +144,11 @@ namespace Hokmnameh.Unity
             long seenVersion = -1;
             White(text, ref i);
             if (i == text.Length || text[i++] != '{') return false;
+            var keys = new HashSet<string>(StringComparer.Ordinal);
             while (true)
             {
                 White(text, ref i);
-                if (!Quoted(text, ref i, out var key, out var escapedKey) || escapedKey) return false;
+                if (!Quoted(text, ref i, out var key, out var escapedKey) || escapedKey || !keys.Add(key)) return false;
                 White(text, ref i);
                 if (i == text.Length || text[i++] != ':') return false;
                 White(text, ref i);
@@ -164,7 +167,7 @@ namespace Hokmnameh.Unity
                         return false;
                     hasVersion = true;
                 }
-                else if (!SkipValue(text, ref i)) return false;
+                else if (!SkipValue(text, ref i, 1)) return false;
                 White(text, ref i);
                 if (i == text.Length) return false;
                 char next = text[i++];
@@ -213,46 +216,91 @@ namespace Hokmnameh.Unity
             return false;
         }
 
-        private static bool SkipValue(string text, ref int i)
+        // Canonical server DTOs use unescaped property names. Accept arbitrary
+        // escaped string values (including Persian labels), but reject escaped
+        // or repeated property names rather than passing ambiguous snapshots
+        // to a second parser with different duplicate-key semantics.
+        private static bool SkipValue(string text, ref int i, int depth)
         {
+            if (depth > 64) return false;
+            White(text, ref i);
             if (i == text.Length) return false;
-            if (text[i] == '"') return Quoted(text, ref i, out _, out _);
-            if (text[i] == '{' || text[i] == '[')
+            char first = text[i];
+            if (first == '"') return Quoted(text, ref i, out _, out _);
+            if (first == '{')
             {
-                var stack = new char[64];
-                int depth = 0;
-                while (i < text.Length)
-                {
-                    char c = text[i];
-                    if (c == '"')
-                    {
-                        if (!Quoted(text, ref i, out _, out _)) return false;
-                        continue;
-                    }
-                    i++;
-                    if (c == '{' || c == '[')
-                    {
-                        if (depth == stack.Length) return false;
-                        stack[depth++] = c == '{' ? '}' : ']';
-                    }
-                    else if (c == '}' || c == ']')
-                    {
-                        if (depth == 0 || c != stack[--depth]) return false;
-                        if (depth == 0) return true;
-                    }
-                    else if (c < 32 && !Space(c)) return false;
-                }
-                return false;
-            }
-            // Unknown primitives are passed to the main snapshot decoder.
-            // Only consume one value, never another top-level property.
-            int start = i;
-            while (i < text.Length && !Space(text[i]) && text[i] != ',' && text[i] != '}')
-            {
-                if (text[i] == '"' || text[i] == '{' || text[i] == '[' || text[i] == ']' || text[i] == ':') return false;
                 i++;
+                White(text, ref i);
+                if (Take(text, ref i, '}')) return true;
+                var keys = new HashSet<string>(StringComparer.Ordinal);
+                while (true)
+                {
+                    White(text, ref i);
+                    if (!Quoted(text, ref i, out var key, out var escaped) || escaped || !keys.Add(key)) return false;
+                    White(text, ref i);
+                    if (!Take(text, ref i, ':') || !SkipValue(text, ref i, depth + 1)) return false;
+                    White(text, ref i);
+                    if (Take(text, ref i, '}')) return true;
+                    if (!Take(text, ref i, ',')) return false;
+                }
             }
-            return i > start;
+            if (first == '[')
+            {
+                i++;
+                White(text, ref i);
+                if (Take(text, ref i, ']')) return true;
+                while (true)
+                {
+                    if (!SkipValue(text, ref i, depth + 1)) return false;
+                    White(text, ref i);
+                    if (Take(text, ref i, ']')) return true;
+                    if (!Take(text, ref i, ',')) return false;
+                }
+            }
+            if (first == 't') return Literal(text, ref i, "true");
+            if (first == 'f') return Literal(text, ref i, "false");
+            if (first == 'n') return Literal(text, ref i, "null");
+            return Number(text, ref i);
+        }
+
+        private static bool Take(string text, ref int i, char expected)
+        {
+            if (i >= text.Length || text[i] != expected) return false;
+            i++;
+            return true;
+        }
+
+        private static bool Literal(string text, ref int i, string literal)
+        {
+            if (text.Length - i < literal.Length ||
+                string.CompareOrdinal(text, i, literal, 0, literal.Length) != 0) return false;
+            i += literal.Length;
+            return true;
+        }
+
+        private static bool Number(string text, ref int i)
+        {
+            Take(text, ref i, '-');
+            if (i == text.Length || !Digit(text[i])) return false;
+            if (text[i++] != '0')
+                while (i < text.Length && Digit(text[i])) i++;
+            if (Take(text, ref i, '.'))
+            {
+                int start = i;
+                while (i < text.Length && Digit(text[i])) i++;
+                if (i == start) return false;
+            }
+            if (i < text.Length && (text[i] == 'e' || text[i] == 'E'))
+            {
+                i++;
+                if (i < text.Length && (text[i] == '+' || text[i] == '-')) i++;
+                int start = i;
+                while (i < text.Length && Digit(text[i])) i++;
+                if (i == start) return false;
+            }
+            // The caller requires a legal delimiter; e.g. 01/truex cannot
+            // become valid by ending this token at the first canonical value.
+            return true;
         }
     }
 
