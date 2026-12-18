@@ -37,13 +37,21 @@ internal sealed class PostgresRoyalSchedule(string connectionString)
         tx.Commit();return RoyalPublicationDecision.InsertRevision;
     }
 
-    internal static RoyalCollectionSchedule? Read(NpgsqlConnection c,NpgsqlTransaction tx,RoyalContentRevision key)
+    internal static RoyalCollectionSchedule? Read(NpgsqlConnection c,NpgsqlTransaction tx,RoyalContentRevision key,
+        DateTimeOffset? effectiveAt=null)
     {
+        var at=effectiveAt??DateTimeOffset.UtcNow;
+        if(at==default||at.Offset!=TimeSpan.Zero)return null;
         using var cmd=Cmd(c,tx,"""
-            SELECT policy_id,policy_revision,period,season_id,starts_at,ends_before,archive_policy
+            SELECT policy_id,policy_revision,period,season_id,starts_at,ends_before,archive_policy,approval_id,approved_at
             FROM royal_collection_schedules_v1 WHERE collection_id=@id AND collection_revision=@r
             """,("id",key.Id),("r",key.Revision));
         using var row=cmd.ExecuteReader();if(!row.Read())return null;
+        // A schedule's content is immutable, but its authority does not
+        // travel backward in time. A match-start/read cannot use a later
+        // approval or a missing/empty approval identity.
+        var approval=new RoyalContentApproval(key,row.GetGuid(7),row.GetFieldValue<DateTimeOffset>(8));
+        if(!approval.ValidFor(key,at))return null;
         RankedSeasonWindow? season=row.IsDBNull(3)?null:new(row.GetString(3),row.GetFieldValue<DateTimeOffset>(4),row.GetFieldValue<DateTimeOffset>(5));
         RoyalArchivePolicy? archive=row.IsDBNull(6)?null:(RoyalArchivePolicy)row.GetInt16(6);
         var schedule=new RoyalCollectionSchedule(key,new(row.GetString(0),row.GetString(1)),(RoyalCollectionPeriod)row.GetInt16(2),season,archive,true);
@@ -58,7 +66,7 @@ internal sealed class PostgresRoyalSchedule(string connectionString)
               AND collection_revision=@r AND compensation_id IS NULL)
             """,("a",account),("id",key.Id),("r",key.Revision));
         bool progress=query.ExecuteScalar() is true;
-        var schedule=Read(c,tx,key);
+        var schedule=Read(c,tx,key,at);
         return schedule==null?(progress?RoyalSeasonalAccess.ExistingProgressOnly:RoyalSeasonalAccess.Unavailable):
             RoyalSeasonalCollections.AccessAt(schedule,at,paused,progress);
     }
