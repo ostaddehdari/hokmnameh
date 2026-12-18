@@ -52,6 +52,33 @@ internal static class PresentationAssetSmoke
         var wrongAsset=Graph(root);wrongAsset[0]=new(key,"Assets/Hokmnameh/Art/other.png",LocalBundleGraphPolicy.AssetProvider,new[]{1,3});
         assert(!Check(root,wrongAsset)&&!Check(root,Graph(root),new[]{approved[0],approved[0],approved[2]}),
             "exact reviewed asset and unique complete bundle set");
+        // Case-exact catalog paths must remain distinct on both Android and
+        // case-insensitive developer filesystems; no file/directory conflicts.
+        LocalBundleLocation[] WithPaths(string prefix,string[] paths)
+        {
+            var graph=Graph(prefix);
+            for(int i=1;i<graph.Length;i++)
+                graph[i]=new("ignored",prefix+"/"+paths[i-1],LocalBundleGraphPolicy.BundleProvider,
+                    i==2?Array.Empty<int>():new[]{2});
+            return graph;
+        }
+        foreach(string prefix in new[]{root,"C:/Build/StreamingAssets/aa",apk})
+        {
+            foreach(string[] names in new[]{
+                new[]{"Android/portrait.bundle","Android/Portrait.bundle","Android/material.bundle"},
+                new[]{"Android/portrait.bundle","android/PORTRAIT.bundle/shared.bundle","Android/material.bundle"},
+                new[]{"Android/CON.bundle","Android/shared.bundle","Android/material.bundle"},
+                new[]{"Android/AuX/portrait.bundle","Android/shared.bundle","Android/material.bundle"},
+                new[]{"COM1.bundle","Android/shared.bundle","Android/material.bundle"},
+                new[]{"Android/LPT9.foo.bundle","Android/shared.bundle","Android/material.bundle"}})
+                assert(!Check(prefix,WithPaths(prefix,names),names),"portable aliases, device names and file-directory conflict blocked");
+            var good=new[]{"Android/portrait.bundle","Android/portrait2.bundle","Android/material.bundle"};
+            assert(Check(prefix,WithPaths(prefix,good),good),"distinct portable bundle names remain accepted");
+        }
+        foreach(string badRoot in new[]{"C:/Build/CON/StreamingAssets/aa","file:///C:/NUL.txt/StreamingAssets/aa",
+            "C:/COM\u00b9/StreamingAssets/aa","C:/AUX .txt/StreamingAssets/aa"})
+            assert(!Check(badRoot,Graph(badRoot)),"reserved device root blocked in desktop Windows path");
+        Console.WriteLine("PASS: S06-W01-T01 portable local bundle path identity, file-directory and reserved-device fences; synthetic only");
         var supplied=new[]{1,3};var frozen=Graph(root);frozen[0]=new(key,asset,LocalBundleGraphPolicy.AssetProvider,supplied);
         supplied[0]=99;assert(Check(root,frozen),"location edge snapshot detached from provider array mutation");
         Console.WriteLine("PASS: S06-W01-T01 exact local bundle path, full dependency graph and provider identifier fences; synthetic only");
