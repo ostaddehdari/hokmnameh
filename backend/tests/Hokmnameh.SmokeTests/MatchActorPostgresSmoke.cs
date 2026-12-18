@@ -37,21 +37,22 @@ internal static class MatchActorPostgresSmoke
         var old=race[0]?a:b;var nextOwner=race[0]?owner2:owner1;
         var independentFence=nextOwner.Bind(independent,false);
         assert(independentFence.TryClaimExisting("free")&&independentFence.CanServe,"independent actor remains available");
-        void AuthorizedAppend(MatchActorFence fence,Guid match,long seq)
+        void AuthorizedAppend(MatchActorFence fence,Guid match,long seq,NpgsqlConnection? connection=null)
         {
-            using var tx=db.BeginTransaction();
-            using(var guard=new NpgsqlCommand("SELECT id FROM recorded_matches WHERE id=@m FOR UPDATE",db,tx))
+            var conn=connection??db;
+            using var tx=conn.BeginTransaction();
+            using(var guard=new NpgsqlCommand("SELECT id FROM recorded_matches WHERE id=@m FOR UPDATE",conn,tx))
             {guard.Parameters.AddWithValue("m",match);guard.ExecuteScalar();}
             fence.AuthorizeWrite(db,tx,match);
             using(var ins=new NpgsqlCommand("""
                 INSERT INTO match_events_v1(match_id,sequence,action_id,actor_seat,ruleset_version,happened_at,state_version,kind)
                 VALUES(@m,@seq,@id,-1,@rules,clock_timestamp(),@seq,'fixture')
-                """,db,tx))
+                """,conn,tx))
             {ins.Parameters.AddWithValue("m",match);ins.Parameters.AddWithValue("seq",seq);ins.Parameters.AddWithValue("id",Guid.NewGuid());
              ins.Parameters.AddWithValue("rules",ClassicRules.ImmutableId);ins.ExecuteNonQuery();}
-            using(var cursor=new NpgsqlCommand("UPDATE recorded_matches SET audit_sequence=@seq WHERE id=@m",db,tx))
+            using(var cursor=new NpgsqlCommand("UPDATE recorded_matches SET audit_sequence=@seq WHERE id=@m",conn,tx))
             {cursor.Parameters.AddWithValue("m",match);cursor.Parameters.AddWithValue("seq",seq);cursor.ExecuteNonQuery();}
-            using(var cp=new NpgsqlCommand("UPDATE match_room_checkpoints_v1 SET state_version=@seq,updated_at=clock_timestamp() WHERE match_id=@m",db,tx))
+            using(var cp=new NpgsqlCommand("UPDATE match_room_checkpoints_v1 SET state_version=@seq,updated_at=clock_timestamp() WHERE match_id=@m",conn,tx))
             {cp.Parameters.AddWithValue("m",match);cp.Parameters.AddWithValue("seq",seq);cp.ExecuteNonQuery();}
             tx.Commit();
         }
@@ -93,6 +94,68 @@ internal static class MatchActorPostgresSmoke
             """,db))
         {q.Parameters.AddWithValue("m",m);using var r=q.ExecuteReader();
          assert(r.Read()&&r.GetInt64(0)==1&&r.GetInt64(1)==2&&r.GetInt64(2)==2,"bounded handoff history prune leaves monotone fence and replay events");}
+        // S12-W01-T03: actual concurrent bounded-pool event writes and a
+        // dashboard-like read over synthetic rooms, with no staging traffic.
+        const int roomCount=12,eventsPerRoom=24;
+        var rooms=Enumerable.Range(0,roomCount).Select(_=>Seed()).ToArray();
+        var timings=new System.Collections.Concurrent.ConcurrentBag<double>();
+        var poolWait=new System.Collections.Concurrent.ConcurrentBag<double>();
+        var pressureClock=System.Diagnostics.Stopwatch.StartNew();
+        using var pressureLimit=new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        var readers=Task.Run(async ()=>
+        {
+            long previous=0;
+            using var read=new NpgsqlConnection(owner1.Database);
+            await read.OpenAsync(pressureLimit.Token);
+            for(int i=0;i<20;i++)
+            {
+                using var q=new NpgsqlCommand("SELECT count(*) FROM match_events_v1 WHERE match_id=ANY(@ids)",read);
+                q.Parameters.AddWithValue("ids",rooms);
+                var count=(long)(await q.ExecuteScalarAsync(pressureLimit.Token)??throw new Exception("missing aggregate"));
+                if(count<previous||count>roomCount*eventsPerRoom)throw new Exception("invalid concurrent event aggregate");
+                previous=count;
+                await Task.Delay(10,pressureLimit.Token);
+            }
+        },pressureLimit.Token);
+        var writers=Parallel.ForEachAsync(rooms,new ParallelOptions{MaxDegreeOfParallelism=4,CancellationToken=pressureLimit.Token},
+            (match,token)=>
+            {
+                token.ThrowIfCancellationRequested();
+                var fence=owner1.Bind(match,false);
+                if(!fence.TryClaimExisting("free"))throw new Exception("fixture actor claim failed");
+                for(long seq=1;seq<=eventsPerRoom;seq++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var stopwatch=System.Diagnostics.Stopwatch.StartNew();
+                    using var write=new NpgsqlConnection(owner1.Database);write.Open();
+                    poolWait.Add(stopwatch.Elapsed.TotalMilliseconds);
+                    AuthorizedAppend(fence,match,seq,write);
+                    timings.Add(stopwatch.Elapsed.TotalMilliseconds);
+                }
+                fence.Complete();
+                return ValueTask.CompletedTask;
+            });
+        await Task.WhenAll(readers,writers).WaitAsync(pressureLimit.Token);
+        using(var q=new NpgsqlCommand("""
+            SELECT count(*),count(*) FILTER (WHERE count_events=@expected AND audit_sequence=@expected AND state_version=@expected)
+            FROM (SELECT m.id,m.audit_sequence,c.state_version,
+                  (SELECT count(*) FROM match_events_v1 e WHERE e.match_id=m.id) count_events
+                  FROM recorded_matches m JOIN match_room_checkpoints_v1 c ON c.match_id=m.id
+                  WHERE m.id=ANY(@ids)) matched
+            """,db))
+        {
+            q.Parameters.AddWithValue("ids",rooms);q.Parameters.AddWithValue("expected",eventsPerRoom);
+            using var result=q.ExecuteReader();
+            assert(result.Read()&&result.GetInt64(0)==roomCount&&result.GetInt64(1)==roomCount&&
+                timings.Count==roomCount*eventsPerRoom&&poolWait.Count==timings.Count,
+                "parallel event commits and checkpoint cursors converge without missing or duplicate writes");
+        }
+        static double P95(IEnumerable<double> values)
+        {
+            var data=values.Order().ToArray();return data[(int)Math.Ceiling(data.Length*.95)-1];
+        }
+        Console.WriteLine(FormattableString.Invariant(
+            $"PASS: S12-W01-T03 isolated PostgreSQL writes={timings.Count}, rooms={roomCount}, write_p95_ms={P95(timings):F2}, open_p95_ms={P95(poolWait):F2}, elapsed_ms={pressureClock.Elapsed.TotalMilliseconds:F2}; no production SLA"));
         Console.WriteLine("PASS: Match Actor PostgreSQL concurrent ownership, stale fence, isolated takeover and retention; synthetic Valkey protocol");
     }
     // This small loopback responder proves the actual client sends the bounded
