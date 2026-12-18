@@ -84,10 +84,13 @@ internal sealed partial class E04IndependentAuditStore
         await using var c=new NpgsqlConnection(_cs);await c.OpenAsync(ct);
         await using var tx=await c.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead,ct);
         await using var q=new NpgsqlCommand("""
-            SELECT stream,receipt_id,key_fingerprint,body,signature,body_hash FROM e04_independent_audit_windows_v1
+            SELECT stream,receipt_id,key_fingerprint,body,signature,body_hash,
+                COALESCE(received_at>=scope_until AND received_at<=statement_timestamp(),false)
+            FROM e04_independent_audit_windows_v1
             WHERE scope_from=@from AND scope_until=@until ORDER BY stream
             """,c,tx);q.Parameters.AddWithValue("from",from);q.Parameters.AddWithValue("until",until);
         E04IntakeWindow? intake=null;E04AnchorWindow? anchors=null;
+        bool intakeReceivedAfterClose=false,anchorsReceivedAfterClose=false;
         await using var r=await q.ExecuteReaderAsync(ct);
         while(await r.ReadAsync(ct))
         {
@@ -100,12 +103,14 @@ internal sealed partial class E04IndependentAuditStore
                 if(stream=="intake")
                 {
                     intake=JsonSerializer.Deserialize<E04IntakeWindow>(body);
+                    intakeReceivedAfterClose=r.GetBoolean(6);
                     if(intake==null||intake.Receipt!=r.GetGuid(1)||intake.From!=from||intake.Until!=until||
                         !Valid(intake)||!Canonical(intake).SequenceEqual(body))return null;
                 }
                 else if(stream=="anchors")
                 {
                     anchors=JsonSerializer.Deserialize<E04AnchorWindow>(body);
+                    anchorsReceivedAfterClose=r.GetBoolean(6);
                     if(anchors==null||anchors.Receipt!=r.GetGuid(1)||anchors.From!=from||anchors.Until!=until||
                         !Valid(anchors)||!Canonical(anchors).SequenceEqual(body))return null;
                 }
@@ -116,7 +121,11 @@ internal sealed partial class E04IndependentAuditStore
         await r.DisposeAsync();
         if(intake==null||anchors==null)return null;
         bool complete=intake.Complete;
-        if(requirePreallocated&&complete) complete=await HasExactPreallocationCoverage(c,tx,intake,ct);
+        // A signed declaration stored while a window was still open is not a
+        // closed-window receipt. Legacy receipts without a recorded clock are
+        // intentionally insufficient, even if their signatures remain valid.
+        if(requirePreallocated&&complete) complete=intakeReceivedAfterClose&&anchorsReceivedAfterClose&&
+            await HasExactPreallocationCoverage(c,tx,intake,ct);
         return E04AttemptAudit.Reconcile(from,until,intake.Rows,observations,anchors.Rows,complete);
     }
 }

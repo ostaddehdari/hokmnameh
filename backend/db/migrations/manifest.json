@@ -316,6 +316,11 @@
       "version": "063_e04_preallocation_receipts",
       "file": "063_e04_preallocation_receipts.sql",
       "sha256": "a96f60a0547d0ad88ee4aefd7d336ec7a9c4f258c4ff9001c935ef3442a0ee71"
+    },
+    {
+      "version": "064_e04_audit_window_receipt_clock",
+      "file": "064_e04_audit_window_receipt_clock.sql",
+      "sha256": "2a8e0a67f36bc851c55c610dc4fdcfd79da3bed7fc66f561ba2b4197378fa4da"
     }
   ]
 }
