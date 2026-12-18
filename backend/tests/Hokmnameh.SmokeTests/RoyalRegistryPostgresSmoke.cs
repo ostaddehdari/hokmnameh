@@ -367,5 +367,6 @@ internal static class RoyalRegistryPostgresSmoke
             tx.Commit();
         }
         await RankedSettlementPostgresSmoke.RunAsync(cs,members[0],assert);
+        await RoyalOperationsPostgresSmoke.RunAsync(cs,story.Key,assert);
     }
 }
