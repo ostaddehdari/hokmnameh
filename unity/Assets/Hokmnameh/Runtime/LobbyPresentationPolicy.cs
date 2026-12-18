@@ -54,6 +54,12 @@ namespace Hokmnameh.Unity
             return elapsed >= duration ? 1f : (float)(elapsed / duration);
         }
 
+        // All social input paths, including delayed native text-input notifications,
+        // must still belong to the same rendered query AND data object.
+        public static bool CanInvokeSocialControl(bool currentHierarchy, bool activeModal, bool activeControl,
+            bool interactable, bool sameQuery, bool sameData) =>
+            currentHierarchy && activeModal && activeControl && interactable && sameQuery && sameData;
+
         public static bool CanInvokeModalAction(bool currentHierarchy, bool activeModal, bool activeControl) =>
             currentHierarchy && activeModal && activeControl;
     }

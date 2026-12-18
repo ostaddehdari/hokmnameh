@@ -42,7 +42,7 @@ namespace Hokmnameh.Unity
             {int i=line.IndexOf('|');if(i>0)_socialFaNames[line.Substring(0,i)]=line.Substring(i+1);}
         }
         private string SocialSpeak(string value)=>_persian&&_socialFaNames.TryGetValue(value,out var translated)?translated:value;
-        private void SocialAccessible(RectTransform control,string name,AccessibilityRole role,Action action=null)
+        private void SocialAccessible(RectTransform control,string name,AccessibilityRole role,Func<bool> action=null)
         {
             var hierarchy=_socialAccessibility;
             if(hierarchy==null)return;
@@ -59,11 +59,11 @@ namespace Hokmnameh.Unity
             if(action!=null)node.selected+=()=>
             {
                 bool visible=control!=null&&control.gameObject.activeInHierarchy;
-                bool enabled=visible&&control.TryGetComponent<Selectable>(out var selectable)&&selectable.IsInteractable();
+                bool enabled=visible&&control.TryGetComponent<Selectable>(out var selectable)&&selectable.isActiveAndEnabled&&selectable.IsInteractable();
                 if(!LobbyPresentationPolicy.CanInvokeAccessibility(ReferenceEquals(hierarchy,_socialAccessibility),
                     _overlay==LobbyOverlay.Social,visible,enabled,
                     AssistiveSupport.isScreenReaderEnabled&&ReferenceEquals(AssistiveSupport.activeHierarchy,hierarchy)))return false;
-                action();return true;
+                return action();
             };
         }
         private void UpdateSocialAccessibility()
@@ -127,13 +127,24 @@ namespace Hokmnameh.Unity
                     var node=Place(pane,"Social label",_persian?1-x1:x0,y0,_persian?1-x0:x1,y1);
                     Label(node,label,Paper,size,FontStyle.Bold);SocialAccessible(node,spoken??label,AccessibilityRole.StaticText);
                 }
+                bool CurrentControl(Selectable control)
+                {
+                    return LobbyPresentationPolicy.CanInvokeSocialControl(
+                        ReferenceEquals(hierarchy,_socialAccessibility),_overlay==LobbyOverlay.Social,
+                        pane!=null&&pane.gameObject.activeInHierarchy&&control!=null&&control.gameObject.activeInHierarchy,
+                        control!=null&&control.isActiveAndEnabled&&control.IsInteractable(),
+                        ReferenceEquals(query,_socialQuery),ReferenceEquals(data,_socialData));
+                }
                 Button Act(string label,float x0,float y0,float x1,float y1,Action action,string spoken=null)
                 {
-                    Action guarded=()=>{if(LobbyPresentationPolicy.CanInvokeModalAction(
-                        ReferenceEquals(hierarchy,_socialAccessibility),_overlay==LobbyOverlay.Social,
-                        pane!=null&&pane.gameObject.activeInHierarchy)&&ReferenceEquals(query,_socialQuery))action();};
-                    var button=Card(pane,label,null,x0,y0,x1,y1,guarded);buttons.Add(button);
-                    SocialAccessible((RectTransform)button.transform,spoken??label,AccessibilityRole.Button,guarded);
+                    Button button=null;
+                    bool Guarded()
+                    {
+                        if(!CurrentControl(button))return false;
+                        action();return true;
+                    }
+                    button=Card(pane,label,null,x0,y0,x1,y1,()=>Guarded());buttons.Add(button);
+                    SocialAccessible((RectTransform)button.transform,spoken??label,AccessibilityRole.Button,Guarded);
                     return button;
                 }
                 string RelLabel(SocialRelationshipRow r)=>r.blockedByMe?"Blocked":r.connection=="incoming"?"Incoming":
@@ -165,8 +176,15 @@ namespace Hokmnameh.Unity
                     var text=Place(node,"Alias value",.04f,.08f,.96f,.92f).gameObject.AddComponent<Text>();
                     text.font=_font;text.fontSize=23;text.color=Paper;text.supportRichText=false;text.alignment=TextAnchor.MiddleCenter;
                     input.textComponent=text;input.SetTextWithoutNotify(_socialInviteAlias);
-                    input.onValueChanged.AddListener(value=>_socialInviteAlias=value);
-                    SocialAccessible(node,"Public alias",AccessibilityRole.Button,()=>input.ActivateInputField());
+                    input.onValueChanged.AddListener(value=>
+                    {
+                        if(CurrentControl(input)&&_socialInvite)_socialInviteAlias=value;
+                    });
+                    SocialAccessible(node,"Public alias",AccessibilityRole.Button,()=>
+                    {
+                        if(!CurrentControl(input)||!_socialInvite)return false;
+                        input.ActivateInputField();return true;
+                    });
                     Act("Confirm",.06f,.25f,.48f,.38f,()=>
                     {
                         var command=SocialPlayerCommand.Invite(_socialData,_socialInviteAlias.Trim());
