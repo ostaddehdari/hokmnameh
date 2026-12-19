@@ -19,6 +19,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /out .
+# Published content can preserve restrictive modes from a server checkout (umask 077).
+# Make the immutable application tree readable/traversable by UID 10001 without granting write access.
+RUN chmod -R a+rX /app
 # Keep the runtime identity deterministic and non-root across image revisions.
 # The application has no writable application directory; Compose provides only /tmp.
 USER 10001:10001

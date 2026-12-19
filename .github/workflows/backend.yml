@@ -206,11 +206,14 @@ jobs:
       - name: Docker build
         run: |
           set -euo pipefail
+          # Reproduce restrictive staging checkout permissions on published config/static content.
+          chmod -R go-rwx backend/src/Hokmnameh.Api
           revision="$(git rev-parse HEAD)"
           docker build --build-arg HOKM_SOURCE_SHA="$revision" --build-arg HOKM_RELEASE_VERSION=ci -f backend/Dockerfile -t "hokmnameh-api:ci-$revision" .
           docker image tag "hokmnameh-api:ci-$revision" hokmnameh-api:ci
           test "$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' hokmnameh-api:ci)" = "$revision"
           docker run --rm --entrypoint sh hokmnameh-api:ci -c 'test "$(id -u)" = 10001 && command -v curl >/dev/null && ldconfig -p | grep -q libgssapi_krb5.so.2'
+          docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --entrypoint sh hokmnameh-api:ci -c 'test -z "$(find /app -type f ! -readable -print -quit)" && test -z "$(find /app -type d ! -executable -print -quit)" && echo RUNTIME_UID_10001_FILE_ACCESS_PASS'
           docker image inspect -f 'CI_IMAGE_ID={{.Id}}' hokmnameh-api:ci
           test "$(docker image inspect -f '{{.Config.User}}' hokmnameh-api:ci)" = '10001:10001'
 
@@ -576,7 +579,7 @@ jobs:
 
   staging-version-tag:
     name: Record integrated staging version (Git tag only)
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, 'Integrated staging 20261219')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, 'Integrated staging 20261219.2')
     needs:
       - validate-repo
       - core-and-api
@@ -600,7 +603,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          tag="v0.1.0-staging.20261219"
+          tag="v0.1.0-staging.20261219.2"
           actual="$(git ls-remote --tags origin "refs/tags/$tag" | cut -f1)"
           if [ -n "$actual" ]; then
             test "$actual" = "$GITHUB_SHA"
