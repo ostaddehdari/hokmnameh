@@ -206,8 +206,96 @@ jobs:
       - name: Docker build
         run: |
           set -euo pipefail
-          docker build -f backend/Dockerfile -t hokmnameh-api:ci .
+          revision="$(git rev-parse HEAD)"
+          docker build --build-arg HOKM_SOURCE_SHA="$revision" --build-arg HOKM_RELEASE_VERSION=ci -f backend/Dockerfile -t "hokmnameh-api:ci-$revision" .
+          docker image tag "hokmnameh-api:ci-$revision" hokmnameh-api:ci
+          test "$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' hokmnameh-api:ci)" = "$revision"
+          docker run --rm --entrypoint sh hokmnameh-api:ci -c 'test "$(id -u)" = 10001 && command -v curl >/dev/null && ldconfig -p | grep -q libgssapi_krb5.so.2'
+          docker image inspect -f 'CI_IMAGE_ID={{.Id}}' hokmnameh-api:ci
           test "$(docker image inspect -f '{{.Config.User}}' hokmnameh-api:ci)" = '10001:10001'
+
+  staging-upgrade-rehearsal:
+    name: Legacy staging migration, data preservation and rollback rehearsal
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      COMPOSE_PROJECT_NAME: hokm-staging-upgrade-ci
+      LEGACY_SHA: 4fbf11f22961b621fe1f533807c89b8d6a2d605c
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build isolated legacy stack and create an actual guest
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          git fetch --depth=1 origin "$LEGACY_SHA"
+          git worktree add --detach "$RUNNER_TEMP/hokm-legacy" "$LEGACY_SHA"
+          umask 077
+          printf 'POSTGRES_DB=hokm_upgrade_ci\nPOSTGRES_USER=hokm_ci\nPOSTGRES_PASSWORD=%s\nHOKM_AUDIT_KEY_BASE64=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -base64 32)" > .env
+          cp .env "$RUNNER_TEMP/hokm-legacy/.env"
+          cd "$RUNNER_TEMP/hokm-legacy"
+          ./deploy/scripts/migrate.sh
+          export HOKM_API_IMAGE=hokmnameh-api:ci-legacy
+          docker compose up -d --build api
+          ./deploy/scripts/check.sh
+          curl -fsS -X POST http://127.0.0.1:5080/hokmnameh/api/v1/identity/guest > "$RUNNER_TEMP/hokm-legacy-guest.json"
+          python3 -c 'import json,sys,uuid; d=json.load(open(sys.argv[1])); uuid.UUID(d["accountId"]); assert d["accessToken"]' "$RUNNER_TEMP/hokm-legacy-guest.json"
+          docker compose exec -T postgres sh -c 'psql -XAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT version||chr(124)||sha256 FROM public.schema_migrations ORDER BY version"' > "$RUNNER_TEMP/hokm-legacy-ledger.txt"
+          test -s "$RUNNER_TEMP/hokm-legacy-ledger.txt"
+          docker compose stop api
+      - name: Apply candidate migrations to the existing isolated database
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export HOKM_SOURCE_SHA="$(git rev-parse HEAD)"
+          export HOKM_RELEASE_VERSION=staging-ci
+          export HOKM_API_IMAGE="hokmnameh-api:ci-$HOKM_SOURCE_SHA"
+          # Build first so a build failure cannot mutate the legacy database.
+          docker compose build api
+          ./deploy/scripts/migrate.sh
+          ./deploy/scripts/migrate.sh
+          docker compose exec -T postgres sh -c 'psql -XAt -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT version||chr(124)||sha256 FROM public.schema_migrations ORDER BY version"' > "$RUNNER_TEMP/hokm-upgraded-ledger.txt"
+          python3 - "$RUNNER_TEMP/hokm-legacy-ledger.txt" "$RUNNER_TEMP/hokm-upgraded-ledger.txt" <<'PY'
+          import json,sys
+          before=open(sys.argv[1]).read().splitlines()
+          after=open(sys.argv[2]).read().splitlines()
+          expected=[x["version"]+"|"+x["sha256"] for x in json.load(open("backend/db/migrations/manifest.json"))["migrations"]]
+          assert before == expected[:len(before)] and len(before)<len(after)
+          assert after == expected
+          print(f"LEGACY_UPGRADE_LEDGER_PASS before={len(before)} after={len(after)}")
+          PY
+          docker compose up -d --no-build --wait api
+          ./deploy/scripts/check.sh
+          token="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["accessToken"])' "$RUNNER_TEMP/hokm-legacy-guest.json")"
+          curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:5080/hokmnameh/api/v1/identity/me > "$RUNNER_TEMP/hokm-candidate-me.json"
+          python3 -c 'import json,sys; a,b=[json.load(open(p)) for p in sys.argv[1:]]; assert a["accountId"]==b["accountId"]; print("LEGACY_GUEST_PRESERVED")' "$RUNNER_TEMP/hokm-legacy-guest.json" "$RUNNER_TEMP/hokm-candidate-me.json"
+          docker image inspect -f 'CANDIDATE_IMAGE_ID={{.Id}}' "$HOKM_API_IMAGE"
+      - name: Verify code-only rollback against upgraded schema
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          docker compose stop api
+          (
+            cd "$RUNNER_TEMP/hokm-legacy"
+            export HOKM_API_IMAGE=hokmnameh-api:ci-legacy
+            docker compose up -d --no-build --no-deps api
+            ./deploy/scripts/check.sh
+            token="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["accessToken"])' "$RUNNER_TEMP/hokm-legacy-guest.json")"
+            curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:5080/hokmnameh/api/v1/identity/me > "$RUNNER_TEMP/hokm-rollback-me.json"
+            python3 -c 'import json,sys; a,b=[json.load(open(p)) for p in sys.argv[1:]]; assert a["accountId"]==b["accountId"]; print("LEGACY_ROLLBACK_GUEST_PASS")' "$RUNNER_TEMP/hokm-legacy-guest.json" "$RUNNER_TEMP/hokm-rollback-me.json"
+            docker compose stop api
+          )
+          export HOKM_SOURCE_SHA="$(git rev-parse HEAD)"
+          export HOKM_API_IMAGE="hokmnameh-api:ci-$HOKM_SOURCE_SHA"
+          docker compose up -d --no-build --wait api
+          ./deploy/scripts/check.sh
+      - name: Clean isolated CI environment
+        if: always()
+        shell: bash
+        run: |
+          if [ -f .env ]; then docker compose down --volumes --remove-orphans || true; fi
+          rm -f .env "$RUNNER_TEMP/hokm-legacy/.env" "$RUNNER_TEMP/hokm-legacy-guest.json" "$RUNNER_TEMP/hokm-candidate-me.json" "$RUNNER_TEMP/hokm-rollback-me.json"
 
   operations-drill:
     name: Encrypted restore, rate limit and alert drill

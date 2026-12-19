@@ -2,6 +2,8 @@ name: hokmnameh
 services:
   postgres:
     image: postgres:18-alpine
+    mem_limit: ${HOKM_POSTGRES_MEMORY_LIMIT:-2g}
+    cpus: ${HOKM_POSTGRES_CPUS:-2.0}
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-hokmnameh}
@@ -28,6 +30,11 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
+      args:
+        HOKM_SOURCE_SHA: ${HOKM_SOURCE_SHA:-unknown}
+        HOKM_RELEASE_VERSION: ${HOKM_RELEASE_VERSION:-dev}
+    mem_limit: ${HOKM_API_MEMORY_LIMIT:-2g}
+    cpus: ${HOKM_API_CPUS:-2.0}
     restart: unless-stopped
     init: true
     user: "10001:10001"
@@ -44,6 +51,12 @@ services:
       Hokm__IpPanel__PatternCode: ${HOKM_IPPANEL_PATTERN_CODE:-}
       Hokm__IpPanel__CodeVariable: ${HOKM_IPPANEL_CODE_VARIABLE:-}
       Hokm__EnableSwagger: "true"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "4", "http://127.0.0.1:8080/hokmnameh/health/ready"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
     ports: ["127.0.0.1:5080:8080"]
     security_opt: ["no-new-privileges:true"]
     cap_drop: ["ALL"]
