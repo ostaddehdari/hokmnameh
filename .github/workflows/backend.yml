@@ -576,7 +576,7 @@ jobs:
 
   staging-version-tag:
     name: Record integrated staging version (Git tag only)
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, 'Integrated staging 20261219')
     needs:
       - validate-repo
       - core-and-api
