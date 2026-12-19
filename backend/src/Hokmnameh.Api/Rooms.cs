@@ -19,6 +19,7 @@ public sealed record CutCardRequest(int CutIndex, Guid ActionId, long StateVersi
 public sealed record VersionedTrumpRequest(int Suit, Guid ActionId, long StateVersion);
 public sealed record VersionedPlayRequest(int Card, Guid ActionId, long StateVersion);
 public sealed record SeatControlRequest(int ControlEpoch, Guid ActionId);
+public sealed record RoundCommandResult(bool Replayed, object State);
 
 public sealed class CutCommandException(string code, int statusCode) : Exception(code)
 {
@@ -56,7 +57,6 @@ public sealed class GameRoom
     private E04Round? _pendingCutRound;
     private int _pendingHakem;
     private DateTimeOffset _cutDeadline;
-    private readonly HashSet<Guid> _cutActions = new();
     public Guid Id { get; }
     public string Code { get; }
     public string Mode { get; }
@@ -68,18 +68,19 @@ public sealed class GameRoom
     {
         _practiceDifficulty = ResolvePracticeDifficulty(mode, practiceDifficulty);
         if (string.IsNullOrWhiteSpace(rulesetVersion)) throw new ArgumentException("Ruleset version is required", nameof(rulesetVersion));
+        if (eventStore is PostgresMatchStore && rulesetVersion != ClassicRules.ImmutableId)
+            throw new GameRuleException("Invalid durable room ruleset");
         Id = id; Code = code; Mode = mode; _players[0] = owner;
         _game = new HokmGame(id);
         _audit = new MatchAudit(id, eventStore);
-        _participantStore = eventStore as IMatchParticipantStore;
+        _participantStore = eventStore is IMatchTransitionStore ? null : eventStore as IMatchParticipantStore;
         _checkpointStore = eventStore as IMatchCheckpointStore;
         RulesetVersion = rulesetVersion;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _requireCut = requireCut;
         CreatedAt = _timeProvider.GetUtcNow();
         _turnSeconds = Math.Clamp(turnSeconds, 10, 120);
-        // A free room has no round events yet, but its owner and invite must survive
-        // in the durable roster before it can be advertised to other players.
+        // Transition stores persist the owner and invite together in the first checkpoint.
         try { _participantStore?.RegisterParticipant(Id, owner, 0, RulesetVersion); }
         catch { _faulted = true; throw; }
         if (mode == "practice")
@@ -118,6 +119,8 @@ public sealed class GameRoom
         {
             if (checkpoint.MatchId != bundle.MatchId)
                 throw new GameRuleException("Checkpoint and replay match IDs differ");
+            if(checkpoint.GameMode=="ranked"&&store is not PostgresMatchStore {IsRankedWorker:true})
+                throw new GameRuleException("Ranked sessions require committed worker authority");
             for (int i = 0; i < bundle.Events.Count; i++)
             {
                 var e = bundle.Events[i];
@@ -144,7 +147,8 @@ public sealed class GameRoom
             checkpoint.StateVersion != replay.StateVersion || checkpoint.TurnDeadline.Offset != TimeSpan.Zero ||
             checkpoint.InviteCode.Length != 8 || checkpoint.InviteCode !=
                 checkpoint.MatchId.ToString("N")[..8].ToUpperInvariant() ||
-            checkpoint.GameMode is not ("free" or "practice") ||
+            checkpoint.GameMode is not ("free" or "practice" or "ranked") ||
+            (checkpoint.GameMode=="ranked"&&(!checkpoint.RequiresCut||checkpoint.Seats.Any(x=>!x.HasValue))) ||
             checkpoint.PracticeDifficulty < HokmBot.Beginner || checkpoint.PracticeDifficulty > HokmBot.Hard ||
             (checkpoint.GameMode != "practice" && checkpoint.PracticeDifficulty != HokmBot.Intermediate) ||
             (checkpoint.GameMode == "practice" && checkpoint.Seats.Skip(1).Any(x => x.HasValue)) ||
@@ -167,7 +171,7 @@ public sealed class GameRoom
         if (Mode == "practice") for (var i = 1; i < 4; i++) _bots[i] = true;
         _game = replay.Game;
         _audit = MatchAudit.Restore(Id, store, events);
-        _participantStore = store as IMatchParticipantStore;
+        _participantStore = store is IMatchTransitionStore ? null : store as IMatchParticipantStore;
         _checkpointStore = store as IMatchCheckpointStore;
         _timeProvider = timeProvider ?? TimeProvider.System;
         CreatedAt = _timeProvider.GetUtcNow();
@@ -231,6 +235,7 @@ public sealed class GameRoom
         {
             EnsureHealthy();
             for (int i = 0; i < 4; i++) if (_players[i] == identity) return new JoinRoomResponse(View(), i);
+            if (Mode == "ranked") throw new GameRuleException("Ranked seats are allocated, never joined by invite");
             if (Mode == "practice") throw new GameRuleException("Practice room has only one human seat");
             if (_game.Round != 0) throw new GameRuleException("Match already started");
             for (int i = 0; i < 4; i++)
@@ -252,6 +257,18 @@ public sealed class GameRoom
         {
             EnsureHealthy();
             var seat = SeatOf(identity) ?? throw new GameRuleException("Not a room member");
+            return StateForSeat(seat);
+        }
+    }
+
+    internal object Resume(Guid identity, long afterStateVersion)
+    {
+        lock (_lock)
+        {
+            EnsureHealthy();
+            int seat = SeatOf(identity) ?? throw new CutCommandException("resume_not_member", 403);
+            if (afterStateVersion > _audit.StateVersion)
+                throw new CutCommandException("resume_cursor_ahead", 409);
             return StateForSeat(seat);
         }
     }
@@ -293,9 +310,8 @@ public sealed class GameRoom
             int seat = SeatOf(identity) ?? throw new CutCommandException("command_not_member", 403);
             if (command.ActionId == Guid.Empty) throw new CutCommandException("invalid_action_id", 400);
             string kind = abandoned ? "seat-abandoned" : "seat-reclaimed";
-            if (_audit.ContainsAction(command.ActionId))
+            if (_audit.FindAction(command.ActionId) is { } original)
             {
-                var original = _audit.Events.First(e => e.ActionId == command.ActionId);
                 if (original.ActorSeat == seat && original.Kind == kind &&
                     original.PublicValue == (long)command.ControlEpoch + 1) return;
                 throw new CutCommandException("duplicate_action", 409);
@@ -323,22 +339,23 @@ public sealed class GameRoom
         if (_controlEpoch[seat] > 0) throw new CutCommandException("versioned_command_required", 409);
     }
 
-    public void Cut(Guid identity, CutCardRequest command)
+    public RoundCommandResult Cut(Guid identity, CutCardRequest command)
     {
         lock (_lock)
         {
             EnsureHealthy();
             int seat = SeatOf(identity) ?? throw new CutCommandException("cut_not_member", 403);
+            if (ReplayRoundCommand(seat, command.ActionId, command.StateVersion, "cut-selected",
+                command.CutIndex, "duplicate_cut_action") is { } replay) return replay;
             EnsureHumanControl(seat);
             if (command.ActionId == Guid.Empty) throw new CutCommandException("invalid_cut_action_id", 400);
-            if (_cutActions.Contains(command.ActionId)) throw new CutCommandException("duplicate_cut_action", 409);
             if (_pendingCutRound == null) throw new CutCommandException("cut_not_pending", 409);
-            if (_audit.ContainsAction(command.ActionId)) throw new CutCommandException("duplicate_cut_action", 409);
             if (seat != CutterSeat(_pendingHakem)) throw new CutCommandException("wrong_cutter", 403);
             if (command.StateVersion != _audit.StateVersion) throw new CutCommandException("stale_cut_state", 409);
             if (_timeProvider.GetUtcNow() >= _cutDeadline) throw new CutCommandException("cut_deadline_expired", 410);
             if (command.CutIndex is < 1 or > 51) throw new CutCommandException("invalid_cut_index", 400);
             FinalizeCut(seat, command.CutIndex, command.ActionId, false);
+            return new(false, StateForSeat(seat));
         }
     }
     public void ChooseTrump(Guid identity, int suit)
@@ -355,18 +372,39 @@ public sealed class GameRoom
             CommitTransition(new[] { Transition(1, seat, "trump-selected", suit) });
         }
     }
-    public void ChooseTrump(Guid identity, VersionedTrumpRequest command)
+    public RoundCommandResult ChooseTrump(Guid identity, VersionedTrumpRequest command)
     {
         lock (_lock)
         {
-            EnsurePlayerCommand(identity, command.ActionId, command.StateVersion);
-            int seat = SeatOf(identity)!.Value;
+            int seat = ResolvePlayerCommandSeat(identity);
+            string kind = _requireCut ? "trump-staged" : "trump-selected";
+            if (ReplayRoundCommand(seat, command.ActionId, command.StateVersion, kind,
+                command.Suit, "duplicate_action") is { } replay) return replay;
+            EnsureHumanControl(seat);
+            if (command.ActionId == Guid.Empty) throw new CutCommandException("invalid_action_id", 400);
+            EnsureCommandVersion(command.StateVersion);
             EnsureTurnDeadline(GamePhase.ChoosingTrump, "trump_deadline_expired");
-            if (_requireCut) { DealTrump(seat, command.Suit, "trump-staged", command.ActionId); return; }
-            _game.ChooseTrump(seat, command.Suit);
-            ResetDeadline();
-            CommitTransition(new[] { Transition(1, seat, "trump-selected", command.Suit, actionId: command.ActionId) });
+            if (_requireCut) DealTrump(seat, command.Suit, kind, command.ActionId);
+            else
+            {
+                _game.ChooseTrump(seat, command.Suit);
+                ResetDeadline();
+                CommitTransition(new[] { Transition(1, seat, kind, command.Suit, actionId: command.ActionId) });
+            }
+            return new(false, StateForSeat(seat));
         }
+    }
+
+    // The first event in each command batch records the input cursor as
+    // sequence - 1. Recovery rebuilds this index from the committed log.
+    private RoundCommandResult? ReplayRoundCommand(int seat, Guid actionId, long stateVersion,
+        string kind, int value, string conflictCode)
+    {
+        if (_audit.FindAction(actionId) is not { } committed) return null;
+        if (committed.ActorSeat != seat || committed.Kind != kind || committed.PublicValue != value ||
+            committed.Sequence - 1 != stateVersion)
+            throw new CutCommandException(conflictCode, 409);
+        return new(true, StateForSeat(seat));
     }
     public object Play(Guid identity, int card)
     {
@@ -384,20 +422,24 @@ public sealed class GameRoom
     {
         lock (_lock)
         {
-            EnsurePlayerCommand(identity, command.ActionId, command.StateVersion);
-            int seat = SeatOf(identity)!.Value;
+            int seat = ResolvePlayerCommandSeat(identity);
+            EnsureHumanControl(seat);
+            if (command.ActionId == Guid.Empty) throw new CutCommandException("invalid_action_id", 400);
+            if (_audit.ContainsAction(command.ActionId)) throw new CutCommandException("duplicate_action", 409);
+            EnsureCommandVersion(command.StateVersion);
             EnsureTurnDeadline(GamePhase.Playing, "card_deadline_expired");
             CommitCard(seat, command.Card, false, command.ActionId);
             return StateForSeat(seat);
         }
     }
-    private void EnsurePlayerCommand(Guid identity, Guid actionId, long stateVersion)
+    private int ResolvePlayerCommandSeat(Guid identity)
     {
         EnsureHealthy();
-        int seat = SeatOf(identity) ?? throw new CutCommandException("command_not_member", 403);
-        EnsureHumanControl(seat);
-        if (actionId == Guid.Empty) throw new CutCommandException("invalid_action_id", 400);
-        if (_audit.ContainsAction(actionId)) throw new CutCommandException("duplicate_action", 409);
+        return SeatOf(identity) ?? throw new CutCommandException("command_not_member", 403);
+    }
+
+    private void EnsureCommandVersion(long stateVersion)
+    {
         if (stateVersion != _audit.StateVersion) throw new CutCommandException("stale_state", 409);
     }
     // Called with the room lock held. Tick and manual commands must agree on
@@ -432,6 +474,34 @@ public sealed class GameRoom
     private void EnsureHealthy()
     {
         if (_faulted) throw new InvalidOperationException("Match authority is quarantined after audit failure");
+        if (_checkpointStore is PostgresMatchStore { ActorFence: { CanServe: false } })
+            throw new CutCommandException("match_actor_unavailable", 503);
+    }
+
+    internal bool MaintainActorLease()
+    {
+        lock (_lock)
+        {
+            if (_checkpointStore is not PostgresMatchStore { ActorFence: { } fence }) return true;
+            if (_faulted || !fence.RenewIfDue()) return false;
+            if (_game.Phase == GamePhase.Finished) fence.Complete();
+            return true;
+        }
+    }
+
+    internal void DisconnectActorSockets()
+    {
+        lock (_lock)
+        {
+            _faulted = true;
+            _pendingCutRound?.Dispose();
+            _pendingCutRound = null;
+            _audit.Dispose();
+            foreach (var socket in _clients.Values)
+                try { socket.Socket.Abort(); }
+                catch (ObjectDisposedException) { }
+            _clients.Clear();
+        }
     }
     private void Checkpoint()
     {
@@ -539,7 +609,6 @@ public sealed class GameRoom
                 Transition(2, -1, "round-started", _game.Round, prepared),
                 Transition(3, -1, "deal-initial", E04DealPlan.Cursor(0))
             });
-            if (!fallback) _cutActions.Add(actionId);
         }
         catch { _faulted = true; throw; }
         finally { pending.Dispose(); _pendingCutRound = null; }
@@ -621,30 +690,33 @@ public sealed class GameRoom
         {
             var client = kv.Value;
             if (client.Socket.State != WebSocketState.Open) continue;
-            object payload;
-            lock (_lock)
-            {
-                EnsureHealthy();
-                var signed = _game.Round > 0 ? _audit.Sign(Id, client.Seat, _game.Snapshot(client.Seat)) : null;
-                var deals = SeatPrivateRoundDealV1.AtCommittedBoundary(Id, client.Seat,
-                    _pendingCutRound == null ? signed : null, _audit);
-                payload = new { type = "state", roomId = Id, state = signed?.Snapshot,
-                    snapshotProof = signed == null ? null : new { signed.StateVersion, signed.Signature },
-                    publicRoundDeals = deals.Public, privateRoundDeals = deals.Private,
-                    stateVersion = _audit.StateVersion,
-                    room = View(), cutStateVersion = _pendingCutRound == null ? (long?)null : _audit.StateVersion,
-                    isYourCut = _pendingCutRound != null && client.Seat == CutterSeat(_pendingHakem) && !BotControls(client.Seat),
-                    turnDeadline = _pendingCutRound == null ? (DateTimeOffset?)_turnDeadline : null,
-                    isYourTurn = IsYourTurn(client.Seat), yourControl = ControlName(client.Seat), controlEpoch = _controlEpoch[client.Seat],
-                    seatControls = Enumerable.Range(0, 4).Select(ControlName).ToArray() };
-            }
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions.Default);
             try
             {
                 // Push is replaceable state: never queue unbounded snapshots behind a slow socket.
                 if (!await client.WriteLock.WaitAsync(0, ct)) continue;
                 try
                 {
+                    // Capture only after acquiring this socket's writer fence.
+                    // Otherwise an older broadcast can resume after a newer one
+                    // and deliver a regressive version to the client's mailbox.
+                    object payload;
+                    lock (_lock)
+                    {
+                        EnsureHealthy();
+                        var signed = _game.Round > 0 ? _audit.Sign(Id, client.Seat, _game.Snapshot(client.Seat)) : null;
+                        var deals = SeatPrivateRoundDealV1.AtCommittedBoundary(Id, client.Seat,
+                            _pendingCutRound == null ? signed : null, _audit);
+                        payload = new { type = "state", roomId = Id, state = signed?.Snapshot,
+                            snapshotProof = signed == null ? null : new { signed.StateVersion, signed.Signature },
+                            publicRoundDeals = deals.Public, privateRoundDeals = deals.Private,
+                            stateVersion = _audit.StateVersion,
+                            room = View(), cutStateVersion = _pendingCutRound == null ? (long?)null : _audit.StateVersion,
+                            isYourCut = _pendingCutRound != null && client.Seat == CutterSeat(_pendingHakem) && !BotControls(client.Seat),
+                            turnDeadline = _pendingCutRound == null ? (DateTimeOffset?)_turnDeadline : null,
+                            isYourTurn = IsYourTurn(client.Seat), yourControl = ControlName(client.Seat), controlEpoch = _controlEpoch[client.Seat],
+                            seatControls = Enumerable.Range(0, 4).Select(ControlName).ToArray() };
+                    }
+                    var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions.Default);
                     using var sendTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     sendTimeout.CancelAfter(TimeSpan.FromSeconds(2));
                     await client.Socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true,
@@ -672,6 +744,12 @@ public sealed class RoomDirectory
     private readonly string _rulesetVersion;
     private readonly string? _connectionString;
     private readonly string? _auditKey;
+    private readonly MatchActorOwnership? _actors;
+    private readonly MatchActorValkeyHints? _hints;
+    private readonly object _actorAdmission = new();
+
+    internal int TickConcurrency => _actors?.TickConcurrency ?? 1;
+    internal bool UsesFencedActors => _actors != null;
 
     public RoomDirectory(IConfiguration config, ILogger<RoomDirectory>? logger = null)
     {
@@ -679,6 +757,11 @@ public sealed class RoomDirectory
         _rulesetVersion = ResolveRulesetVersion(config);
         _connectionString = config.GetConnectionString("Postgres");
         _auditKey = config.GetValue<string>("Hokm:AuditKeyBase64");
+        _actors = MatchActorOwnership.Configure(config, _connectionString);
+        _hints = _actors == null ? null : MatchActorValkeyHints.Configure(config);
+        if (_actors != null && string.IsNullOrWhiteSpace(_auditKey))
+            throw new InvalidOperationException("Match actor audit key is required.");
+        if (_actors != null) return; // Startup recovery runs off the request path.
         if (string.IsNullOrEmpty(_connectionString) || string.IsNullOrEmpty(_auditKey)) return;
         foreach (var mode in new[] { "free", "practice" })
         {
@@ -707,8 +790,7 @@ public sealed class RoomDirectory
                 catch (Exception e)
                 {
                     // Fail closed per room. Never reveal proof/hand/seed in diagnostics.
-                    logger?.LogWarning("Room recovery quarantined {RoomId}: {ErrorType}",
-                        checkpoint.MatchId, e.GetType().Name);
+                    logger?.LogWarning("Room recovery quarantined {ErrorType}", e.GetType().Name);
                 }
             }
         }
@@ -725,6 +807,16 @@ public sealed class RoomDirectory
     public GameRoom Create(Guid owner, string mode, bool requireCut = false, int? practiceDifficulty = null)
     {
         GameRoom.ResolvePracticeDifficulty(mode, practiceDifficulty);
+        if (_actors == null) return CreateLocal(owner, mode, requireCut, practiceDifficulty);
+        lock (_actorAdmission)
+        {
+            if (_rooms.Count >= _actors.MaxRooms) throw new CutCommandException("match_actor_capacity", 503);
+            return CreateLocal(owner, mode, requireCut, practiceDifficulty);
+        }
+    }
+
+    private GameRoom CreateLocal(Guid owner, string mode, bool requireCut, int? practiceDifficulty)
+    {
         if (string.IsNullOrEmpty(_connectionString) || string.IsNullOrEmpty(_auditKey))
             throw new InvalidOperationException("Room creation requires PostgreSQL and Hokm:AuditKeyBase64");
         var id = Guid.NewGuid();
@@ -732,12 +824,79 @@ public sealed class RoomDirectory
         var code = id.ToString("N")[..8].ToUpperInvariant();
         // Capture once at match creation. Later configuration/default changes cannot alter an active match.
         var room = new GameRoom(id, code, mode, owner, _turnSeconds, _rulesetVersion,
-            eventStore: new PostgresMatchStore(_connectionString, _auditKey, mode), requireCut: requireCut,
+            eventStore: new PostgresMatchStore(_actors?.Database ?? _connectionString, _auditKey, mode,
+                _actors?.Bind(id, allowNew: true)), requireCut: requireCut,
             practiceDifficulty: practiceDifficulty);
         if (!_rooms.TryAdd(id, room)) throw new InvalidOperationException("Failed to register room");
-        _codes[code] = id;
+        if (_actors != null && !_codes.TryAdd(code, id))
+        {
+            _rooms.TryRemove(id, out _);
+            room.DisconnectActorSockets();
+            throw new CutCommandException("match_actor_invite_conflict", 503);
+        }
+        if (_actors == null) _codes[code] = id;
         return room;
     }
+
+    internal async Task RecoverActorBatchAsync(ILogger logger, CancellationToken ct)
+    {
+        if (_actors == null || _auditKey == null) return;
+        Guid? hint = _hints == null ? null : await _hints.PollAsync(_actors.WorkerId, ct);
+        foreach (var candidate in await _actors.CandidatesAsync(hint, ct))
+        {
+            ct.ThrowIfCancellationRequested();
+            lock (_actorAdmission)
+            {
+                if (_rooms.Count >= _actors.MaxRooms) break;
+                if (_rooms.ContainsKey(candidate.MatchId)) continue;
+                var fence = _actors.Bind(candidate.MatchId, allowNew: false);
+                if (!fence.TryClaimExisting(candidate.Mode)) continue;
+                var store = new PostgresMatchStore(_actors.Database, _auditKey, candidate.Mode, fence);
+                try
+                {
+                    var recovered = store.LoadRecovery(candidate.MatchId);
+                    if (!recovered.HasValue) { fence.DeferRecovery(); continue; }
+                    var (current, loadedBundle, pending) = recovered.Value;
+                    using var bundle = loadedBundle;
+                    var room = GameRoom.RestoreConsistent(current, bundle, store, _turnSeconds, pending);
+                    if (!fence.CanServe || _codes.ContainsKey(room.Code))
+                    {
+                        room.DisconnectActorSockets();
+                        fence.DeferRecovery();
+                        continue;
+                    }
+                    _rooms[room.Id] = room;
+                    _codes[room.Code] = room.Id;
+                }
+                catch (GameRuleException)
+                {
+                    fence.DeferRecovery();
+                    logger.LogWarning("Match actor recovery rejected replay or checkpoint");
+                }
+                catch (System.Security.Cryptography.CryptographicException)
+                {
+                    fence.DeferRecovery();
+                    logger.LogWarning("Match actor recovery rejected sealed proof");
+                }
+            }
+        }
+    }
+
+    internal async Task RetireLocalActorAsync(GameRoom room, CancellationToken ct)
+    {
+        if (_actors == null) return;
+        lock (_actorAdmission)
+        {
+            if (!_rooms.TryRemove(new KeyValuePair<Guid, GameRoom>(room.Id, room))) return;
+            _codes.TryRemove(new KeyValuePair<string, Guid>(room.Code, room.Id));
+            room.DisconnectActorSockets();
+        }
+        if (_hints != null) await _hints.HintAsync(room.Id, ct);
+    }
+
+    internal Task PruneActorHistoryAsync(CancellationToken ct) =>
+        _actors?.PruneHistoryAsync(ct) ?? Task.CompletedTask;
+
     public GameRoom Get(Guid id) => _rooms.TryGetValue(id, out var value) ? value : throw new KeyNotFoundException("Room missing");
     public GameRoom GetByCode(string code) => _codes.TryGetValue(code, out var id) ? Get(id) : throw new KeyNotFoundException("Room code missing");
     public IEnumerable<GameRoom> ActiveRooms() => _rooms.Values;
@@ -745,12 +904,55 @@ public sealed class RoomDirectory
 
 public sealed class MatchTicker(RoomDirectory directory, ILogger<MatchTicker> logger) : BackgroundService
 {
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) => directory.UsesFencedActors
+        ? Task.WhenAll(RunTicksAsync(stoppingToken), RecoverActorsAsync(stoppingToken))
+        : RunTicksAsync(stoppingToken);
+
+    private async Task RunTicksAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(300));
         while (await timer.WaitForNextTickAsync(stoppingToken))
-            foreach (var room in directory.ActiveRooms())
-                try { if (room.Tick()) await room.BroadcastAsync(stoppingToken); }
-                catch (Exception e) { logger.LogError(e, "Room tick failed: {RoomId}", room.Id); }
+        {
+            if (!directory.UsesFencedActors)
+                foreach (var room in directory.ActiveRooms()) await TickOneAsync(room, stoppingToken);
+            else
+                await Parallel.ForEachAsync(directory.ActiveRooms(), new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = directory.TickConcurrency,
+                    CancellationToken = stoppingToken
+                }, TickOneAsync);
+        }
+    }
+
+    private async ValueTask TickOneAsync(GameRoom room, CancellationToken ct)
+    {
+        try
+        {
+            if (!room.MaintainActorLease()) { await directory.RetireLocalActorAsync(room, ct); return; }
+            if (room.Tick()) await room.BroadcastAsync(ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception e) { logger.LogWarning("Room tick failed {ErrorType}", e.GetType().Name); }
+    }
+
+    private async Task RecoverActorsAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+        long lastPrune = 0;
+        do
+        {
+            try
+            {
+                await directory.RecoverActorBatchAsync(logger, ct);
+                if (lastPrune == 0 || System.Diagnostics.Stopwatch.GetElapsedTime(lastPrune) >= TimeSpan.FromMinutes(1))
+                {
+                    await directory.PruneActorHistoryAsync(ct);
+                    lastPrune = System.Diagnostics.Stopwatch.GetTimestamp();
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception e) { logger.LogWarning("Match actor maintenance failed {ErrorType}", e.GetType().Name); }
+        }
+        while (await timer.WaitForNextTickAsync(ct));
     }
 }

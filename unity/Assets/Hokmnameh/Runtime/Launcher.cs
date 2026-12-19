@@ -5,7 +5,7 @@ using UnityEngine;
 namespace Hokmnameh.Unity
 {
     // Functional, intentionally unstyled gameplay prototype. Replace OnGUI with designed UGUI UI.
-    public sealed class Launcher : MonoBehaviour
+    public sealed partial class Launcher : MonoBehaviour
     {
         private enum Mode { Menu, Practice, Host, Client, Online }
         private enum PracticeExit { None, Rematch, Academy }
@@ -20,8 +20,7 @@ namespace Hokmnameh.Unity
         private HokmGame _practice;
         private PracticeExit _practiceExit;
         private int _practiceDifficulty = HokmBot.Intermediate;
-        private static readonly string[] PracticeLevels = { "Beginner", "Intermediate", "Hard" };
-        private static readonly string[] PracticeLevelKeys = { "beginner", "intermediate", "hard" };
+        private static readonly string[] PracticeLevels = PracticeDifficultyPresentation.ToolbarLabels();
         private readonly MatchStatusFa _botStatusFa = new MatchStatusFa("BotStatusFa", 5f);
         private LanHost _host;
         private LanClient _client;
@@ -42,6 +41,7 @@ namespace Hokmnameh.Unity
         private bool _confirmCloseLanTable;
         private bool? _nextLanClosePrompt;
         private OnlineClient _online;
+        [SerializeField] private SponsoredSkinCatalog sponsoredSkinCatalog;
         private readonly OnlineSessionMemory _onlineSession = new OnlineSessionMemory();
         private string _onlineUrl = "https://srun.ir/hokmnameh";
         private bool _phoneDemo;
@@ -96,6 +96,16 @@ namespace Hokmnameh.Unity
         }
         private void Update()
         {
+#if UNITY_EDITOR
+            if (AdvanceRankedRehearsal()) return;
+#endif
+#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
+            if (_arenaEditor.IsOpen)
+            {
+                _arenaEditor.Tick();
+                return;
+            }
+#endif
             ApplyPracticeExit();
             ApplyLanExit();
             ApplyLanStart();
@@ -139,11 +149,18 @@ namespace Hokmnameh.Unity
         }
         private void Awake()
         {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            _onlineUrl = AndroidCandidateResource.Read()?.api ?? "";
+#endif
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
             _cardSkins.Load();
             _tableFelt.Load();
             _lobby = PlayerLobbyView.Create(transform, StartOfflinePractice, StartOnlinePractice,
-                StartOnlineGuest, OpenLocalTools);
+                StartOnlineGuest, OpenLocalTools, OpenRankedLobbyAccount);
+            _lobby?.BindRoyalFocus(SubmitRoyalFocus,SubmitRoyalClaim);
+            _lobby?.BindRoyalShowcase(SubmitRoyalShowcase);
+            _lobby?.BindRoyalHall(SubmitRoyalHall);
+            _lobby?.BindSocialPlayer(SubmitSocialPlayer);
         }
         private void OpenLocalTools()
         {
@@ -153,12 +170,16 @@ namespace Hokmnameh.Unity
             SyncLobby();
         }
 
-        private bool LobbyVisible => _lobby != null && _mode == Mode.Menu && !_showLobbyTools;
-        private void SyncLobby() { _lobby?.SetVisible(LobbyVisible); }
+        private bool LobbyVisible => _lobby != null && _mode == Mode.Menu && !_showLobbyTools
+#if UNITY_EDITOR
+            && !_rankedRehearsal.IsOpen
+#endif
+            ;
+        private void SyncLobby() { bool visible=LobbyVisible; _lobby?.SetVisible(visible); SyncLobbySnapshot(visible); SyncSocialPlayer(visible); }
 
         private void StartOfflinePractice(int difficulty)
         {
-            _practiceDifficulty = Mathf.Clamp(difficulty, HokmBot.Beginner, HokmBot.Hard);
+            _practiceDifficulty = PracticeDifficultyPresentation.Clamp(difficulty);
             _practiceExit = PracticeExit.None;
             _error = "";
             _matchScroll = Vector2.zero;
@@ -385,9 +406,22 @@ namespace Hokmnameh.Unity
             _lanAddressQr = null;
         }
 
+        private bool AllowOnlineEntry()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            var binding=AndroidCandidateResource.Read();
+            if(binding==null||!binding.Allows(_onlineUrl))
+            {
+                OpenLocalTools();_showAdditionalOptions=true;
+                return false;
+            }
+#endif
+            return true;
+        }
         private void StartOnlinePractice(int difficulty)
         {
-            _practiceDifficulty = Mathf.Clamp(difficulty, HokmBot.Beginner, HokmBot.Hard);
+            if(!AllowOnlineEntry())return;
+            _practiceDifficulty = PracticeDifficultyPresentation.Clamp(difficulty);
             _online = new OnlineClient(this, _onlineUrl, _onlineSession);
             _phoneDemo = false;
             _mode = Mode.Online;
@@ -401,8 +435,32 @@ namespace Hokmnameh.Unity
             });
             SyncLobby();
         }
+        // Selecting a rank format navigates to authenticated account status.
+        // Never join a queue merely by opening a format preview.
+        private void OpenRankedLobbyAccount(bool duo)
+        {
+            if(_mode!=Mode.Menu||!AllowOnlineEntry())return;
+#if UNITY_EDITOR
+            if(!DevPhoneEndpointGuard.IsLocalDevelopmentUrl(_onlineUrl))
+            {
+                OpenRankedRehearsal(duo);
+                return;
+            }
+#endif
+            _online=new OnlineClient(this,_onlineUrl,_onlineSession);
+            _phoneDemo=_phoneReal=false;
+            _mode=Mode.Online;
+            var session=_online;
+            session.CreateGuest(()=>
+            {
+                if(_online==session&&_mode==Mode.Online&&session.Profile!=null&&!session.RankedPanelOpen)
+                    session.ToggleRankedPlayerStatus();
+            });
+            SyncLobby();
+        }
         private void StartOnlineGuest()
         {
+            if(!AllowOnlineEntry())return;
             _online = new OnlineClient(this, _onlineUrl, _onlineSession);
             _phoneDemo = false;
             _mode = Mode.Online;
@@ -411,19 +469,39 @@ namespace Hokmnameh.Unity
         }
         private void OnDestroy()
         {
+#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
+            _arenaEditor.Release();
+#endif
             _host?.Dispose(); _client?.Dispose(); _online?.Stop();
             _matchTable.ReleasePresentation();
+            _coachCardFace.Release();
             ClearLanAddressQr();
             Screen.sleepTimeout = SleepTimeout.SystemSetting;
         }
         // Only presentation resets on OS suspension. The host/server still
         // controls cards, deadlines, reconnect, and all legal commands.
+        // Focus can change without a pause (for example an OS overlay).
+        // Clear only decorative history; never alter authority/round state.
+        private void OnApplicationFocus(bool focused)
+        {
+            _matchTable.RequireFreshDealBaseline();
+            _matchTable.ClearSelection();
+            _cancelResumedCutDrag=true;
+#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
+            if(!focused)_arenaEditor.Suspend();
+#endif
+        }
+
         private void OnApplicationPause(bool paused)
         {
             if (paused)
             {
                 _presentationWasPaused = true;
                 _matchTable.SuppressMotion();
+                _online?.ResetDecisionCoach();
+#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
+                _arenaEditor.Suspend();
+#endif
                 return;
             }
             if (!_presentationWasPaused) return;
@@ -446,10 +524,16 @@ namespace Hokmnameh.Unity
                 return;
             }
             var safe = Screen.safeArea;
-            if (!SafeAreaLayout.TryCreate(Screen.width, Screen.height, safe.x, safe.y,
-                    safe.width, safe.height, out var frame))
+            if (!SafeAreaLayout.TryCreateInteractive(Screen.width, Screen.height, safe.x, safe.y,
+                    safe.width, safe.height, Screen.dpi, out var frame))
             {
                 _cutView.CancelDrag();
+                _matchTable.ClearSelection();
+                // Do not deliver a stale IMGUI press after a transient viewport.
+                GUIUtility.hotControl = 0;
+#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
+                _arenaEditor.SuspendForUnavailableViewport();
+#endif
                 return;
             }
 
@@ -480,7 +564,7 @@ namespace Hokmnameh.Unity
             {
                 _cutView.CancelDrag();
                 _toolsScroll = GUILayout.BeginScrollView(_toolsScroll);
-                DrawMenu();
+                DrawMenu(frame);
                 GUILayout.EndScrollView();
             }
             else if (lanEnded || confirmHostClose)
@@ -524,6 +608,8 @@ namespace Hokmnameh.Unity
                         LanLine("verifying-seat", "Confirming your private seat…", _body, atlas: _lanJoinFa);
                     else
                         LanLine("reaching-host", "Connecting to the host…", _body, atlas: _lanJoinFa);
+                    if (guest.AwaitingHost)
+                        LanLine("sync", "Synchronizing your seat. Moves are paused.", _body, atlas: _onlineConnectionFa);
                 }
                 if (_mode == Mode.Host)
                 {
@@ -564,8 +650,11 @@ namespace Hokmnameh.Unity
                 }
                 bool onlineCut = _mode == Mode.Online && _online?.IsCutPending == true;
                 if (cutSeat < 0 && !onlineCut) _cutView.CancelDrag();
-                if (cutSeat >= 0 || (onlineCut && _online?.AwaitingRoomState == false))
+                bool lanHostFresh = _mode != Mode.Client || _client?.HasFreshAuthority == true;
+                if ((cutSeat >= 0 && lanHostFresh) || (onlineCut && _online?.AwaitingRoomState == false))
                     _matchTable.NotePendingCut();
+                else if (cutSeat >= 0 && !lanHostFresh)
+                { _cutView.CancelDrag(); _matchTable.RequireFreshDealBaseline(); }
                 else if (onlineCut || _client?.SessionEnded == true)
                     _matchTable.SuppressMotion();
                 bool onlineTableFirst = _mode == Mode.Online && !onlineCut && snapshot != null &&
@@ -580,6 +669,12 @@ namespace Hokmnameh.Unity
                     if (snapshot.phase == (int)GamePhase.Finished && room?.mode == "practice" &&
                         room.phase == (int)GamePhase.Finished && !string.IsNullOrEmpty(room.id))
                         DrawFinishedOnlinePractice(room.id);
+                    if (room!=null&&ResultReactionPanelPolicy.FinishedFree(room.mode,room.phase,snapshot.phase,_online.AwaitingRoomState))
+                        DrawFinishedResultReactions(room.id);
+                    if(snapshot.phase==(int)GamePhase.Finished&&room?.mode=="ranked"&&
+                        room.phase==(int)GamePhase.Finished&&!_online.AwaitingRoomState)
+                        DrawRoyalPieceReceipt(room.id);
+                    if (_online.CanOpenDecisionCoach) DrawFinishedDecisionCoach();
                     DrawOnlineControls(showClock: false);
                 }
                 GUILayout.EndScrollView();
@@ -611,8 +706,22 @@ namespace Hokmnameh.Unity
             catch (GameRuleException e) { _error = e.Message; }
         }
 
-        private void DrawMenu()
+        private void DrawMenu(SafeAreaFrame frame)
         {
+#if UNITY_EDITOR
+            if (_rankedRehearsal.IsOpen)
+            {
+                _rankedRehearsal.Draw(_title, _body, _lobby?.UsesPersian == true);
+                return;
+            }
+#endif
+#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
+            if (_arenaEditor.IsOpen)
+            {
+                _arenaEditor.Draw(_title, _body, _lobby?.UsesPersian == true,frame);
+                return;
+            }
+#endif
             GUILayout.Space(24);
             if (_lobby != null && LanButton("back-tables", "Back to tables", 48))
             {
@@ -620,6 +729,10 @@ namespace Hokmnameh.Unity
                 _lanJoinCode = ""; _showLanSeatCode = false; _lanInviteNotice = LanInviteNotice.None;
                 _showLobbyTools = false; SyncLobby(); return;
             }
+#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
+            if (_arenaEditor.CanOpen&&LanButton("title", "Arena practice", 50, _arenaEditor.Labels))
+            { _toolsScroll=Vector2.zero;_arenaEditor.Open(); }
+#endif
             DrawLocalMenu();
             GUILayout.Space(18);
             _matchTable.DrawPreMatchMotion(_lobby?.UsesPersian == true);
@@ -639,11 +752,20 @@ namespace Hokmnameh.Unity
                 StartOfflinePractice(_practiceDifficulty);
             if (GUILayout.Button("Quick start online bot practice", GUILayout.Height(70)))
                 StartOnlinePractice(_practiceDifficulty);
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if(string.IsNullOrEmpty(_onlineUrl))
+            {
+                GUILayout.Label("Online is unavailable: this Android build has no approved candidate binding. Offline play is available.",_body);
+                return;
+            }
+            GUILayout.Label("Online API: fixed to the Android candidate channel.",_body);
+#else
             GUILayout.Label("API URL (use local 127.0.0.1 for dev phone login)", _body);
             _onlineUrl = GUILayout.TextField(_onlineUrl, GUILayout.Height(44));
+#endif
             if (GUILayout.Button("Online guest (live)", GUILayout.Height(70)))
                 StartOnlineGuest();
-            if (GUILayout.Button("Verified phone login (SMS)", GUILayout.Height(54)))
+            if (GUILayout.Button("Verified phone login (SMS)", GUILayout.Height(54)) && AllowOnlineEntry())
             {
                 _online = new OnlineClient(this, _onlineUrl, _onlineSession, restoreIdentity: false);
                 _phoneDemo = false; _phoneReal = true; _mode = Mode.Online;
@@ -881,23 +1003,21 @@ namespace Hokmnameh.Unity
         private void DrawPracticeLevel(bool online, int difficulty)
         {
             // The online badge uses the accepted room value, not the pregame picker.
-            if (difficulty < HokmBot.Beginner || difficulty > HokmBot.Hard) return;
-            DrawBotLine((online ? "Online practice: " : "Offline practice: ") + PracticeLevels[difficulty],
-                online ? "online" : "offline", PracticeLevelKeys[difficulty]);
+            if (PracticeDifficultyPresentation.TryPractice(online, difficulty, out var text, out var labels))
+                DrawBotLine(text, labels);
         }
 
         private void DrawLanReplacement(int seat)
         {
             // Use the table's one-based seat label rather than the private join slot.
-            int tableSeat = seat + 1;
-            DrawBotLine("Table seat " + tableSeat + ": replacement bot (Intermediate)",
-                "seat", MatchStatusFa.Number(tableSeat), "lan-replacement", "intermediate");
+            if (PracticeDifficultyPresentation.TryLanReplacement(seat, out var text, out var labels))
+                DrawBotLine(text, labels);
         }
 
         private void DrawOnlineControls(bool showClock = true)
         {
             GUILayout.Label(_online?.Status ?? "Offline", _body);
-            if (!string.IsNullOrEmpty(_online?.InviteCode))
+            if (_online?.HasRoom == true)
             {
                 if (showClock)
                 {
@@ -906,7 +1026,7 @@ namespace Hokmnameh.Unity
                 }
                 var room = _online.State?.room;
                 if (HasFreshFreeLobby(room)) DrawFreeLobby(room);
-                else GUILayout.Label("Room: " + _online.InviteCode, _body);
+                else if (!string.IsNullOrEmpty(_online.InviteCode)) GUILayout.Label("Room: " + _online.InviteCode, _body);
                 if (room?.started == true && room.phase != (int)GamePhase.Finished)
                 {
                     var priorEnabled = GUI.enabled;
@@ -942,6 +1062,15 @@ namespace Hokmnameh.Unity
                 // practice cards remain visible even on a narrow safe area.
                 return;
             }
+            if (!_phoneDemo && !_phoneReal && _online?.CanResumeRememberedRoom == true &&
+                LanButton("return", "Resume my online room", 44, _botStatusFa))
+            {
+                _online.ResumeRememberedRoom();
+                return;
+            }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            if (_online?.State?.room?.started != true) _online?.DrawBetaFunnelConsent();
+#endif
             if (_online != null && DevPhoneEndpointGuard.IsLocalDevelopmentUrl(_onlineUrl) &&
                 !_phoneDemo && _online.Profile != null &&
                 GUILayout.Button("Attach demo phone to this guest", GUILayout.Height(44)))
@@ -1046,6 +1175,7 @@ namespace Hokmnameh.Unity
                     if (GUILayout.Button("Retry connection", GUILayout.Height(44))) _online.CreateGuest();
                 }
             }
+            if(profile != null && !_phoneReal && !_phoneDemo) DrawRankedPlayerStatus();
             DrawAcademyControls();
             if (profile != null)
             {
@@ -1386,12 +1516,13 @@ namespace Hokmnameh.Unity
         private void DrawGame(GameSnapshot s, SafeAreaFrame frame)
         {
             bool online = _mode == Mode.Online;
-            bool authorityFresh = !online || _online?.AwaitingRoomState == false;
+            bool authorityFresh = online ? _online?.AwaitingRoomState == false :
+                _mode != Mode.Client || _client?.HasFreshAuthority == true;
             if (online && s != null) DrawOnlineLinkStatus();
             if (s == null)
             {
                 _matchTable.ClearSelection();
-                if (!authorityFresh) _matchTable.SuppressMotion();
+                if (!authorityFresh) _matchTable.RequireFreshDealBaseline();
                 if (!online || (_online?.State?.room != null && !_online.AwaitingRoomState &&
                     !HasFreshFreeLobby(_online.State.room)))
                     GUILayout.Label(online && _online.IsCutPending ? "Waiting for the cut..." :
@@ -1400,8 +1531,11 @@ namespace Hokmnameh.Unity
             }
             bool canAct = online ? _online?.CanTakeTurn == true : _mode != Mode.Client || _client?.CanAct == true;
             if (online) DrawOnlineClock();
+            var sponsor = online && authorityFresh && sponsoredSkinCatalog != null
+                ? _online?.SponsorPresentation(sponsoredSkinCatalog) : null;
             _matchTable.Draw(s, canAct, _mode == Mode.Practice, _lobby?.UsesPersian == true, authorityFresh, _cardSkins.Back, _tableFelt.Current, _title, frame, DoTrump, DoPlay,
-                () => QueuePracticeExit(PracticeExit.Rematch), () => QueuePracticeExit(PracticeExit.Academy));
+                () => QueuePracticeExit(PracticeExit.Rematch), () => QueuePracticeExit(PracticeExit.Academy), sponsor,
+                !_cardSkins.HasCustomBack && _tableFelt.Current == TableFeltTheme.Green);
         }
         private void DoTrump(int suit)
         {
@@ -1468,3 +1602,5 @@ namespace Hokmnameh.Unity
         }
     }
 }
+
+

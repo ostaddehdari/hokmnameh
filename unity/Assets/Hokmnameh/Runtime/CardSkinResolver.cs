@@ -5,8 +5,9 @@ namespace Hokmnameh.Unity
     internal readonly struct CardBackPalette
     {
         public readonly Color32 Edge, Field, Inlay;
-        public CardBackPalette(Color32 edge, Color32 field, Color32 inlay)
-        { Edge = edge; Field = field; Inlay = inlay; }
+        public readonly Texture2D Mark;
+        public CardBackPalette(Color32 edge, Color32 field, Color32 inlay, Texture2D mark = null)
+        { Edge = edge; Field = field; Inlay = inlay; Mark = mark; }
     }
 
     // Local, unbranded presentation only. No account, room, seed, card ID or random values.
@@ -21,6 +22,7 @@ namespace Hokmnameh.Unity
         private int _choice;
 
         public CardBackPalette Back => _choice == 1 ? Lapis : Classic;
+        internal bool HasCustomBack => _choice != 0;
 
         public void Load() => _choice = PlayerPrefs.GetInt(Preference, 0) == 1 ? 1 : 0;
 
@@ -102,12 +104,13 @@ namespace Hokmnameh.Unity
                 Fill(new Rect(rect.x + 9, rect.center.y - 1, rect.width - 18, 2), palette.Inlay);
             else if (rect.width >= 14f && rect.height >= 18f)
             {
-                var inlay = HokmOrnament.Rosette;
+                var inlay = palette.Mark != null ? palette.Mark : HokmOrnament.Rosette;
                 if (inlay != null)
                 {
                     float size = Mathf.Min(rect.width - 6f, rect.height * .44f);
-                    GUI.color = palette.Inlay;
-                    GUI.DrawTexture(new Rect(rect.center.x - size / 2f, rect.center.y - size / 2f, size, size), inlay);
+                    GUI.color = palette.Mark != null ? Color.white : palette.Inlay;
+                    GUI.DrawTexture(new Rect(rect.center.x - size / 2f, rect.center.y - size / 2f, size, size), inlay,
+                        palette.Mark != null ? ScaleMode.ScaleToFit : ScaleMode.StretchToFill);
                 }
                 else
                 {

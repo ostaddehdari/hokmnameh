@@ -231,12 +231,13 @@ const concurrent = await Promise.all([0, 1].map(() => fetch(base + cutPath, {
   method: 'POST', headers: { authorization: `Bearer ${tokens[3]}`, 'content-type': 'application/json' },
   body: JSON.stringify(cutCommand)
 })));
-assert.deepEqual(concurrent.map(x => x.status).sort(), [200, 409]);
-const acceptedCut = await concurrent.find(x => x.ok).json();
+assert.deepEqual(concurrent.map(x => x.status), [200, 200]);
+assert.equal(concurrent.filter(x => x.headers.get('x-hokm-command-replayed') === 'true').length, 1);
+const acceptedCut = await concurrent.find(x => x.headers.get('x-hokm-command-replayed') === null).json();
 assert.equal(acceptedCut.game.cutIndex, 17);
 assert.equal(acceptedCut.game.phase, 1);
 assert.equal(acceptedCut.game.dealCursor, 20);
-await expectCutError(tokens[3], cutCommand, 409, 'duplicate_cut_action');
+await expectCutError(tokens[3], { ...cutCommand, cutIndex: 18 }, 409, 'duplicate_cut_action');
 const otherCutState = await request(`/api/v1/rooms/${cutRoom.id}`, tokens[1]);
 assert.equal(otherCutState.game.hand.length, 5);
 assert.equal(JSON.stringify(otherCutState).toLowerCase().includes('seed'), false);
@@ -332,19 +333,77 @@ assert.equal(resumedState.stateVersion, versionBeforePlay + 1);
 assert.equal(resumedState.state.hand.length, 12);
 resumedWs.close();
 assertSeatProjection(resumedState, cutRoom.id, 0, 12, true);
+
+ // S04-W02-T02: the Unity resume read uses the previous high-water cursor,
+ // which is not an authorization token. Compare the current private snapshot
+ // with the reconnected seat's WebSocket delivery, not a cached old snapshot.
+const resumeBase = `/api/v1/rooms/${cutRoom.id}`;
+const httpResume = await request(resumeBase + '?afterStateVersion=' + versionBeforePlay, tokens[0]);
+assertSeatProjection(httpResume, cutRoom.id, 0, 12);
+assert.equal(httpResume.stateVersion,resumedState.stateVersion);
+assert.deepEqual(httpResume.game.hand,resumedState.state.hand);
+const peerResume = await request(resumeBase + '?afterStateVersion=' + versionBeforePlay,tokens[1]);
+assertSeatProjection(peerResume,cutRoom.id,1,13);
+assert.equal(peerResume.stateVersion,httpResume.stateVersion);
+assert.ok(peerResume.game.hand.every(card => !httpResume.game.hand.includes(card)),
+  'resume cursor never changes authenticated private seat');
+async function resumeRejected(url,token,status,code) {
+  const result=await fetch(base+url,{headers:token?{authorization:`Bearer ${token}`}:{}});
+  assert.equal(result.status,status,'resume refusal status');
+  if (status===401) { assert.equal(await result.text(),''); return; }
+  const body=await result.json();
+  assert.equal(body.code,code,'typed resume refusal');
+  assert.ok(!('game' in body) && !('state' in body) && !('privateRoundDeals' in body),
+    'resume refusal does not return private state');
+}
+await resumeRejected(resumeBase+'?afterStateVersion='+ (httpResume.stateVersion+1),tokens[0],409,'resume_cursor_ahead');
+await resumeRejected(resumeBase+'?afterStateVersion=-2',tokens[0],400,'invalid_resume_cursor');
+await resumeRejected(resumeBase+'?afterStateVersion='+versionBeforePlay,null,401);
+
 // Use a separate synthetic guest with a private practice hand. This permits
 // cross-room tests in both directions and a revoked bearer that once owned
 // the requested room, rather than revoking an already unauthorized identity.
 const foreign = await request('/api/v1/identity/guest', null, 'POST');
+// S03-W03-T01: synthetic client follows the actual guest -> profile -> practice
+// request sequence with no phone or SMS and uses a published starter avatar.
+const starterCatalog = await request('/api/v1/catalog/cosmetics', null);
+const starterChoices = starterCatalog.items.filter(item => item.kind === 'avatar' && item.starterSelectable);
+assert.deepEqual(starterChoices.map(item => item.id), Array.from({length:8},(_,i) => 'avatar-' + String(i+1).padStart(2,'0')));
+const starterProfileResponse = await fetch(base + '/api/v1/profile', {
+  headers: { authorization: `Bearer ${foreign.accessToken}` }
+});
+assert.equal(starterProfileResponse.status, 200);
+const starterProfile = await starterProfileResponse.json();
+assert.equal(starterProfile.accountId, foreign.accountId);
+assert.equal(starterProfile.avatarId, 'avatar-01');
+const quickName = 'تمرین-' + randomUUID().slice(0,8);
+const pickedAvatar = starterChoices[6].id;
+const savedStarter = await fetch(base + '/api/v1/profile', {
+  method: 'PUT', headers: { authorization: `Bearer ${foreign.accessToken}`, 'content-type': 'application/json',
+    'if-match': starterProfileResponse.headers.get('etag') },
+  body: JSON.stringify({ nickname: quickName, avatarId: pickedAvatar })
+});
+assert.equal(savedStarter.status, 200);
+const starterSaved = await savedStarter.json();
+assert.equal(starterSaved.nickname, quickName);
+assert.equal(starterSaved.avatarId, pickedAvatar);
+assert.equal(starterSaved.accountId, foreign.accountId);
+assert.equal(db(`SELECT is_guest AND phone_e164 IS NULL FROM accounts WHERE id='${foreign.accountId}'`), 't');
 const foreignRoom = (await request('/api/v1/rooms', foreign.accessToken, 'POST', { mode: 'practice' })).room;
 const foreignRead = `/api/v1/rooms/${foreignRoom.id}`;
 const foreignWs = `/ws/rooms/${foreignRoom.id}`;
-assertSeatProjection(await request(foreignRead, foreign.accessToken), foreignRoom.id, 0, 5);
+const quickPractice = await request(foreignRead, foreign.accessToken);
+assertSeatProjection(quickPractice, foreignRoom.id, 0, 5);
+assert.deepEqual(quickPractice.seatControls, ['human','practice-bot','practice-bot','practice-bot']);
+assert.equal(quickPractice.room.mode, 'practice');
+assert.equal(quickPractice.room.started, true);
+console.log('PASS: S03-W03-T01 guest selects published avatar and nickname, then starts one-human three-bot practice without registration');
 const forgedBearer = '0'.repeat(43);
 for (const badToken of [null, forgedBearer]) {
   await assertRoomRefusal(roomReadPath, badToken, 401);
   await assertWsRefusal(wsPath, badToken, 401);
 }
+await resumeRejected(resumeBase+'?afterStateVersion='+versionBeforePlay,foreign.accessToken,403,'resume_not_member');
 await assertRoomRefusal(roomReadPath, foreign.accessToken, 400);
 await assertWsRefusal(wsPath, foreign.accessToken, 403);
 await assertRoomRefusal(foreignRead, tokens[0], 400);
@@ -355,9 +414,11 @@ const foreignLogout = await fetch(base + '/api/v1/identity/logout', {
 assert.equal(foreignLogout.status, 204, 'synthetic room owner logged out');
 await assertRoomRefusal(foreignRead, foreign.accessToken, 401);
 await assertWsRefusal(foreignWs, foreign.accessToken, 401);
+await resumeRejected(foreignRead+'?afterStateVersion=0',foreign.accessToken,401);
+console.log('PASS: S04-W02-T02 cursor resume returns current private original seat; rejects future cursor, invalid cursor, foreign or revoked bearer');
 console.log('PASS: S02-W07-T04 wire privacy rejects absent, forged, foreign and revoked fresh room access; seat spoof ignored; private hands and secret fields isolated');
-// Model a process stop between participant registration and checkpoint update.
-// The inconsistent roster must not be advertised as an available room after restart.
+// Reproduce a legacy partial join in which the seat predates its checkpoint.
+// Recovery must quarantine the inconsistent roster after restart.
 const interruptedJoin = (await request('/api/v1/rooms', tokens[0], 'POST', { mode: 'free' })).room;
 db(`INSERT INTO match_participants(match_id,account_id,seat)
  VALUES ('${interruptedJoin.id}','${identities[1].accountId}',1)`);

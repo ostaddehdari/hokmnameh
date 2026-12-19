@@ -49,7 +49,7 @@ Classic 4-player Hokm is frozen as `iranian-hokm-classic-v1`: seats (0,2) vs (1,
 
 - Unlimited free practice, casual and ranked entry. No coin admission fee.
 - Practice bots never mint coins. XP awards are future economy work, not yet implemented.
-- No free text inside a match. `GET /api/v1/catalog/table-reactions` is read-only metadata: stable IDs, bilingual labels and fixed glyphs, with `deliveryEnabled: false`. There is no send route, room event or bot trigger. A future delivery path must validate exact IDs against the server catalog, reject bot senders and client-supplied content, and apply the separate room/anti-signaling policy before enabling delivery.
+- No free text inside a match. `GET /api/v1/catalog/table-reactions` lists stable preset IDs, bilingual labels, fixed glyphs and the delivery capability. The opt-in result module applies to a verified four-human Free match after it ends. It accepts one preset per eligible original seat and releases the choices together in a server-defined window. The catalog reports delivery disabled under default configuration.
 - Ranked allows solo/duo; prefer same-type matchmaking. No ranked engine in v0.1.
 - Ranked seasonal structure must support three-month seasons.
 - Sponsor skins never influence rules/MMR.
@@ -69,6 +69,14 @@ time, with no inference of success, failure, requeue or admission. A locally ela
 deadline disables the response affordance while the view waits for the server.
 The projection needs no opponent identity, account ID, ticket or MMR. It does not
 wire the public lobby, add endpoints, show any mixed lineup, or enable Ranked.
+
+In Unity Editor Play Mode, the Ranked tile opens a Solo or Duo rehearsal. A
+local controller supplies queue samples, invitation responses and all four
+independent Ready decisions to the projection. Queue age and Ready deadlines
+use the Editor's monotonic clock. Cutoff, cancellation, connection loss, and
+the return of an eligible whole ticket can be rehearsed with synthetic seats.
+Mixed lineups and live admission depend on the approved UI policy and the
+server queue and allocation integration.
 
 ## Internal ranked Ready transition (S07-W06-T02/T03)
 
@@ -148,6 +156,13 @@ of Forgotten Kings. This overlay is distinct from the dashboard, blocks backgrou
 input and returns focus to the entry button. It is story-only: no fabricated piece
 counts, rank, balances or claim actions. Live content, progress, reward claims and
 the official ranked result integration remain separate work.
+
+The Royal Legacy preview also opens an explicitly labeled Editor rehearsal
+with local sample records. It covers Focus, all four collections, a sample
+win, skippable restoration, a pending and resolved cosmetic claim, showcase
+visibility, two read-only sample seasons, and the secret-room symbol puzzle.
+The rehearsal supports Persian and English, logical focus order and Unity
+accessibility nodes. Screen reader and low-end device acceptance are pending.
 
 ## Academy Classic rules reference (S06-W03-T03)
 
@@ -798,7 +813,10 @@ approved E04 shuffle, commit context and Fisher–Yates implementation. It
 compares the proof commitment in fixed time, checks the recorded selected cut,
 and independently derives an explicit fallback cut from the HMAC fallback
 stream. A jointly changed recorded fallback cut and proof therefore fails
-before dealing. The strict verifier also requires implicit legacy cuts to match
+before dealing. For staged deals it verifies automatic trump against the
+Hakem's first five cards and the approved suit tie-break. An incorrect
+automatic choice yields `FallbackTrumpMismatch` without returning the hand
+or expected suit. The strict verifier also requires implicit legacy cuts to match
 the deterministic fallback; historical replay without provenance still uses
 its stored cut for recovery compatibility. The verification cursor checks the
 52-card permutation and each reconstructed seat packet against the exact
@@ -813,27 +831,48 @@ nonzero exit status. No cards, seed, nonce, deck, commitment, account ID or
 exception detail is returned by this command. It is not a public HTTP/WS
 route. `Verified` refers to consistency of the supplied committed prefix;
 `AllRoundsClosed` is distinct and does not prove resumability has ended or
-that release is authorized. No proof-reveal behavior changed. Reconstructing
+that release is authorized. Reconstructing
 seat packets verifies authority replay, not what was historically displayed by
 clients. Explicit manual cut provenance relies on the recorded event and its
 trusted anchor; rewriting both event and proof together is not detectable in
 all cases without an independent anchor. Tests/acceptance of the new verifier
 are deferred.
 
+## Audit proof storage and disclosure (S02-W08-T01/T02/T03)
+
+The audit key protects seed and nonce with AES-GCM. The round store
+derives the deck and hands in memory from the authenticated proof and
+accepted event sequence. The shuffle clears transient proof material and
+its temporary deck buffers. Durable events carry public values, with
+chain links and the head written in the same transaction. The database
+chain requires an independently held checkpoint to detect privileged
+rewrites of both events and links.
+
+Recovery and verification use authority-internal reads. The closure-only
+proof reader has been removed. The separate metadata gate requires a
+current auditor grant, anchored closure and replay, ended resumability,
+and confirmation that there is no open case. Providing proof disclosure to
+players or auditors remains dependent on a trusted grant and case source,
+independent checkpoint custody and an atomic release policy. Read expiry
+does not establish cryptographic erasure of stored proofs or backups.
+
 ## Future entropy assessment (S02-W08-T05 — approval pending)
 
-The V1 authority-generated CSPRNG seed and pre-deal commitment do not prove
-that an authority chose only one seed or did not selectively abort; independent
-commitment anchoring could help document aborts. Multi-party commit/reveal or
-a precommitted salt combined with a publicly verifiable future randomness
-beacon can reduce unilateral entropy selection if transcript, participant
-ordering, missing participants, beacon outage, deadlines, and selective-abort
-handling are specified. A future protocol must preserve fail-closed behavior,
-privacy, deterministic audit replay, compatibility and bounded latency. These
-are candidate P2 approaches only; no beacon integration, external randomness
-source, change of E04 rule/algorithm/version, or rollout is authorized or
-implemented by this assessment. The owner's explicit selection and complete
-reviewed protocol remain required.
+The V1 commitment can prove consistency for a disclosed round. Evidence
+about seed selection or selective abort requires a record of attempts fixed
+before the outcome is known. Assign an attempt ID to each roster and ruleset,
+record the allocation and commitment to an independent append-only log,
+and reconcile the resulting entries with completions and aborts.
+
+| P2 option | Benefit | Decision needed |
+| --- | --- | --- |
+| Multi-party commit/reveal | Entropy can include input committed by independently operated participants. | Fix the participant set, canonical transcript order and deadlines before collection. Specify what happens on withheld reveals. The last revealer can still choose whether an attempt proceeds. |
+| Precommitted salt and future beacon | A fixed, future pulse makes it harder for the authority to choose a seed after seeing external entropy. | Commit the attempt, salt and exact future pulse identity before publication. Verify beacon identity and proof, and specify a bounded outage policy. A public pulse alone cannot keep the live deck private. |
+
+A future protocol needs a versioned transcript, a hidden contribution while
+the round is live, an independently recorded terminal outcome for each
+attempt and deterministic replay vectors. Compatibility, latency and outage
+behavior require review. Both options are pending owner approval under P2.
 
 ## Committed deal packets in authorized seat snapshots (S02-W07-T01/T02)
 
@@ -936,9 +975,15 @@ reveal authorization remain open. An older image that appends events after
 chain initialization will produce a stale head on re-upgrade; affected rooms
 fail closed rather than silently rewriting integrity history.
 
-Standalone checkpoint writes now lock the match version; participant records
-also lock the canonical match identity. Startup reads current checkpoint,
-roster, event/proof history and sealed pending Cut in one RepeatableRead
+The existing schema keys a seat by match and seat number, an event by match
+and sequence, and an action ID uniquely within its match. Match creation,
+the initial actor lease when enabled, and new human seats commit with the
+checkpoint or first event batch. Writes lock the match by ID, mode, ruleset
+and expected cursor before changing its roster or events. A conflicting
+roster rolls back the transaction. A checkpoint at the same cursor can
+preserve a pending Cut with the same commitment and deadline. Replacing
+that Cut requires a committed version advance. Startup reads the current
+checkpoint, roster, event/proof history and sealed pending Cut in one RepeatableRead
 transaction, verifies matching version and resumes the same prepared round.
 The directory inventory is only a hint. The restored checkpoint's cut policy
 must agree with committed round-start transitions; duplicate/premature round
@@ -958,6 +1003,15 @@ requires fresh authorized state before enabling commands. Authoritative
 401 stops the session, and missing/foreign room stops the retry loop;
 ordinary network interruptions remain retryable. No separate long-lived
 resume secret, external storage, or client-selected seat is introduced.
+
+When a player returns to the main menu and opens the online view again,
+the launcher can resume its most recent unfinished room. Its runtime
+session memory holds the room ID, expected seat and highest accepted
+cursor under the remembered API and account. A fresh bearer-authorized
+HTTP snapshot must succeed before the replacement WebSocket starts.
+Account changes, definitive access rejection and a finished match clear
+the corresponding resume point. The entry is scoped to the lifetime of
+the launcher and is never written to disk.
 
 ## Own-account behavior evidence context (S04-W03-T02)
 

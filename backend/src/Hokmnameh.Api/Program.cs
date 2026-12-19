@@ -60,6 +60,14 @@ if (args.Length > 0 && args[0] == "--verify-audit")
     return;
 }
 
+// Operator-only aggregate snapshot. Normal HTTP hosting never calls this reader.
+if (args.Length > 0 && args[0] == "--royal-health")
+{
+    var settings = new ConfigurationBuilder().AddEnvironmentVariables().Build();
+    Environment.ExitCode = await RoyalOperationalHealthReader.RunAsync(args, settings);
+    return;
+}
+
 static string RatePartition(HttpContext context) =>
     $"ip:{context.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
 
@@ -78,6 +86,20 @@ static bool TryVersion(HttpRequest request, out long version)
     version = 0;
     return tag.Length >= 3 && tag[0] == '"' && tag[^1] == '"' &&
         long.TryParse(tag[1..^1], out version) && version > 0;
+}
+
+if (args is ["--beta-funnel-summary", ..])
+{
+    var settings = new ConfigurationBuilder().AddEnvironmentVariables().Build();
+    Environment.ExitCode = await BetaFunnelEndpoints.RunSummaryAsync(args, settings);
+    return;
+}
+
+if (args is ["--prune-identity-credentials", ..])
+{
+    var settings = new ConfigurationBuilder().AddEnvironmentVariables().Build();
+    Environment.ExitCode = await IdentityCredentialRetention.RunAsync(args, settings);
+    return;
 }
 
 var builder = WebApplication.CreateBuilder(args);
@@ -99,6 +121,14 @@ builder.Services.AddSingleton(sp => new BehaviorReview(sp.GetRequiredService<ICo
 builder.Services.AddSingleton<RoomDirectory>();
 builder.Services.AddRankedSessionAllocator();
 builder.Services.AddHostedService<MatchTicker>();
+if (builder.Environment.IsDevelopment())
+{
+    builder.Services.AddSingleton<ArenaRollout>();
+    builder.Services.AddSingleton<ArenaBalanceMetrics>();
+    builder.Services.AddSingleton(services => new ArenaOnline(TimeProvider.System,
+        services.GetRequiredService<ArenaRollout>(), services.GetRequiredService<ArenaBalanceMetrics>()));
+    builder.Services.AddHostedService<ArenaOnline>(services => services.GetRequiredService<ArenaOnline>());
+}
 builder.Services.AddHealthChecks();
 builder.Services.AddOpenApi("v1");
 builder.Services.ConfigureHttpJsonOptions(opts => opts.SerializerOptions.IncludeFields = true);
@@ -122,6 +152,10 @@ builder.Services.AddRateLimiter(options =>
         FixedWindow(RatePartition(context), 10, TimeSpan.FromMinutes(5)));
     options.AddPolicy("authenticated-command", context =>
         FixedWindow(RatePartition(context), 120, TimeSpan.FromMinutes(1)));
+    options.AddPolicy("social-write", context =>
+        FixedWindow(RatePartition(context), 20, TimeSpan.FromMinutes(1)));
+    options.AddPolicy("arena-command", context =>
+        FixedWindow(RatePartition(context), 240, TimeSpan.FromMinutes(1)));
     options.AddPolicy("websocket-connect", context =>
         FixedWindow(RatePartition(context), 20, TimeSpan.FromMinutes(1)));
     options.AddPolicy("admin-login", context =>
@@ -145,9 +179,13 @@ builder.Services.AddRateLimiter(options =>
         }, cancellationToken);
     };
 });
+builder.Services.AddDecisionReports(builder.Configuration);
+builder.AddDevelopmentRoyalOperations();
 var app = builder.Build();
 app.Services.GetRequiredService<AdminPortal>().Map(app);
 app.UseForwardedHeaders();
+app.UseHokmOperationalTelemetry();
+app.UseHokmReleaseCompatibility();
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });
 app.UseRateLimiter();
 if (app.Configuration.GetValue<bool>("Hokm:EnableSwagger"))
@@ -160,6 +198,29 @@ if (app.Configuration.GetValue<bool>("Hokm:EnableSwagger"))
     });
 }
 var api = app.MapGroup("/hokmnameh");
+api.MapDevelopmentBetaFunnel(app);
+api.MapDevelopmentSocialProfiles(app);
+api.MapDevelopmentLobbySnapshot(app);
+api.MapDevelopmentSocialClubs(app);
+api.MapDevelopmentSocialLeaderboard(app);
+api.MapDevelopmentArena(app);
+api.MapDevelopmentRoyalFocus(app);
+api.MapDevelopmentRoyalPlayer(app);
+api.MapDevelopmentRoyalHallPlayer(app);
+api.MapDevelopmentRoyalVictory(app);
+api.MapDevelopmentRoyalEquipment(app);
+api.MapDevelopmentRoyalOperations(app);
+api.MapDevelopmentRoyalShowcase(app);
+api.MapDevelopmentRankedNetworkProbe(app);
+api.MapDevelopmentRankedQueue(app);
+api.MapDevelopmentRankedPolicy(app);
+api.MapDevelopmentRankedIntegrity(app);
+api.MapDevelopmentRankedRecovery(app);
+api.MapDevelopmentRankedStart(app);
+api.MapSponsoredSkinPresentation(app.Configuration);
+api.MapDecisionReports(app.Services);
+if (api.MapSponsoredTournaments(app.Configuration))
+    api.MapSponsorshipOperatorPage();
 using var landingStream = typeof(AuthService).Assembly.GetManifestResourceStream("Hokmnameh.Api.Landing")
     ?? throw new InvalidOperationException("Landing resource missing from API image");
 using var landingReader = new StreamReader(landingStream);
@@ -207,12 +268,12 @@ if (DevPhoneAuth.IsEnabled(app.Environment.EnvironmentName,
 }
 
 api.MapPost("/api/v1/identity/phone/request", async (HttpContext context,
-    DevPhoneRequest body, AuthService auth, PhoneOtpAuth phone, CancellationToken ct) =>
+    DevPhoneRequest body, PhoneOtpAuth phone, CancellationToken ct) =>
 {
+    context.Response.Headers.CacheControl = "private, no-store";
     try
     {
-        var guest = await auth.ValidateAsync(context.Request, ct);
-        return Results.Ok(await phone.RequestAsync(body.Phone, guest?.AccountId, ct));
+        return Results.Ok(await phone.RequestForClientAsync(body.Phone, context.Request, ct));
     }
     catch (DevPhoneException e) { return Results.Problem(title: e.Code, statusCode: e.Status); }
     catch (Npgsql.PostgresException e) when (e.SqlState == "23505")
@@ -222,7 +283,8 @@ api.MapPost("/api/v1/identity/phone/request", async (HttpContext context,
 api.MapPost("/api/v1/identity/phone/verify", async (HttpRequest request, DevPhoneVerify body,
     PhoneOtpAuth phone, CancellationToken ct) =>
 {
-    try { return Results.Ok(await phone.VerifyAsync(body, AuthService.DeviceId(request), ct)); }
+    request.HttpContext.Response.Headers.CacheControl = "private, no-store";
+    try { return Results.Ok(await phone.VerifyForClientAsync(body, request, ct)); }
     catch (DevPhoneException e) { return Results.Problem(title: e.Code, statusCode: e.Status); }
     catch (Npgsql.PostgresException e) when (e.SqlState == "23505")
     { return Results.Conflict(new { error = "phone_conflict" }); }
@@ -230,6 +292,7 @@ api.MapPost("/api/v1/identity/phone/verify", async (HttpRequest request, DevPhon
 
 api.MapGet("/api/v1/identity/me", async (HttpRequest req, AuthService auth, CancellationToken ct) =>
 {
+    req.HttpContext.Response.Headers.CacheControl = "private, no-store";
     var identity = await auth.ValidateAsync(req, ct);
     return identity == null ? Results.Unauthorized() : Results.Ok(identity);
 }).RequireRateLimiting("authenticated-command");
@@ -240,6 +303,7 @@ api.MapPost("/api/v1/identity/logout", async (HttpRequest req, AuthService auth,
 
 api.MapGet("/api/v1/identity/sessions", async (HttpRequest req, AuthService auth, CancellationToken ct) =>
 {
+    req.HttpContext.Response.Headers.CacheControl = "private, no-store";
     var identity = await auth.ValidateAsync(req, ct);
     if (identity == null) return Results.Unauthorized();
     var sessions = await auth.ListSessionsAsync(identity.AccountId, req, ct);
@@ -262,8 +326,9 @@ api.MapDelete("/api/v1/identity/sessions/{sessionId:guid}", async (Guid sessionI
 api.MapGet("/api/v1/catalog/cosmetics", () =>
     TypedResults.Ok(CosmeticCatalog.Starter.AvailableAt(DateTimeOffset.UtcNow)));
 
+var tableReactionsEnabled = api.MapTableReactionResults(builder.Configuration);
 api.MapGet("/api/v1/catalog/table-reactions", () =>
-    TypedResults.Ok(TableReactionCatalog.View));
+    TypedResults.Ok(TableReactionCatalog.View with { DeliveryEnabled = tableReactionsEnabled }));
 
 api.MapGet("/api/v1/profile/progress", async (HttpRequest req, AuthService auth,
     XpLedger progress, CancellationToken ct) =>
@@ -452,12 +517,14 @@ api.MapPost("/api/v2/rooms", async (HttpRequest req, CreateRoomRequest body, Aut
 api.MapPost("/api/v2/rooms/{roomId:guid}/cut", async (Guid roomId, CutCardRequest body,
     HttpRequest req, AuthService auth, RoomDirectory rooms, CancellationToken ct) =>
 {
+    req.HttpContext.Response.Headers.CacheControl = "no-store";
     var identity = await auth.ValidateAsync(req, ct);
     if (identity == null) return Results.Unauthorized();
     var room = rooms.Get(roomId);
-    room.Cut(identity.AccountId, body);
-    await room.BroadcastAsync(ct);
-    return Results.Ok(room.State(identity.AccountId));
+    var command = room.Cut(identity.AccountId, body);
+    if (command.Replayed) req.HttpContext.Response.Headers["X-Hokm-Command-Replayed"] = "true";
+    else await room.BroadcastAsync(ct);
+    return Results.Ok(command.State);
 }).RequireRateLimiting("authenticated-command");
 
 api.MapPost("/api/v1/rooms/join/{code}", async (string code, HttpRequest req, AuthService auth,
@@ -482,16 +549,9 @@ api.MapGet("/api/v1/rooms/{roomId:guid}", async (Guid roomId, long? afterStateVe
     if (identity == null) return Results.Unauthorized();
     if (afterStateVersion is < -1) return Results.BadRequest(new { code = "invalid_resume_cursor" });
     var room = rooms.Get(roomId);
-    if (afterStateVersion.HasValue && !room.SeatOf(identity.AccountId).HasValue)
-        return Results.StatusCode(403);
-    var state = room.State(identity.AccountId);
-    if (!afterStateVersion.HasValue) return Results.Ok(state);
-    // Read the cursor from the same locked snapshot that is returned, not
-    // a later room read. No cursor/header supplies or changes the seat.
-    var snapshot = System.Text.Json.JsonSerializer.SerializeToElement(state, JsonOptions.Default);
-    if (snapshot.GetProperty("stateVersion").GetInt64() < afterStateVersion.Value)
-        return Results.Conflict(new { code = "resume_cursor_ahead" });
-    return Results.Ok(snapshot);
+    return Results.Ok(afterStateVersion is { } cursor
+        ? room.Resume(identity.AccountId, cursor)
+        : room.State(identity.AccountId));
 }).RequireRateLimiting("authenticated-command");
 
 // Explicit departure is a game command, not inferred from a socket disconnect.
@@ -539,16 +599,19 @@ api.MapPost("/api/v1/rooms/{roomId:guid}/play", async (Guid roomId, PlayCardRequ
     return Results.Ok(committed);
 }).RequireRateLimiting("authenticated-command");
 
-// Versioned commands share the room authority with v1; stale views and repeated action IDs fail closed.
+// Versioned commands share the room authority with v1. A previously committed
+// trump selection can be acknowledged without applying the command again.
 api.MapPost("/api/v2/rooms/{roomId:guid}/trump", async (Guid roomId, VersionedTrumpRequest body,
     HttpRequest req, AuthService auth, RoomDirectory rooms, CancellationToken ct) =>
 {
+    req.HttpContext.Response.Headers.CacheControl = "no-store";
     var identity = await auth.ValidateAsync(req, ct);
     if (identity == null) return Results.Unauthorized();
     var room = rooms.Get(roomId);
-    room.ChooseTrump(identity.AccountId, body);
-    await room.BroadcastAsync(ct);
-    return Results.Ok(room.State(identity.AccountId));
+    var command = room.ChooseTrump(identity.AccountId, body);
+    if (command.Replayed) req.HttpContext.Response.Headers["X-Hokm-Command-Replayed"] = "true";
+    else await room.BroadcastAsync(ct);
+    return Results.Ok(command.State);
 }).RequireRateLimiting("authenticated-command");
 
 api.MapPost("/api/v2/rooms/{roomId:guid}/play", async (Guid roomId, VersionedPlayRequest body,
@@ -636,7 +699,8 @@ app.Use(async (ctx, next) =>
             await ctx.Response.WriteAsync(System.Text.Json.JsonSerializer.Serialize(new
             {
                 type = "https://srun.ir/hokmnameh/problems/room-command",
-                title = "Room command rejected", status = e.StatusCode, code = e.Code
+                title = "Room command rejected", status = e.StatusCode, code = e.Code,
+                snapshotRequired = e.Code is "stale_cut_state" or "stale_state"
             }));
         }
     }

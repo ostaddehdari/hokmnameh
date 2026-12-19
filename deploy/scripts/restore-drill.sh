@@ -21,7 +21,7 @@ trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
 docker run -d --rm --name "$name" --network none -e "POSTGRES_PASSWORD=$pass" postgres:18-alpine >/dev/null
 ready=false
 for i in $(seq 1 60); do
-  if docker exec "$name" pg_isready -U postgres >/dev/null 2>&1; then ready=true; break; fi
+  if docker exec "$name" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then ready=true; break; fi
   sleep 2
 done
 [ "$ready" = true ] || { echo 'Restore PostgreSQL did not become ready' >&2; exit 1; }

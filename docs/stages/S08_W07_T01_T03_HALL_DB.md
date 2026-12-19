@@ -1,0 +1,3 @@
+# S08-W07-T01–T03 — durable story and Hall puzzle rehearsal
+
+Actual disposable PostgreSQL: approved immutable localized character/story/artwork revisions; four collection completions and trusted per-symbol clue evidence; wrong answer produces no grant/cost, account switching does not inherit clues or completions; concurrent correct attempts create one achievement, memory-gate entitlement and pending cosmetic; review/release holds preserve pending; concurrent settlement produces one inventory and one receipt; re-publication cannot award again. All content/answers in the fixture are explicitly synthetic and not production. Actual story art, approval, release authority, trusted clue sources, worker and Unity are still gated.

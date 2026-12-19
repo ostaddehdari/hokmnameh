@@ -38,3 +38,7 @@ TestResults/
 *.dump.age
 *.dump.age.sha256
 .deploy/
+
+# Locally generated Android candidate endpoint binding (only selected public URL)
+unity/Assets/Hokmnameh/Resources/Hokmnameh/AndroidCandidateBinding.json
+unity/Assets/Hokmnameh/Resources/Hokmnameh/AndroidCandidateBinding.json.meta

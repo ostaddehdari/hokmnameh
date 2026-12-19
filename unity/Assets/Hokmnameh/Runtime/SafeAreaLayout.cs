@@ -50,6 +50,17 @@ namespace Hokmnameh.Unity
             return true;
         }
 
+        // Keep clipping/physical geometry available to QA even when it is
+        // too small for interaction. Game and menu presentation use this gate.
+        public static bool TryCreateInteractive(float screenWidth, float screenHeight, float safeX, float safeY,
+            float safeWidth, float safeHeight, float dpi, out SafeAreaFrame frame)
+        {
+            if (TryCreate(screenWidth, screenHeight, safeX, safeY, safeWidth, safeHeight, out frame)
+                && HandGridPolicy.CanFitSingleTarget(frame, dpi)) return true;
+            frame = default;
+            return false;
+        }
+
         // Retain the strict form for callers with prevalidated screen geometry.
         public static SafeAreaFrame Create(float screenWidth, float screenHeight, float safeX, float safeY,
             float safeWidth, float safeHeight)

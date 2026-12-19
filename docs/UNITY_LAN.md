@@ -38,7 +38,7 @@ font used by `tooling/ui/build_lobby_fa.py`). No in-app scanner or QR reachabili
 The current prototype uses manual local IPv4, per-seat random private codes,
 challenge-response pairing and authenticated encrypted sequenced frames. It
 remains a local engineering prototype, not a production security certification.
-There is no host migration or guest rejoin after the local session ends. Android
+There is no host migration. A fresh authenticated client can reclaim its original seat while the original host table is still running; a terminal client cannot be revived. Android
 device, network isolation and background/foreground behavior remain to be verified.
 
 Host authority must retain all hidden cards; clients receive only seat-specific state. Local matches never increase global rank, XP or coin balances.
@@ -68,6 +68,21 @@ via a small pre-shaped `LanExitFa` atlas; regenerate it with
 `tools/generate-match-status-atlas.py --atlas lan --font <NotoSansArabic-Regular.ttf>`.
 Other prototype messages are unchanged. Four-device and Unity Editor visual
 acceptance are still open; no automatic rewards are created.
+
+## Scoped LAN wire contract (HKM-LAN/3)
+
+All four phones must use the same candidate. The pre-release handshake version
+is now HKM-LAN/3: older protocol instances are rejected rather than mixing
+unversioned heartbeat behavior with the new client. The invitation text
+format remains unchanged. Encrypted messages must be canonical, complete
+packet JSON with no unknown or duplicate fields; the private game shape has
+its own strict boundary. Heartbeat includes the bound guest seat, exact state
+version and replacement mask. Only a matching heartbeat can renew the local
+lease; an error is not freshness evidence. A conflicting same-revision private
+snapshot or an authenticated but invalid authority packet clears the guest
+session and does not trigger host migration. In-process actual TCP tests
+exercise invalid authenticated frames and the normal four-seat host pause/loss
+sequence. Independent physical testing remains required.
 
 ## Visuals
 

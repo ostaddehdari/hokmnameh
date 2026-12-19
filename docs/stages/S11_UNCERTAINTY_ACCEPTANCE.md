@@ -1,0 +1,3 @@
+# S11-W02-T03 — synthetic interpretation and uncertainty acceptance
+
+The report explicitly labels its intervals as simulation sampling error and three separate model perturbations, not causal attribution. No final realized outcome is used as decision evidence. Zero comparisons (one legal option) is a structural zero; invalid sample input is rejected rather than emitting false certainty. Fixed synthetic paired trials with 25% and -25% deltas and extreme/midpoint win fractions validate estimate bounds; same ex-ante card options preserve win estimates when selected choice changes. This is not representative external calibration, player-skill certification or evidence of real causal effects. Actual user interpretation, bias review and live deployment remain external gates.

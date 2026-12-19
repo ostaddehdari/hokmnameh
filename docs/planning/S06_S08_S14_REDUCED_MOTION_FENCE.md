@@ -1,0 +1,3 @@
+# Decorative motion fences (local candidate)
+Crown story preview reads the shared DealMotion preference at start and during each frame. Reduced motion, invalid preference and anomalous elapsed time snap to the same completed illustrative composition, with no account mutation. Arena optional power highlights consume their currently visible receipt on disable, reduced motion or expiry so toggling back cannot replay it. These changes are purely decorative, do not change card legality, outcomes or rewards, and do not activate Arena.
+Synthetic smoke checks cover the policy and public receipts. Unity Editor, actual device render/accessibility and independent acceptance remain outstanding.

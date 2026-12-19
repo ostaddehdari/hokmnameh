@@ -42,14 +42,22 @@ public sealed class AuthService
     }
     private async Task<GuestIdentity> CreateGuestAsync(CancellationToken ct, bool issueSession, Guid? deviceId = null)
     {
+        await using var c = new NpgsqlConnection(_connectionString);
+        await c.OpenAsync(ct);
+        await using var tx = await c.BeginTransactionAsync(ct);
+        var guest = await InsertGuestAsync(c, tx, issueSession, deviceId, ct);
+        await tx.CommitAsync(ct);
+        return guest;
+    }
+
+    internal async Task<GuestIdentity> InsertGuestAsync(NpgsqlConnection c, NpgsqlTransaction tx,
+        bool issueSession, Guid? deviceId, CancellationToken ct)
+    {
         var id = Guid.NewGuid();
         var token = issueSession ? Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
             .TrimEnd('=').Replace('+', '-').Replace('/', '_') : "";
         var nickname = "Guest-" + id.ToString("N")[..8];
         var expires = DateTimeOffset.UtcNow.AddDays(30);
-        await using var c = new NpgsqlConnection(_connectionString);
-        await c.OpenAsync(ct);
-        await using var tx = await c.BeginTransactionAsync(ct);
         await using (var cmd = new NpgsqlCommand("INSERT INTO accounts(id,status,is_guest) VALUES (@id,'active',true)", c, tx))
         {
             cmd.Parameters.AddWithValue("id", id);
@@ -83,7 +91,6 @@ public sealed class AuthService
             cmd.Parameters.Add("device", NpgsqlDbType.Uuid).Value = (object?)deviceId ?? DBNull.Value;
             await cmd.ExecuteNonQueryAsync(ct);
         }
-        await tx.CommitAsync(ct);
         return new GuestIdentity(id, nickname, token, expires);
     }
     public async Task<Identity?> ValidateAsync(HttpRequest request, CancellationToken ct)
@@ -226,7 +233,7 @@ public sealed class AuthService
         return reader.GetBoolean(1) ? SessionRevokeResult.Revoked : SessionRevokeResult.NotFound;
     }
 
-    private static byte[]? TokenHash(HttpRequest request)
+    internal static byte[]? TokenHash(HttpRequest request)
     {
         var authorization = request.Headers.Authorization.ToString();
         if (!authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) return null;

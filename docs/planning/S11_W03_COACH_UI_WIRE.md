@@ -1,0 +1,11 @@
+# S11-W03-T02 shared post-match coach presentation
+
+The hosted isolated PostgreSQL worker fixture uses Coach v3 and passes the actual authenticated terminal HTTP report through the Unity DTO and common formatting, choice, gap, horizon and presentation policies. No report is eligible for live or ranked turns, other seats, stale cursor, expired report, or awaiting state. The sample comparison is same-kind and requires at least four scored observations. No actual Unity GPU, device, screen reader, approved deployment or real model calibration is claimed.
+
+Candidate Persian coach metrics now use bounded Persian digits, decimal/percent punctuation and the bundled glyph-checked legacy adapter. The ASCII invariant value is kept as a truthful fallback; no model/report mutation. Longer intervals use an independent full-width row instead of a fixed narrow value column. Hosted pure fixtures check exact numeric order, zero, pager and rejected malformed input; actual IMGUI layout/font rendering and accessibility remain unverified.
+
+## Follow-up: non-revivable cached report expiry
+A validated ready report now binds server UTC expiry to a bounded monotonic deadline at receipt. UTC expiry, monotonic expiry, an invalid/backward monotonic sample, or authority reset retires that cache; local wall-clock rollback cannot revive or extend the payload while reopening the panel. Fresh authenticated fetches still require the existing scope and server checks. The hosted isolated fixture binds its real synthetic report expiry and tests exact boundary, clock rollback and cache reset. No actual phone clock manipulation, device UI, live model calibration, retention-policy change or production activation.
+
+## Follow-up: exact UTC expiry on the private report wire
+The client accepts only the API's explicit UTC ISO timestamp (uppercase Z or +00:00, optional fractional seconds). Date-only, timezone-less, non-UTC offset and culture-/whitespace-dependent forms fail closed; an invalid report clears its previously validated expiry, and extreme wall times do not overflow the eight-day bound. The existing monotonic cache lifetime still applies after validation. The hosted isolated HTTP fixture uses the actual report and tests timestamp variants and mutated malformed projections. No retention period, model, policy, actual device clock acceptance or activation is changed.

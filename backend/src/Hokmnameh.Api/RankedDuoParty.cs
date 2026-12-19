@@ -3,6 +3,9 @@ namespace Hokmnameh.Api;
 // Internal commands use the authenticated server account, never an identity from request JSON.
 // The future durable adapter must compare PartyVersion when writing a transition and invalidate
 // its old queue binding in the same transaction. An active Ready or match is not cancelled here.
+internal sealed record RankedDuoState(Guid PartyId,Guid LeaderId,Guid? PartnerId,long Version,bool Closed,
+    Guid? InviteId,Guid? Invitee,DateTimeOffset? InviteExpires,DateTimeOffset UpdatedAt);
+
 internal sealed class RankedDuoParty
 {
     private sealed record Invitation(Guid Id, Guid AccountId, DateTimeOffset ExpiresAt);
@@ -33,6 +36,23 @@ internal sealed class RankedDuoParty
             utcNow.Offset != TimeSpan.Zero)
             throw new ArgumentException("Valid party, leader and UTC server time required.");
         return new RankedDuoParty(partyId, authenticatedLeader, null, 1, false, null, utcNow);
+    }
+
+    internal RankedDuoState Snapshot()=>new(PartyId,LeaderId,PartnerId,PartyVersion,Closed,
+        _invitation?.Id,_invitation?.AccountId,_invitation?.ExpiresAt,_updatedAt);
+
+    internal static RankedDuoParty RestoreCommitted(RankedDuoState s)
+    {
+        bool hasInvite=s.InviteId.HasValue&&s.Invitee.HasValue&&s.InviteExpires.HasValue;
+        if(s.PartyId==Guid.Empty||s.LeaderId==Guid.Empty||s.Version<1||s.UpdatedAt==default||
+            s.UpdatedAt.Offset!=TimeSpan.Zero||s.PartnerId==Guid.Empty||s.PartnerId==s.LeaderId||
+            (s.InviteId.HasValue||s.Invitee.HasValue||s.InviteExpires.HasValue)!=hasInvite||
+            (hasInvite&&(s.InviteId==Guid.Empty||s.Invitee==Guid.Empty||s.Invitee==s.LeaderId||
+                s.PartnerId.HasValue||s.InviteExpires!.Value.Offset!=TimeSpan.Zero||s.InviteExpires.Value<=s.UpdatedAt))||
+            (s.Closed&&(s.PartnerId.HasValue||hasInvite)))
+            throw new ArgumentException("Invalid committed Duo state.");
+        return new(s.PartyId,s.LeaderId,s.PartnerId,s.Version,s.Closed,
+            hasInvite?new Invitation(s.InviteId!.Value,s.Invitee!.Value,s.InviteExpires!.Value):null,s.UpdatedAt);
     }
 
     // Issuing the invite records the leader's consent; accepting records the other player's.

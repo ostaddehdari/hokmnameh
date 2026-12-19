@@ -1,0 +1,5 @@
+# S09-W02 moderation acceptance on synthetic data
+
+The server-only moderation normalizer collapses repeated letters across separators as well as within tokens, and uses the same canonical spelling for the rule and repeat fingerprint. It does not treat arbitrary matching substrings within longer words as a prohibited phrase. Existing policies must still be reviewed for collisions (including new collapsed phrase collisions) before activation. Test fixtures use invented markers, not a production banned-word list. The isolated PostgreSQL test checks pre-delivery rejection, retained encrypted evidence and report ACL, stale review rejection, escalation, independent appeal, authorized retention and deleted-account erasure. A synthetic labeled confusion matrix includes intentionally mislabeled examples and invalid/empty examples; rates with no denominator are unavailable. These cases are not representative quality estimates or legal/privacy signoff.
+
+No public messaging, staff provisioning, live encryption key, or production moderation lexicon is activated here. Rollback is a source revert, not removal of data.

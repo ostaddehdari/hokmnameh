@@ -56,7 +56,8 @@ namespace Hokmnameh.Unity
             if (readyCount < 0 || readyCount > 4 ||
                 (state != ReadyState.Pending && state != ReadyState.AllReady &&
                  state != ReadyState.Declined && state != ReadyState.Expired) ||
-                ((readyCount == 4) != (state == ReadyState.AllReady)))
+                (state == ReadyState.AllReady && readyCount != 4) ||
+                ((state == ReadyState.Pending || state == ReadyState.Declined) && readyCount == 4))
                 return new ReadyView(ReadyState.Unavailable, null, null, false);
 
             if (!isCurrent) return new ReadyView(ReadyState.Unavailable, null, null, false);

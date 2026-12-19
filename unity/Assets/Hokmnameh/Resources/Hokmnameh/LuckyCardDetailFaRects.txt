@@ -1,0 +1,5 @@
+Tap card for details|4|451|564|57
+Charge: unavailable|4|393|431|54
+Reward: temporary cosmetic (24 h)|4|322|623|67
+Chance: unavailable (no active pool)|4|264|790|54
+Tap to turn back|4|200|571|60

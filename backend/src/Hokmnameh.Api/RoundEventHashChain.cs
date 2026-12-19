@@ -96,6 +96,8 @@ internal static class RoundEventHashChain
             throw new ArgumentException("Invalid chain predecessor");
         var envelope = RoundEventEnvelopeV1.FromCommittedRoundEvent(matchId, round, committed);
         var previous = Convert.FromHexString(previousHash);
+        if (priorVersion == 0 && !previous.AsSpan().SequenceEqual(Genesis(matchId)))
+            throw new ArgumentException("Invalid chain genesis");
         return new RoundEventHashLinkV1(matchId, round, committed.Sequence, previousHash,
             Hex(HashEvent(previous, envelope, committed)));
     }

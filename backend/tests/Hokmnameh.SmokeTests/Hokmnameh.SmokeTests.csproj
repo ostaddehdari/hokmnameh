@@ -2,6 +2,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+    <DefineConstants>$(DefineConstants);HOKM_HEADLESS_UI_TESTS</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../../unity/Packages/com.hokmnameh.core/Runtime/HokmGame.cs" Link="Rules/HokmGame.cs" />
@@ -10,6 +11,8 @@
     <Compile Include="../../../unity/Packages/com.hokmnameh.core/Runtime/E04Shuffle.cs" Link="Rules/E04Shuffle.cs" />
     <Compile Include="../../../unity/Packages/com.hokmnameh.core/Runtime/CardCut.cs" Link="Rules/CardCut.cs" />
     <Compile Include="../../src/Hokmnameh.Api/Rooms.cs" Link="Api/Rooms.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/IdentityCredentialRetention.cs" Link="Api/IdentityCredentialRetention.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/AcademyProgress.cs" Link="Api/AcademyProgress.cs" />
     <Compile Include="../../src/Hokmnameh.Api/AuthService.cs" Link="Api/AuthService.cs" />
     <Compile Include="../../src/Hokmnameh.Api/BehaviorReview.cs" Link="Api/BehaviorReview.cs" />
     <Compile Include="../../src/Hokmnameh.Api/DevPhoneAuth.cs" Link="Api/DevPhoneAuth.cs" />
@@ -18,30 +21,188 @@
     <Compile Include="../../src/Hokmnameh.Api/PhoneOtpAuth.cs" Link="Api/PhoneOtpAuth.cs" />
     <Compile Include="../../src/Hokmnameh.Api/MatchAudit.cs" Link="Api/MatchAudit.cs" />
     <Compile Include="../../src/Hokmnameh.Api/PostgresMatchStore.cs" Link="Api/PostgresMatchStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/MatchActorOwnership.cs" Link="Api/MatchActorOwnership.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/MatchActorValkeyHints.cs" Link="Api/MatchActorValkeyHints.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/HokmOperationalTelemetry.cs" Link="Api/HokmOperationalTelemetry.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/BetaFunnelEndpoints.cs" Link="Api/BetaFunnelEndpoints.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/ReleaseCompatibility.cs" Link="Api/ReleaseCompatibility.cs" />
     <Compile Include="../../src/Hokmnameh.Api/MatchReplay.cs" Link="Api/MatchReplay.cs" />
     <Compile Include="../../src/Hokmnameh.Api/DecisionObservation.cs" Link="Api/DecisionObservation.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/CardDecisionBaseline.cs" Link="Api/CardDecisionBaseline.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/TrumpDecisionBaseline.cs" Link="Api/TrumpDecisionBaseline.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/DecisionQualityModel.cs" Link="Api/DecisionQualityModel.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/DecisionReportStore.cs" Link="Api/DecisionReportStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/DecisionQualityReport.cs" Link="Api/DecisionQualityReport.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/DecisionReviewQueue.cs" Link="Api/DecisionReviewQueue.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/DecisionReportEndpoints.cs" Link="Api/DecisionReportEndpoints.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/ProfileHudLayout.cs" Link="Ui/ProfileHudLayout.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LocalScreenAssetLease.cs" Link="Ui/LocalScreenAssetLease.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LocalBundleGraphPolicy.cs" Link="Ui/LocalBundleGraphPolicy.cs" />
+    <EmbeddedResource Include="../../../unity/Assets/Hokmnameh/Resources/Hokmnameh/HokmnamehLobbySans.ttf" LogicalName="Hokmnameh.Ui.LobbyFont" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LegacyPersianVisual.cs" Link="Ui/LegacyPersianVisual.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/ProfileHudText.cs" Link="Ui/ProfileHudText.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/RoyalShowcasePresentation.cs" Link="Ui/RoyalShowcasePresentation.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/SocialLeaderboardPresentation.cs" Link="Ui/SocialLeaderboardPresentation.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/SocialPlayerPresentation.cs" Link="Ui/SocialPlayerPresentation.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/SocialPlayerCommand.cs" Link="Ui/SocialPlayerCommand.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/StarterAvatarId.cs" Link="Ui/StarterAvatarId.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/SafeAreaLayout.cs" Link="Ui/SafeAreaLayout.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/UiDesignSystem.cs" Link="Ui/UiDesignSystem.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LobbyPresentationPolicy.cs" Link="Ui/LobbyPresentationPolicy.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/OnboardingFlow.cs" Link="Ui/OnboardingFlow.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/HudRefreshGate.cs" Link="Ui/HudRefreshGate.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/OnlineRealtime.cs" Link="Ui/OnlineRealtime.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/ClientReleaseProtocol.cs" Link="Ui/ClientReleaseProtocol.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanSecureChannel.cs" Link="Ui/LanSecureChannel.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/PracticeDifficultyPresentation.cs" Link="Ui/PracticeDifficultyPresentation.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanClient.cs" Link="Ui/LanClient.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanHost.cs" Link="Ui/LanHost.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanWire.cs" Link="Ui/LanWire.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanAddressQrMatrix.cs" Link="Ui/LanAddressQrMatrix.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LanInvite.cs" Link="Ui/LanInvite.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/RankedLobbyPresentation.cs" Link="Ui/RankedLobbyPresentation.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/RankedPlayerStatusPresentation.cs" Link="Ui/RankedPlayerStatusPresentation.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/OnlineRankedPlayerStatus.cs" Link="Ui/OnlineRankedPlayerStatus.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LauncherRankedPlayerStatus.cs" Link="Ui/LauncherRankedPlayerStatus.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/RankedRehearsalSession.cs" Link="Ui/RankedRehearsalSession.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/DevPhoneEndpointGuard.cs" Link="Ui/DevPhoneEndpointGuard.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedRatingReceipt.cs" Link="Api/RankedRatingReceipt.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/PostgresRankedRatingStore.cs" Link="Api/PostgresRankedRatingStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedSettlementCoordinator.cs" Link="Api/RankedSettlementCoordinator.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedSeasonPolicy.cs" Link="Api/RankedSeasonPolicy.cs" />
     <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/PracticeReviewRules.cs" Link="Ui/PracticeReviewRules.cs" />
     <Compile Include="../../src/Hokmnameh.Api/WalletLedgerReceipt.cs" Link="Api/WalletLedgerReceipt.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/PostgresWalletLedger.cs" Link="Api/PostgresWalletLedger.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/CosmeticCatalog.cs" Link="Api/CosmeticCatalog.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/PostgresCosmeticInventory.cs" Link="Api/PostgresCosmeticInventory.cs" />
     <Compile Include="../../src/Hokmnameh.Api/SponsoredSkinSnapshot.cs" Link="Api/SponsoredSkinSnapshot.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/SponsoredSkinStore.cs" Link="Api/SponsoredSkinStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/SponsoredTournamentTerms.cs" Link="Api/SponsoredTournamentTerms.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/SponsoredTournamentStore.cs" Link="Api/SponsoredTournamentStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/SponsoredTournamentEndpoints.cs" Link="Api/SponsoredTournamentEndpoints.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/SponsorshipOperatorPage.cs" Link="Api/SponsorshipOperatorPage.cs" />
+    <EmbeddedResource Include="../../src/Hokmnameh.Api/wwwroot/sponsorship-ops/index.html" LogicalName="Hokmnameh.Api.SponsorshipOps.Html" />
+    <EmbeddedResource Include="../../src/Hokmnameh.Api/wwwroot/sponsorship-ops/sponsorship-ops.css" LogicalName="Hokmnameh.Api.SponsorshipOps.Css" />
+    <EmbeddedResource Include="../../src/Hokmnameh.Api/wwwroot/sponsorship-ops/sponsorship-ops.js" LogicalName="Hokmnameh.Api.SponsorshipOps.Js" />
+    <Compile Include="../../src/Hokmnameh.Api/TournamentRegistration.cs" Link="Api/TournamentRegistration.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RankedBehaviorLedgerReceipt.cs" Link="Api/RankedBehaviorLedgerReceipt.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/PostgresRankedBehaviorLedger.cs" Link="Api/PostgresRankedBehaviorLedger.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedRecoveryProgress.cs" Link="Api/RankedRecoveryProgress.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/PostgresRankedRecoveryStore.cs" Link="Api/PostgresRankedRecoveryStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedBehaviorModeration.cs" Link="Api/RankedBehaviorModeration.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedRecoveryEndpoints.cs" Link="Api/RankedRecoveryEndpoints.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoundEventEnvelope.cs" Link="Api/RoundEventEnvelope.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoundDealProjection.cs" Link="Api/RoundDealProjection.cs" />
     <Compile Include="../../src/Hokmnameh.Api/RoundEventHashChain.cs" Link="Api/RoundEventHashChain.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/E04AttemptAudit.cs" Link="Api/E04AttemptAudit.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/E04PreallocationJournal.cs" Link="Api/E04PreallocationJournal.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/E04IndependentAuditStore.cs" Link="Api/E04IndependentAuditStore.cs" />
     <Compile Include="../../src/Hokmnameh.Api/AuditRevealEligibility.cs" Link="Api/AuditRevealEligibility.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/DealAnimationTimeline.cs" Link="Ui/DealAnimationTimeline.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/MatchInputPolicy.cs" Link="Ui/MatchInputPolicy.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedCandidateSelection.cs" Link="Api/RankedCandidateSelection.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedCandidateBucket.cs" Link="Api/RankedCandidateBucket.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedDuoParty.cs" Link="Api/RankedDuoParty.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedNetworkPolicy.cs" Link="Api/RankedNetworkPolicy.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedWebSocketProbe.cs" Link="Api/RankedWebSocketProbe.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedNetworkProbeEndpoints.cs" Link="Api/RankedNetworkProbeEndpoints.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedPolicyTelemetry.cs" Link="Api/RankedPolicyTelemetry.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/PostgresRankedKpiStore.cs" Link="Api/PostgresRankedKpiStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedDashboardEndpoints.cs" Link="Api/RankedDashboardEndpoints.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/PostgresRankedPolicyRegistry.cs" Link="Api/PostgresRankedPolicyRegistry.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/PostgresRankedRehearsalSelector.cs" Link="Api/PostgresRankedRehearsalSelector.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedPolicyPilotEndpoints.cs" Link="Api/RankedPolicyPilotEndpoints.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/PostgresRankedQueueStore.cs" Link="Api/PostgresRankedQueueStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedQueuePilotEndpoints.cs" Link="Api/RankedQueuePilotEndpoints.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedPlayerStatusStore.cs" Link="Api/RankedPlayerStatusStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedDuoPilotEndpoints.cs" Link="Api/RankedDuoPilotEndpoints.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedReadyCheck.cs" Link="Api/RankedReadyCheck.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/PostgresRankedReadyStore.cs" Link="Api/PostgresRankedReadyStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedSkillQuality.cs" Link="Api/RankedSkillQuality.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedSkillShadowReplay.cs" Link="Api/RankedSkillShadowReplay.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedSessionAllocator.cs" Link="Api/RankedSessionAllocator.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedSessionStarter.cs" Link="Api/RankedSessionStarter.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedTerminalProducer.cs" Link="Api/RankedTerminalProducer.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedStartEndpoints.cs" Link="Api/RankedStartEndpoints.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedIntegrityReview.cs" Link="Api/RankedIntegrityReview.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/PostgresRankedIntegrityStore.cs" Link="Api/PostgresRankedIntegrityStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RankedIntegrityPilotEndpoints.cs" Link="Api/RankedIntegrityPilotEndpoints.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalLegacyAwards.cs" Link="Api/RoyalLegacyAwards.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalParticipationStore.cs" Link="Api/RoyalParticipationStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/SocialProfiles.cs" Link="Api/SocialProfiles.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/SocialProfileStore.cs" Link="Api/SocialProfileStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/SocialProfileEndpoints.cs" Link="Api/SocialProfileEndpoints.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/SocialChatModeration.cs" Link="Api/SocialChatModeration.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/SocialChatStore.cs" Link="Api/SocialChatStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/SocialClubs.cs" Link="Api/SocialClubs.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/SocialLeaderboard.cs" Link="Api/SocialLeaderboard.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/SocialLeaderboardEndpoints.cs" Link="Api/SocialLeaderboardEndpoints.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/SocialClubStore.cs" Link="Api/SocialClubStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/SocialClubEndpoints.cs" Link="Api/SocialClubEndpoints.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalAwardLedger.cs" Link="Api/RoyalAwardLedger.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalRewardLedger.cs" Link="Api/RoyalRewardLedger.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalAwardCompletionConsumer.cs" Link="Api/RoyalAwardCompletionConsumer.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalContentLifecycleLedger.cs" Link="Api/RoyalContentLifecycleLedger.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalOperationsRuntime.cs" Link="Api/RoyalOperationsRuntime.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalOperationsEndpoints.cs" Link="Api/RoyalOperationsEndpoints.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalRewardClaims.cs" Link="Api/RoyalRewardClaims.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalPublishedCollections.cs" Link="Api/RoyalPublishedCollections.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/PostgresRoyalRegistry.cs" Link="Api/PostgresRoyalRegistry.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalFocusEndpoints.cs" Link="Api/RoyalFocusEndpoints.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalShowcaseEndpoints.cs" Link="Api/RoyalShowcaseEndpoints.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/PostgresRoyalSchedule.cs" Link="Api/PostgresRoyalSchedule.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/PostgresRoyalVictoryLedger.cs" Link="Api/PostgresRoyalVictoryLedger.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalVictoryEndpoints.cs" Link="Api/RoyalVictoryEndpoints.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalCosmeticEquipment.cs" Link="Api/RoyalCosmeticEquipment.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalEquipmentEndpoints.cs" Link="Api/RoyalEquipmentEndpoints.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalStoryRegistryStore.cs" Link="Api/RoyalStoryRegistryStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalProfileShowcase.cs" Link="Api/RoyalProfileShowcase.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalProfileShowcaseStore.cs" Link="Api/RoyalProfileShowcaseStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalFocusSelection.cs" Link="Api/RoyalFocusSelection.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalSeasonalCollections.cs" Link="Api/RoyalSeasonalCollections.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalStoryRegistry.cs" Link="Api/RoyalStoryRegistry.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalContentLifecycle.cs" Link="Api/RoyalContentLifecycle.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalHallPuzzle.cs" Link="Api/RoyalHallPuzzle.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalHallPlayerEndpoints.cs" Link="Api/RoyalHallPlayerEndpoints.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalHallPuzzleStore.cs" Link="Api/RoyalHallPuzzleStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalOperationalHealth.cs" Link="Api/RoyalOperationalHealth.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalHealthReadStore.cs" Link="Api/RoyalHealthReadStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalHealthEvidenceStore.cs" Link="Api/RoyalHealthEvidenceStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalAwardReviewGate.cs" Link="Api/RoyalAwardReviewGate.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/MatchSoftCoinBudget.cs" Link="Api/MatchSoftCoinBudget.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/PostgresMatchSoftCoinBudget.cs" Link="Api/PostgresMatchSoftCoinBudget.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/LuckyCardChargeEligibility.cs" Link="Api/LuckyCardChargeEligibility.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/LuckyCardCosmeticClaim.cs" Link="Api/LuckyCardCosmeticClaim.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/PostgresLuckyCardStore.cs" Link="Api/PostgresLuckyCardStore.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/TableReactionCatalog.cs" Link="Api/TableReactionCatalog.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/TableReactionDelivery.cs" Link="Api/TableReactionDelivery.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/TableReactionEndpoints.cs" Link="Api/TableReactionEndpoints.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/ResultReactionPresentation.cs" Link="Ui/ResultReactionPresentation.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/ArenaPresentationPolicy.cs" Link="Ui/ArenaPresentationPolicy.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/AndroidCandidateBinding.cs" Link="Ui/AndroidCandidateBinding.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/QA/QaFrameSampler.cs" Link="Ui/QaFrameSampler.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/QA/QaInstalledArtifact.cs" Link="Ui/QaInstalledArtifact.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/QA/QaEvidencePair.cs" Link="Ui/QaEvidencePair.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/CoachPresentation.cs" Link="Ui/CoachPresentation.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/SponsorView.cs" Link="Ui/SponsorView.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/InlineAdVisualLease.cs" Link="Ui/InlineAdVisualLease.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/AdInventory.cs" Link="Api/AdInventory.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/AdInventoryStore.cs" Link="Api/AdInventoryStore.cs" />
+    <Compile Include="../../../unity/Packages/com.hokmnameh.core/Runtime/ArenaRound.cs" Link="Core/ArenaRound.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/ArenaOnline.cs" Link="Api/ArenaOnline.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/ArenaRollout.cs" Link="Api/ArenaRollout.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/ArenaBalanceMetrics.cs" Link="Api/ArenaBalanceMetrics.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalPlayerEndpoints.cs" Link="Api/RoyalPlayerEndpoints.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/OnlineRoyalResult.cs" Link="Ui/OnlineRoyalResult.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/RoyalPlayerSnapshot.cs" Link="Api/RoyalPlayerSnapshot.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/RoyalPlayerPresentation.cs" Link="Ui/RoyalPlayerPresentation.cs" />
+    <Compile Include="../../src/Hokmnameh.Api/LobbyAccountSnapshot.cs" Link="Api/LobbyAccountSnapshot.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/LobbyAccountPresentation.cs" Link="Ui/LobbyAccountPresentation.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/OnlineLobbyAccountSnapshot.cs" Link="Ui/OnlineLobbyAccountSnapshot.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/CutDraftPolicy.cs" Link="Ui/CutDraftPolicy.cs" />
+    <Compile Include="../../../unity/Assets/Hokmnameh/Runtime/TableProjectionPolicy.cs" Link="Ui/TableProjectionPolicy.cs" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Npgsql" Version="10.0.3" />
   </ItemGroup>
 </Project>
+

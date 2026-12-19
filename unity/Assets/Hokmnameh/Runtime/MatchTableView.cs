@@ -70,17 +70,16 @@ namespace Hokmnameh.Unity
         private bool _faRead;
         private static readonly Color32 TableShadow = new Color32(9, 24, 27, 255);
         private static readonly Color32 ActiveSeatBackground = new Color32(31, 51, 48, 255);
-        private static readonly Color32 CardPaper = new Color32(250, 239, 213, 255);
-        private static readonly Color32 UnavailableCardPaper = new Color32(169, 184, 177, 255);
+        private static Color32 Token(uint rgb) => new Color32((byte)((rgb >> 16) & 255), (byte)((rgb >> 8) & 255), (byte)(rgb & 255), 255);
+        private static readonly Color32 CardPaper = Token(UiDesignSystem.CardPaper);
+        private static readonly Color32 UnavailableCardPaper = Token(UiDesignSystem.UnavailableCardPaper);
         private static readonly Color32 WinnerOutline = new Color32(255, 202, 97, 255);
         private static readonly string[] SuitNames = { "Spades", "Hearts", "Diamonds", "Clubs" };
         private static readonly string[] MotionModes = { "Reduced", "Fast", "Normal", "Cinematic" };
         private static readonly string[] SuitMarks = { "♠", "♥", "♦", "♣" };
         // Camera elevation above the table plane. Use a shallow, bounded perspective
         // for the horizontal pinhole scale; keep the labels and cards readable in 2D.
-        private const float TableElevationDegrees = 75f;
-        private static readonly float TableDepth = .65f * Mathf.Cos(TableElevationDegrees * Mathf.Deg2Rad);
-        private static readonly float TableForeshortening = Mathf.Sin(TableElevationDegrees * Mathf.Deg2Rad);
+        private static readonly float TableForeshortening = TableProjectionPolicy.Foreshortening;
 
         public void ClearSelection()
         {
@@ -121,7 +120,8 @@ namespace Hokmnameh.Unity
 
         public void Draw(GameSnapshot view, bool canAct, bool offlinePractice, bool persian, bool authorityFresh, CardBackPalette back,
             TableFeltTheme feltTheme, GUIStyle heading,
-            SafeAreaFrame frame, Action<int> trump, Action<int> play, Action rematch, Action academy)
+            SafeAreaFrame frame, Action<int> trump, Action<int> play, Action rematch, Action academy,
+            SponsoredSkinPresentation sponsor = null, bool localSponsorAllowed = false)
         {
             InitStyles();
             if (persian && !_faRead) LoadPersianLabels();
@@ -129,7 +129,7 @@ namespace Hokmnameh.Unity
             var phase = (GamePhase)view.phase;
             if (offlinePractice) BeginPracticeRound(view.round);
             var stamp = new TurnStamp(view);
-            bool playing = phase == GamePhase.Playing && view.turn == view.yourSeat && canAct;
+            bool playing = MatchInputPolicy.CanAct(phase, GamePhase.Playing, view.turn, view.yourSeat, authorityFresh, canAct, wasEnabled);
             int[] legal = playing ? ClassicRules.LegalCards(view.hand, view.ledSuit) : Array.Empty<int>();
             if (!playing || !_selectionTurn.Equals(stamp) || Array.IndexOf(legal, _selected) < 0)
                 ClearSelection();
@@ -159,11 +159,12 @@ namespace Hokmnameh.Unity
 
             DrawDealControls(persian);
             double visualNow = Time.unscaledTimeAsDouble;
-            if (authorityFresh)
+            if (authorityFresh && Application.isFocused)
                 _deal.Observe(view.round, view.yourSeat, view.dealCursor, view.cutIndex, phase,
                     view.trick.Length != 0 || view.lastTrick.Length != 0, offlinePractice, visualNow);
-            else _deal.SuppressMotion();
-            DrawSeats(GUILayoutUtility.GetRect(0f, 245f, GUILayout.ExpandWidth(true)), view, visualNow, persian, back, feltTheme);
+            else _deal.RequireFreshBaseline();
+            DrawSeats(GUILayoutUtility.GetRect(0f, 245f, GUILayout.ExpandWidth(true)), view, visualNow, persian, back, feltTheme,
+                authorityFresh && !offlinePractice ? sponsor : null, localSponsorAllowed);
             DrawTrumpAndTricks(view, persian);
             if (view.trick.Length == 0 && view.lastTrick.Length > 0 && view.lastTrickWinner >= 0 && view.lastTrickWinner < 4)
             {
@@ -178,11 +179,12 @@ namespace Hokmnameh.Unity
             if (choosing && view.yourSeat == view.hakem)
             {
                 GUILayout.BeginHorizontal();
-                GUI.enabled = wasEnabled && canAct;
+                bool mayChoose = MatchInputPolicy.CanAct(phase, GamePhase.ChoosingTrump, view.hakem, view.yourSeat, authorityFresh, canAct, wasEnabled);
+                GUI.enabled = mayChoose;
                 for (int visual = 0; visual < SuitNames.Length; ++visual)
                 {
                     int suit = persian ? SuitNames.Length - 1 - visual : visual;
-                    if (TrumpButton(persian, suit)) trump(suit);
+                    if (TrumpButton(persian, suit) && mayChoose) trump(suit);
                 }
                 GUI.enabled = wasEnabled;
                 GUILayout.EndHorizontal();
@@ -215,8 +217,9 @@ namespace Hokmnameh.Unity
             }
             // Reserve room for the scroll bar and gaps. Prefer fewer columns on narrow
             // safe areas, using the same physical hit area for enabled and disabled cards.
-            int columns = HandColumns(frame, view.hand.Length);
-            float cardHeight = Mathf.Clamp(48f / frame.Scale, 58f, 78f);
+            var handGrid = HandGridPolicy.Create(frame, view.hand.Length, Screen.dpi);
+            int columns = handGrid.Columns;
+            float cardHeight = handGrid.CardHeight;
             for (int start = 0; start < view.hand.Length; start += columns)
             {
                 GUILayout.BeginHorizontal();
@@ -224,8 +227,8 @@ namespace Hokmnameh.Unity
                 {
                     // Unity lays controls out physically left to right. Mirror each
                     // row in Persian, including padding on the incomplete last row.
-                    int handIndex = start + (persian ? columns - 1 - offset : offset);
-                    if (handIndex >= view.hand.Length)
+                    int handIndex = HandGridPolicy.HandIndex(start, offset, columns, view.hand.Length, persian);
+                    if (handIndex < 0)
                     {
                         GUILayout.Label("", _cardButton, GUILayout.Height(cardHeight), GUILayout.ExpandWidth(true));
                         continue;
@@ -258,8 +261,9 @@ namespace Hokmnameh.Unity
             {
                 GUI.enabled = wasEnabled && playing && _selected >= 0;
                 string cardLabel = _selected >= 0 ? CardText(_selected) : null;
-                if (ActionButton(persian, "Play selected card", cardLabel == null ? "Play selected card" : "Play " + cardLabel,
-                        49, cardLabel) || keyboardConfirm)
+                bool tapped = ActionButton(persian, "Play selected card", cardLabel == null ? "Play selected card" : "Play " + cardLabel,
+                        49, cardLabel);
+                if ((tapped || keyboardConfirm) && MatchInputPolicy.CanConfirm(playing, _selected, legal))
                 {
                     int card = _selected;
                     ClearSelection();
@@ -336,22 +340,6 @@ namespace Hokmnameh.Unity
             _keyboardConfirmHeld = e.type == EventType.KeyDown;
             e.Use();
             return confirm;
-        }
-
-        private static int HandColumns(SafeAreaFrame frame, int cardCount)
-        {
-            const int maxColumns = 7;
-            const float logicalSpacing = 8f;
-            const float logicalSideAllowance = 28f;
-            const float targetPixels = 48f;
-            float cell = Mathf.Max(56f, targetPixels / frame.Scale) + logicalSpacing;
-            int capacity = Mathf.Clamp(Mathf.FloorToInt((frame.Width - logicalSideAllowance) / cell), 1, maxColumns);
-            if (cardCount <= 0) return 1;
-
-            // Balance the rows so a 13-card hand doesn't end in a single card on its own
-            // when only six columns fit. Keep each card bound to its original hand index.
-            int rows = (cardCount + capacity - 1) / capacity;
-            return (cardCount + rows - 1) / rows;
         }
 
         private void BeginPracticeRound(int round)
@@ -607,7 +595,7 @@ namespace Hokmnameh.Unity
         }
 
         private void DrawSeats(Rect table, GameSnapshot s, double visualNow, bool persian, CardBackPalette back,
-            TableFeltTheme feltTheme)
+            TableFeltTheme feltTheme, SponsoredSkinPresentation sponsor, bool localSponsorAllowed)
         {
             if (Event.current.type != EventType.Repaint || table.width < 10) return;
             // Cap the artwork at a readable width instead of stretching it in a landscape window.
@@ -623,11 +611,26 @@ namespace Hokmnameh.Unity
             float surfaceHeight = (table.height - 76f) * TableForeshortening;
             var surface = new Rect(table.x + 10, table.center.y - surfaceHeight * .5f,
                 table.width - 20, surfaceHeight);
-            if (surface.width > 0) GUI.DrawTexture(surface, _felt);
+            var localArtwork = localSponsorAllowed ? sponsor?.ForSeat(s.yourSeat) : null;
+            if (surface.width > 0)
+            {
+                GUI.DrawTexture(surface, _felt);
+                localArtwork?.DrawFeltMark(surface);
+            }
 
-            _deal.Draw(table, s.hakem, s.yourSeat, visualNow, persian, DrawDealLabel, back);
+            _deal.Draw(table, s.hakem, s.yourSeat, visualNow, persian, DrawDealLabel,
+                localArtwork?.WithMark(back) ?? back);
             bool showLast = s.trick.Length == 0 && s.lastTrick.Length > 0;
             var cards = showLast ? s.lastTrick : s.trick;
+            // Draw all branding first. Even where card bounds meet, no
+            // campaign pixels can ever be painted over a card or seat label.
+            if (sponsor != null && table.width >= 340f)
+            {
+                foreach (var played in cards)
+                    if ((!showLast || played.seat != s.lastTrickWinner) &&
+                        (played.seat != s.yourSeat || localSponsorAllowed))
+                        sponsor.ForSeat(played.seat)?.DrawOuterCardTrim(PlayedCardArea(table, played.seat, s.yourSeat));
+            }
             if (showLast)
             {
                 var label = new Rect(table.center.x - 78, table.center.y - 11, 156, 22);
@@ -659,15 +662,21 @@ namespace Hokmnameh.Unity
                 foreach (var played in cards)
                 {
                     if (played.seat != seat) continue;
-                    var place = position == 0 ? new Vector2(.50f, .72f) : position == 1 ? new Vector2(.29f, .50f) :
-                        position == 2 ? new Vector2(.50f, .32f) : new Vector2(.71f, .50f);
-                    Rect card = Centered(ProjectTablePoint(table, place), 66, 39);
+                    Rect card = PlayedCardArea(table, seat, s.yourSeat);
                     if (showLast && played.seat == s.lastTrickWinner)
                         Fill(new Rect(card.x - 3, card.y - 3, card.width + 6, card.height + 6), WinnerOutline);
                     Fill(card, CardPaper);
                     _face.Draw(card, played.card, _paper, _redPaper);
                 }
             }
+        }
+
+        private static Rect PlayedCardArea(Rect table, int seat, int viewer)
+        {
+            int position = (seat - viewer + 4) % 4;
+            var place = position == 0 ? new Vector2(.50f, .72f) : position == 1 ? new Vector2(.29f, .50f) :
+                position == 2 ? new Vector2(.50f, .32f) : new Vector2(.71f, .50f);
+            return Centered(ProjectTablePoint(table, place), 66, 39);
         }
 
         // One small cached texture gives the restrained, perspective felt edge. There is
@@ -837,20 +846,21 @@ namespace Hokmnameh.Unity
             _turn = new GUIStyle(_plain) { fontStyle = FontStyle.Bold };
             _turn.normal.textColor = new Color32(255, 215, 136, 255);
             _paper = new GUIStyle(_plain) { fontStyle = FontStyle.Bold, fontSize = 22 };
-            _paper.normal.textColor = new Color32(22, 35, 40, 255);
+            _paper.normal.textColor = Token(UiDesignSystem.CardDarkInk);
             _redPaper = new GUIStyle(_paper);
-            _redPaper.normal.textColor = new Color32(139, 33, 54, 255);
+            _redPaper.normal.textColor = Token(UiDesignSystem.CardRedInk);
             _cardButton = new GUIStyle(GUI.skin.button) { fontSize = 22, fontStyle = FontStyle.Bold };
         }
 
-        private static float TableWidthAt(float depth) =>
-            (1f - TableDepth) / (1f - TableDepth * (2f * depth - 1f));
+        private static float TableWidthAt(float depth) => TableProjectionPolicy.WidthAt(depth);
 
         // Coordinates are normalized and seat-relative: the local player stays on the
         // near edge regardless of actual seat/RTL. Never use projected positions as input.
-        internal static Vector2 ProjectTablePoint(Rect table, Vector2 anchor) => new Vector2(
-            table.center.x + (anchor.x - .5f) * table.width * TableWidthAt(anchor.y),
-            table.center.y + (anchor.y - .5f) * table.height * TableForeshortening);
+        internal static Vector2 ProjectTablePoint(Rect table, Vector2 anchor)
+        {
+            var (x,y)=TableProjectionPolicy.Project(table.center.x,table.center.y,table.width,table.height,anchor.x,anchor.y);
+            return new Vector2(x,y);
+        }
 
         private static Rect At(Rect table, Vector2 anchor, float width, float height) =>
             Centered(new Vector2(table.x + table.width * anchor.x, table.y + table.height * anchor.y), width, height);

@@ -47,7 +47,8 @@ internal enum AuditReplayFailureV1
 {
     None, InvalidFormat, EventEnvelope, MissingProof, InvalidProof, CommitmentMismatch,
     RecordedCutMismatch, FallbackCutMismatch, UnboundLegacyCut, ShuffleMismatch,
-    DealMismatch, EventMismatch, IncompleteReplay, ProofUnavailableOrUnreadable
+    DealMismatch, EventMismatch, IncompleteReplay, ProofUnavailableOrUnreadable,
+    FallbackTrumpMismatch
 }
 internal sealed record AuditReplayVerificationV1(bool Verified, AuditReplayFailureV1 Failure,
     long Sequence, int Round, int ClosedRounds, bool AllRoundsClosed);
@@ -175,25 +176,21 @@ internal static class MatchReplay
                     using (var prepared = E04Shuffle.Create(bundle.MatchId, (ulong)proof.Round,
                         bundle.Ruleset, proof.Seed, proof.Nonce, deriveCut ? null : proof.Cut))
                     {
-                        try
+                        verification?.SetFailure(AuditReplayFailureV1.CommitmentMismatch);
+                        if (!CryptographicOperations.FixedTimeEquals(
+                            Convert.FromHexString(prepared.CommitmentHex), Convert.FromHexString(proof.Commitment)))
+                            throw new GameRuleException("Replay commitment mismatch");
+                        if (prepared.CutIndex != proof.Cut)
                         {
-                            verification?.SetFailure(AuditReplayFailureV1.CommitmentMismatch);
-                            if (!CryptographicOperations.FixedTimeEquals(
-                                Convert.FromHexString(prepared.CommitmentHex), Convert.FromHexString(proof.Commitment)))
-                                throw new GameRuleException("Replay commitment mismatch");
-                            if (prepared.CutIndex != proof.Cut)
-                            {
-                                verification?.SetFailure(pendingCutFallback
-                                    ? AuditReplayFailureV1.FallbackCutMismatch : AuditReplayFailureV1.UnboundLegacyCut);
-                                throw new GameRuleException("Replay deterministic cut mismatch");
-                            }
-                            verification?.SetFailure(AuditReplayFailureV1.ShuffleMismatch);
-                            verification?.CaptureDeck(prepared);
-                            verification?.SetFailure(AuditReplayFailureV1.DealMismatch);
-                            game.StartRound(game.Round == 0 ? 0 : game.Hakem, prepared);
-                            verification?.VerifyDeal(game, 0);
+                            verification?.SetFailure(pendingCutFallback
+                                ? AuditReplayFailureV1.FallbackCutMismatch : AuditReplayFailureV1.UnboundLegacyCut);
+                            throw new GameRuleException("Replay deterministic cut mismatch");
                         }
-                        finally { Array.Clear(prepared.Deck, 0, prepared.Deck.Length); }
+                        verification?.SetFailure(AuditReplayFailureV1.ShuffleMismatch);
+                        verification?.CaptureDeck(prepared);
+                        verification?.SetFailure(AuditReplayFailureV1.DealMismatch);
+                        game.StartRound(game.Round == 0 ? 0 : game.Hakem, prepared);
+                        verification?.VerifyDeal(game, 0);
                     }
                     pendingCut = null;
                     pendingCutFallback = false;
@@ -226,6 +223,8 @@ internal static class MatchReplay
                         throw new GameRuleException("Invalid staged trump");
                     if (e.Kind == "trump-staged")
                         collector?.BeforeChoice(game, e, DecisionKindV1.SelectTrump);
+                    else
+                        verification?.VerifyFallbackTrump(game, e.PublicValue.Value);
                     game.SelectTrump(e.ActorSeat, e.PublicValue.Value);
                     stagedProgress = 3;
                     break;
@@ -333,6 +332,18 @@ internal static class MatchReplay
                 finally { Array.Clear(own, 0, own.Length); }
             }
             if (stage == 2) Dispose();
+        }
+
+        internal void VerifyFallbackTrump(HokmGame game, int recordedSuit)
+        {
+            var view = game.Snapshot(game.Hakem);
+            try
+            {
+                if (HokmBot.PickTrump(view) == recordedSuit) return;
+                SetFailure(AuditReplayFailureV1.FallbackTrumpMismatch);
+                throw new GameRuleException("Replay deterministic trump mismatch");
+            }
+            finally { Array.Clear(view.hand, 0, view.hand.Length); }
         }
 
         public void Dispose()

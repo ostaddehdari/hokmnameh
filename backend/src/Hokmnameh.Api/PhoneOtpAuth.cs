@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Npgsql;
 using NpgsqlTypes;
@@ -27,7 +27,19 @@ public sealed class PhoneOtpAuth(AuthService accounts, AdminSettingsStore settin
     private byte[] Mac(Guid challenge, string phone, string code) =>
         HMACSHA256.HashData(_macKey, Encoding.UTF8.GetBytes($"{challenge:N}|{phone}|{code}"));
 
-    public async Task<DevPhoneChallenge> RequestAsync(string input, Guid? guestId, CancellationToken ct)
+    public Task<DevPhoneChallenge> RequestAsync(string input, Guid? guestId, CancellationToken ct) =>
+        RequestAsync(input, guestId, null, null, ct);
+
+    internal Task<DevPhoneChallenge> RequestForClientAsync(string input, HttpRequest request, CancellationToken ct)
+    {
+        var callerHash = AuthService.TokenHash(request);
+        if (request.Headers.ContainsKey("Authorization") && callerHash is null)
+            throw new DevPhoneException("invalid_session", 401);
+        return RequestAsync(input, null, callerHash, AuthService.DeviceId(request), ct);
+    }
+
+    private async Task<DevPhoneChallenge> RequestAsync(string input, Guid? guestId,
+        byte[]? callerHash, Guid? deviceId, CancellationToken ct)
     {
         var phone = DevPhoneAuth.Normalize(input);
         var provider = await settings.ProviderAsync(ct)
@@ -35,13 +47,21 @@ public sealed class PhoneOtpAuth(AuthService accounts, AdminSettingsStore settin
         await using var c = new NpgsqlConnection(_connectionString);
         await c.OpenAsync(ct);
 
-        // The lock serializes requests for the same phone, including requests from
-        // distinct IPs or API instances. No plaintext code is stored in PostgreSQL.
         await using var tx = await c.BeginTransactionAsync(ct);
-        await using (var gate = new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtext(@phone))", c, tx))
+        await LockPhoneAsync(c, tx, phone, ct);
+        Guid? requestSessionId = null;
+        if (callerHash is not null)
         {
-            gate.Parameters.AddWithValue("phone", phone);
-            await gate.ExecuteNonQueryAsync(ct);
+            await using var caller = new NpgsqlCommand("""
+                SELECT s.id,s.account_id FROM auth_sessions s
+                JOIN accounts a ON a.id=s.account_id AND a.status='active'
+                WHERE s.token_hash=@hash AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp()
+                """, c, tx);
+            caller.Parameters.AddWithValue("hash", callerHash);
+            await using var row = await caller.ExecuteReaderAsync(ct);
+            if (!await row.ReadAsync(ct)) throw new DevPhoneException("invalid_session", 401);
+            requestSessionId = row.GetGuid(0);
+            guestId = row.GetGuid(1);
         }
         await using (var quota = new NpgsqlCommand("""
             SELECT count(*) FILTER (WHERE created_at>now()-interval '1 hour'),
@@ -76,24 +96,23 @@ public sealed class PhoneOtpAuth(AuthService accounts, AdminSettingsStore settin
             accountId = await lookup.ExecuteScalarAsync(ct) is Guid id ? id : Guid.Empty;
             if (accountId == Guid.Empty) throw new DevPhoneException("guest_not_eligible", 409);
         }
-        if (accountId == Guid.Empty)
+        bool anonymousEnrollment = accountId == Guid.Empty;
+        if (anonymousEnrollment)
         {
-            // Reuse an unverified identity for bounded retries; only a valid OTP
-            // can bind the phone. First request creates a guest with its own profile.
+            // Retry only identities created by anonymous enrollment. A challenge
+            // initiated by a signed-in guest carries different account authority.
             await using var lookup = new NpgsqlCommand("""
                 SELECT c.account_id FROM phone_challenges_v1 c JOIN accounts a ON a.id=c.account_id
-                WHERE c.phone_e164=@phone AND c.purpose='otp-login' AND a.status='active'
-                  AND a.phone_verified_at IS NULL
-                ORDER BY c.created_at DESC LIMIT 1
+                WHERE c.phone_e164=@phone AND c.purpose='otp-login' AND c.anonymous_enrollment
+                  AND c.created_at>=now()-interval '24 hours' AND a.status='active' AND a.phone_verified_at IS NULL
+                ORDER BY c.created_at DESC,c.id DESC LIMIT 1
                 """, c, tx);
             lookup.Parameters.AddWithValue("phone", phone);
             accountId = await lookup.ExecuteScalarAsync(ct) is Guid id ? id : Guid.Empty;
         }
         if (accountId == Guid.Empty)
         {
-            // AuthService opens a separate connection; create before the challenge
-            // transaction only after the per-phone quota was checked.
-            accountId = (await accounts.CreateGuestAccountOnlyAsync(ct)).AccountId;
+            accountId = (await accounts.InsertGuestAsync(c, tx, issueSession: false, deviceId: null, ct)).AccountId;
         }
         var challenge = Guid.NewGuid();
         var code = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
@@ -108,8 +127,9 @@ public sealed class PhoneOtpAuth(AuthService accounts, AdminSettingsStore settin
             await invalidate.ExecuteNonQueryAsync(ct);
         }
         await using (var insert = new NpgsqlCommand("""
-            INSERT INTO phone_challenges_v1(id,account_id,phone_e164,purpose,code_mac,expires_at)
-            VALUES (@id,@account,@phone,'otp-login',@mac,@expires)
+            INSERT INTO phone_challenges_v1(id,account_id,phone_e164,purpose,code_mac,expires_at,
+                request_session_id,request_device_id,anonymous_enrollment)
+            VALUES (@id,@account,@phone,'otp-login',@mac,@expires,@session,@device,@anonymous)
             """, c, tx))
         {
             insert.Parameters.AddWithValue("id", challenge);
@@ -117,6 +137,9 @@ public sealed class PhoneOtpAuth(AuthService accounts, AdminSettingsStore settin
             insert.Parameters.AddWithValue("phone", phone);
             insert.Parameters.AddWithValue("mac", Mac(challenge, phone, code));
             insert.Parameters.AddWithValue("expires", expires);
+            insert.Parameters.Add("session", NpgsqlDbType.Uuid).Value = (object?)requestSessionId ?? DBNull.Value;
+            insert.Parameters.Add("device", NpgsqlDbType.Uuid).Value = (object?)deviceId ?? DBNull.Value;
+            insert.Parameters.AddWithValue("anonymous", anonymousEnrollment);
             await insert.ExecuteNonQueryAsync(ct);
         }
         await tx.CommitAsync(ct);
@@ -136,33 +159,47 @@ public sealed class PhoneOtpAuth(AuthService accounts, AdminSettingsStore settin
     public Task<GuestIdentity> VerifyAsync(DevPhoneVerify request, CancellationToken ct) =>
         VerifyAsync(request, null, ct);
 
-    public async Task<GuestIdentity> VerifyAsync(DevPhoneVerify request, Guid? deviceId, CancellationToken ct)
+    public Task<GuestIdentity> VerifyAsync(DevPhoneVerify request, Guid? deviceId, CancellationToken ct) =>
+        VerifyAsync(request, deviceId, null, ct);
+
+    internal Task<GuestIdentity> VerifyForClientAsync(DevPhoneVerify body, HttpRequest request, CancellationToken ct) =>
+        VerifyAsync(body, AuthService.DeviceId(request), AuthService.TokenHash(request), ct);
+
+    private async Task<GuestIdentity> VerifyAsync(DevPhoneVerify request, Guid? deviceId,
+        byte[]? callerHash, CancellationToken ct)
     {
         var phone = DevPhoneAuth.Normalize(request.Phone);
-        if (!Regex.IsMatch(request.Code ?? "", @"^[0-9]{6}$"))
+        if (request.Code is not { Length: 6 } || !request.Code.All(char.IsAsciiDigit))
             throw new DevPhoneException("invalid_code", 400);
         await using var c = new NpgsqlConnection(_connectionString);
         await c.OpenAsync(ct);
         await using var tx = await c.BeginTransactionAsync(ct);
+        await LockPhoneAsync(c, tx, phone, ct);
         Guid accountId;
+        Guid? requestSessionId;
         byte[] mac;
         short attempts;
         await using (var read = new NpgsqlCommand("""
-            SELECT account_id,code_mac,attempts FROM phone_challenges_v1
+            SELECT account_id,code_mac,attempts,request_session_id FROM phone_challenges_v1
             WHERE id=@id AND phone_e164=@phone AND purpose='otp-login'
-              AND consumed_at IS NULL AND invalidated_at IS NULL AND expires_at>now()
+              AND consumed_at IS NULL AND invalidated_at IS NULL AND expires_at>clock_timestamp()
+              AND (request_device_id IS NULL OR request_device_id=@device)
             FOR UPDATE
             """, c, tx))
         {
             read.Parameters.AddWithValue("id", request.ChallengeId);
             read.Parameters.AddWithValue("phone", phone);
+            read.Parameters.Add("device", NpgsqlDbType.Uuid).Value = (object?)deviceId ?? DBNull.Value;
             await using var reader = await read.ExecuteReaderAsync(ct);
             if (!await reader.ReadAsync(ct)) throw new DevPhoneException("invalid_challenge", 400);
             accountId = reader.GetGuid(0);
             mac = reader.GetFieldValue<byte[]>(1);
             attempts = reader.GetInt16(2);
+            requestSessionId = reader.IsDBNull(3) ? null : reader.GetGuid(3);
         }
         if (attempts >= 5) throw new DevPhoneException("invalid_challenge", 400);
+        if (requestSessionId is Guid sessionId)
+            await ValidateRequestSessionAsync(c, tx, sessionId, accountId, callerHash, lockSession: false, ct);
         if (!CryptographicOperations.FixedTimeEquals(mac, Mac(request.ChallengeId, phone, request.Code ?? "")))
         {
             await using var fail = new NpgsqlCommand(
@@ -188,6 +225,10 @@ public sealed class PhoneOtpAuth(AuthService accounts, AdminSettingsStore settin
                 throw new DevPhoneException("account_not_eligible", 409);
             wasGuest = guest;
         }
+        // Lock the account before locking any session. Parallel challenges for
+        // the same guest cannot then each hold a session required by rotation.
+        if (requestSessionId is Guid originSessionId)
+            await ValidateRequestSessionAsync(c, tx, originSessionId, accountId, callerHash, lockSession: true, ct);
         await using (var update = new NpgsqlCommand("""
             UPDATE accounts SET phone_e164=@phone,phone_verified_at=now(),is_guest=false
             WHERE id=@account AND status='active' AND (phone_e164 IS NULL OR phone_e164=@phone)
@@ -242,5 +283,32 @@ public sealed class PhoneOtpAuth(AuthService accounts, AdminSettingsStore settin
         }
         await tx.CommitAsync(ct);
         return new GuestIdentity(accountId, nickname, token, expires);
+    }
+
+    // Both challenge replacement and verification use the same per-phone lock.
+    // A replacement observes any concurrent transition to a verified account.
+    private static async Task LockPhoneAsync(NpgsqlConnection c, NpgsqlTransaction tx, string phone,
+        CancellationToken ct)
+    {
+        await using var gate = new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtext(@phone))", c, tx);
+        gate.Parameters.AddWithValue("phone", phone);
+        await gate.ExecuteNonQueryAsync(ct);
+    }
+
+    private static async Task ValidateRequestSessionAsync(NpgsqlConnection c, NpgsqlTransaction tx,
+        Guid sessionId, Guid accountId, byte[]? callerHash, bool lockSession, CancellationToken ct)
+    {
+        if (callerHash is null) throw new DevPhoneException("invalid_challenge", 400);
+        const string query = """
+            SELECT true FROM auth_sessions
+            WHERE id=@session AND account_id=@account AND token_hash=@hash
+              AND revoked_at IS NULL AND expires_at>clock_timestamp()
+            """;
+        await using var session = new NpgsqlCommand(lockSession ? query + " FOR UPDATE" : query, c, tx);
+        session.Parameters.AddWithValue("session", sessionId);
+        session.Parameters.AddWithValue("account", accountId);
+        session.Parameters.AddWithValue("hash", callerHash);
+        if (await session.ExecuteScalarAsync(ct) is not true)
+            throw new DevPhoneException("invalid_challenge", 400);
     }
 }

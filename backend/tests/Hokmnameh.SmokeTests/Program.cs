@@ -22,6 +22,83 @@ void AssertCutError(Action action, string code, int status)
         Assert(e.Code == code && e.StatusCode == status, "typed cut error " + code);
     }
 }
+if (args is [var valkeyMode, var valkeyPort] && valkeyMode is ("--s12-valkey-real" or "--s12-valkey-down" or "--s12-valkey-probe"))
+{
+    await ValkeyRealSmoke.RunAsync(valkeyMode, int.Parse(valkeyPort), Assert);
+    return;
+}
+if (args is ["--s06-design"])
+{
+    UiDesignSystemSmoke.Run(Assert);
+    MatchPresentationSmoke.Run(Assert);
+    return;
+}
+if (args is ["--sponsor-skin-parity"])
+{
+    SponsoredSkinParityFixture.Run(Assert);
+    return;
+}
+if (args is ["--decision-goldens"])
+{
+    Assert(DecisionGoldenScenarios.Run() == 27, "27 AI-01 golden scenarios");
+    return;
+}
+if (args is ["--s12-local-scenarios", var tier])
+{
+    if (!int.TryParse(tier, out int clients) || clients is not (100 or 500 or 1000 or 4000))
+        throw new ArgumentException("Select one synthetic client tier: 100, 500, 1000, or 4000.");
+    await ScalabilityScenarios.RunAsync(clients);
+    return;
+}
+if (args is ["--s12-e04"])
+{
+    E04AcceptanceScenarios.Run();
+    return;
+}
+if (args is ["--s12-mm01"])
+{
+    Assert(RankedMm01Scenarios.Run() == 25, "25 MM-01 acceptance scenarios");
+    return;
+}
+if (args is ["--s12-mm01-db-load"])
+{
+    await RankedDatabaseLoadSmoke.RunAsync(Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB")
+        ??throw new InvalidOperationException("Isolated PostgreSQL fixture configuration required."),Assert);
+    return;
+}
+if (args is ["--s12-mm01-load"])
+{
+    RankedMm01Scenarios.RunLoad();
+    return;
+}
+if (args is ["--s07-ranked-simulation"])
+{
+    RankedMm01Scenarios.RunQueueSimulation();
+    return;
+}
+if (args is ["--s12-rl01"])
+{
+    await RoyalAcceptanceScenarios.RunAsync();
+    return;
+}
+if (args is ["--s13-qa"])
+{
+    await RealtimeTransportSmoke.RunAsync();
+    await EndToEndQaScenarios.RunAsync();
+    return;
+}
+if (args is ["--s14-arena-rules"])
+{
+    ArenaRulesScenarios.Run();
+    return;
+}
+if (args is ["--s14-arena-pilot"])
+{
+    ArenaPilotScenarios.Run(Assert);
+    return;
+}
+UiDesignSystemSmoke.Run(Assert);
+MatchPresentationSmoke.Run(Assert);
 var patternHandler = new PatternCaptureHandler();
 using (var http = new HttpClient(patternHandler))
 {
@@ -136,7 +213,11 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     using var providerHttp = new HttpClient(providerCapture);
     var sender = new IpPanelPatternSender(providerHttp,otpConfig);
     var otp = new PhoneOtpAuth(accounts,new AdminSettingsStore(otpConfig),sender,otpConfig);
-    var challenge = await otp.RequestAsync("+12025550124",prior.AccountId,CancellationToken.None);
+    var guestRequest = new DefaultHttpContext();
+    guestRequest.Request.Headers.Authorization = "Bearer " + prior.AccessToken;
+    var testDevice = Guid.Parse("00000000-0000-4000-8000-000000000123");
+    guestRequest.Request.Headers["X-Hokm-Device-Id"] = testDevice.ToString("D");
+    var challenge = await otp.RequestForClientAsync("+12025550124",guestRequest.Request,CancellationToken.None);
     using var requestPayload = JsonDocument.Parse(providerCapture.Body);
     Assert(providerCapture.Authorization == "ci-sender-not-real" &&
         requestPayload.RootElement.GetProperty("recipients")[0].GetString() == "+12025550124",
@@ -147,19 +228,18 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     using var delivered = JsonDocument.Parse(providerCapture.Body);
     var code = delivered.RootElement.GetProperty("params").GetProperty("verify_code").GetString()!;
     Assert(code.Length == 6 && code != "12345", "production OTP is six random digits");
-    var guestRequest = new DefaultHttpContext();
-    guestRequest.Request.Headers.Authorization = "Bearer " + prior.AccessToken;
     var otherGuest = await accounts.CreateGuestAsync(CancellationToken.None);
     var otherRequest = new DefaultHttpContext();
     otherRequest.Request.Headers.Authorization = "Bearer " + otherGuest.AccessToken;
     var incorrect = code == "100000" ? "100001" : "100000";
-    try { await otp.VerifyAsync(new DevPhoneVerify(challenge.ChallengeId,challenge.Phone,incorrect),CancellationToken.None);
+    try { await otp.VerifyForClientAsync(new DevPhoneVerify(challenge.ChallengeId,challenge.Phone,incorrect),
+            guestRequest.Request,CancellationToken.None);
         throw new Exception("FAILED: wrong six-digit OTP accepted"); }
     catch (DevPhoneException e) when (e.Code == "invalid_code") { }
     Assert((await accounts.ValidateAsync(guestRequest.Request,CancellationToken.None))?.AccountId == prior.AccountId,
         "failed OTP does not revoke guest bearer");
-    var testDevice = Guid.Parse("00000000-0000-4000-8000-000000000123");
-    var verified = await otp.VerifyAsync(new DevPhoneVerify(challenge.ChallengeId,challenge.Phone,code),testDevice,CancellationToken.None);
+    var verified = await otp.VerifyForClientAsync(new DevPhoneVerify(challenge.ChallengeId,challenge.Phone,code),
+        guestRequest.Request,CancellationToken.None);
     Assert(verified.AccountId == prior.AccountId && verified.Nickname == otpNickname &&
         verified.Nickname != challenge.Phone,
         "verified phone upgrades the same guest without replacing its nickname");
@@ -280,6 +360,123 @@ if (Environment.GetEnvironmentVariable("HOKM_SMOKE_OTP_DB") is { } otpDb)
     Assert(newOtpIdentity.AccountId != prior.AccountId && newOtpIdentity.Nickname ==
         "Guest-" + newOtpIdentity.AccountId.ToString("N")[..8] && newOtpIdentity.Nickname != newOtpChallenge.Phone,
         "OTP on a fresh account preserves generated nickname instead of exposing phone");
+    // Real OTP context controls, exercised only with the CI mock sender.
+    async Task ExpectInvalidContext(DevPhoneVerify request, DefaultHttpContext context, string label)
+    {
+        try
+        {
+            await otp.VerifyForClientAsync(request,context.Request,CancellationToken.None);
+            throw new Exception("FAILED: " + label);
+        }
+        catch (DevPhoneException e) when (e.Code == "invalid_challenge" && e.Status == 400)
+        { Console.WriteLine("PASS: " + label); }
+    }
+    var boundGuest = await accounts.CreateGuestAsync(CancellationToken.None);
+    var boundDevice = Guid.NewGuid().ToString("D");
+    var boundContext = new DefaultHttpContext();
+    boundContext.Request.Headers.Authorization = "Bearer " + boundGuest.AccessToken;
+    boundContext.Request.Headers["X-Hokm-Device-Id"] = boundDevice;
+    var boundChallenge = await otp.RequestForClientAsync("+12025550127",boundContext.Request,CancellationToken.None);
+    using var boundPayload = JsonDocument.Parse(providerCapture.Body);
+    var boundCode = boundPayload.RootElement.GetProperty("params").GetProperty("verify_code").GetString()!;
+    var boundVerify = new DevPhoneVerify(boundChallenge.ChallengeId,boundChallenge.Phone,boundCode);
+    var foreignContext = new DefaultHttpContext();
+    foreignContext.Request.Headers.Authorization = "Bearer " + newOtpIdentity.AccessToken;
+    Assert((await accounts.ValidateAsync(foreignContext.Request,CancellationToken.None))?.AccountId == newOtpIdentity.AccountId,
+        "foreign OTP context uses another valid account bearer");
+    foreignContext.Request.Headers["X-Hokm-Device-Id"] = boundDevice;
+    await ExpectInvalidContext(boundVerify,foreignContext,"OTP rejects a different bearer with the correct device");
+    var wrongDeviceContext = new DefaultHttpContext();
+    wrongDeviceContext.Request.Headers.Authorization = "Bearer " + boundGuest.AccessToken;
+    wrongDeviceContext.Request.Headers["X-Hokm-Device-Id"] = Guid.NewGuid().ToString("D");
+    await ExpectInvalidContext(boundVerify,wrongDeviceContext,"OTP rejects the correct bearer on a different device");
+    var anonymousContext = new DefaultHttpContext();
+    anonymousContext.Request.Headers["X-Hokm-Device-Id"] = boundDevice;
+    await ExpectInvalidContext(boundVerify,anonymousContext,"OTP rejects absent origin bearer even on the correct device");
+    await using (var probe = new Npgsql.NpgsqlCommand("""
+        SELECT attempts=0 AND consumed_at IS NULL FROM phone_challenges_v1 WHERE id=@id
+        """,otpProfileDb))
+    {
+        probe.Parameters.AddWithValue("id",boundChallenge.ChallengeId);
+        Assert(await probe.ExecuteScalarAsync() is true,
+            "invalid OTP context does not consume challenge or spend the code-guess budget");
+    }
+    var boundSessions = (await accounts.ListSessionsAsync(boundGuest.AccountId,boundContext.Request,CancellationToken.None))!;
+    Assert(boundSessions.Count == 1 &&
+        await accounts.RevokeSessionAsync(boundGuest.AccountId,boundSessions[0].Id,boundContext.Request,CancellationToken.None) == SessionRevokeResult.Revoked,
+        "fixture revokes OTP origin session");
+    await ExpectInvalidContext(boundVerify,boundContext,"OTP rejects correct code after origin session is revoked");
+    await using (var probe = new Npgsql.NpgsqlCommand("""
+        SELECT is_guest AND phone_verified_at IS NULL AND phone_e164 IS NULL FROM accounts WHERE id=@account
+        """,otpProfileDb))
+    {
+        probe.Parameters.AddWithValue("account",boundGuest.AccountId);
+        Assert(await probe.ExecuteScalarAsync() is true,"revoked OTP context cannot upgrade guest identity");
+    }
+    var bruteGuest = await accounts.CreateGuestAsync(CancellationToken.None);
+    var bruteContext = new DefaultHttpContext();
+    bruteContext.Request.Headers.Authorization = "Bearer " + bruteGuest.AccessToken;
+    bruteContext.Request.Headers["X-Hokm-Device-Id"] = Guid.NewGuid().ToString("D");
+    var bruteChallenge = await otp.RequestForClientAsync("+12025550128",bruteContext.Request,CancellationToken.None);
+    using var brutePayload = JsonDocument.Parse(providerCapture.Body);
+    var bruteCode = brutePayload.RootElement.GetProperty("params").GetProperty("verify_code").GetString()!;
+    var badCode = bruteCode == "100000" ? "100001" : "100000";
+    for (var attempt = 0; attempt < 5; attempt++)
+    {
+        try
+        {
+            await otp.VerifyForClientAsync(new DevPhoneVerify(bruteChallenge.ChallengeId,bruteChallenge.Phone,badCode),
+                bruteContext.Request,CancellationToken.None);
+            throw new Exception("FAILED: wrong OTP accepted");
+        }
+        catch (DevPhoneException e) when (e.Code == "invalid_code") { }
+    }
+    await ExpectInvalidContext(new DevPhoneVerify(bruteChallenge.ChallengeId,bruteChallenge.Phone,bruteCode),
+        bruteContext,"OTP rejects even correct code after five failed guesses");
+    await using (var probe = new Npgsql.NpgsqlCommand("""
+        SELECT attempts=5 AND consumed_at IS NULL FROM phone_challenges_v1 WHERE id=@id
+        """,otpProfileDb))
+    {
+        probe.Parameters.AddWithValue("id",bruteChallenge.ChallengeId);
+        Assert(await probe.ExecuteScalarAsync() is true,"OTP guess budget stays at five, no code consumed");
+    }
+    await IdentityCredentialRetentionSmoke.RunAsync(otpDb);
+    await AcademyCapSmoke.RunAsync(otpDb);
+    await RankedRatingPostgresSmoke.RunAsync(otpDb, Assert);
+    await RankedBehaviorPostgresSmoke.RunAsync(otpDb, Assert);
+    await RankedRecoverySmoke.RunAsync(otpDb, Assert);
+    await RankedApprovedRecoveryPostgresSmoke.RunAsync(otpDb, Assert);
+    await RankedQueuePolicySmoke.RunAsync(otpDb, Assert);
+    await RankedReadyPostgresSmoke.RunAsync(otpDb, Assert);
+    await RankedQueuePilotHttpSmoke.RunAsync(otpDb, Assert);
+    await LobbyAccountHttpSmoke.RunAsync(otpDb, Assert);
+    await RankedStartPostgresSmoke.RunAsync(otpDb, Assert);
+    await E04IndependentAuditPostgresSmoke.RunAsync(otpDb, Assert);
+    await RankedNetworkProbePostgresSmoke.RunAsync(otpDb, Assert);
+    await RankedPolicyRegistrySmoke.RunAsync(otpDb, Assert);
+    await RankedPolicyPilotPostgresSmoke.RunAsync(otpDb, Assert);
+    await RankedDashboardPostgresSmoke.RunAsync(otpDb, Assert);
+    await RankedIntegrityPostgresSmoke.RunAsync(otpDb, Assert);
+    await WalletPostgresSmoke.RunAsync(otpDb, Assert);
+    await CosmeticInventoryPostgresSmoke.RunAsync(otpDb, Assert);
+    await MatchSoftCoinPostgresSmoke.RunAsync(otpDb, Assert);
+    await LuckyCardPostgresSmoke.RunAsync(otpDb, Assert);
+    await RoyalLedgerPostgresSmoke.RunAsync(otpDb, Assert);
+    await RoyalRegistryPostgresSmoke.RunAsync(otpDb, Assert);
+    await SocialPostgresSmoke.RunAsync(otpDb, Assert);
+    await SocialChatPostgresSmoke.RunAsync(otpDb, Assert);
+    await TableReactionPostgresSmoke.RunAsync(otpDb, Assert);
+    await AdInventoryPostgresSmoke.RunAsync(otpDb, Assert);
+    await SponsoredSkinPostgresSmoke.RunAsync(otpDb, Assert);
+    await SponsoredTournamentPostgresSmoke.RunAsync(otpDb, Assert);
+    Assert(DecisionGoldenScenarios.Run() == 27, "27 AI-01 golden scenarios in CI");
+    await DecisionReportPostgresSmoke.RunAsync(otpDb, Assert);
+    await MatchActorPostgresSmoke.RunAsync(otpDb, Assert);
+    PhaseRecoveryPostgresSmoke.Run(otpDb, Assert);
+    await OperationalTelemetrySmoke.RunAsync(Assert);
+    await BetaFunnelPostgresSmoke.RunAsync(otpDb, Assert);
+    await ReleaseCompatibilitySmoke.RunAsync(Assert);
+    SponsoredSkinParityFixture.Run(Assert);
     Console.WriteLine("PASS: mock IPPanel OTP, guest upgrade, fixed-code rejection, replay and cooldown");
 }
 // S04-W03-T02: exercise the real PostgreSQL behavior-review query and
@@ -392,6 +589,9 @@ Assert(StarterAvatarId.ParseOrDefault("avatar-08") == 8 &&
     StarterAvatarId.ParseOrDefault(null!) == 1 &&
     StarterAvatarId.ParseOrDefault("avatar-99") == 1,
     "Unity profile avatar falls back safely for malformed or missing IDs");
+LobbyAccountSmoke.Run(Assert);
+PresentationAssetSmoke.Run(Assert);
+TablePresentationSmoke.Run(Assert);
 Assert(ProfileHudText.Nickname(null!,true) == "مهمان" &&
     ProfileHudText.Nickname("آزمایش حکم",true) == "آزمایش حکم" &&
     ProfileHudText.Level(4,true) == "سطح ۴" &&
@@ -430,6 +630,23 @@ foreach (var screen in new[] { (w:1080f,h:2400f,x:0f,y:80f,sw:1080f,sh:2240f),
         (frame.Y+frame.Height)*frame.Scale <= screen.h-screen.y,
         $"HUD stays inside portrait/landscape safe area {screen.w}x{screen.h}");
 }
+// S03-W03-T01: the actual Unity starter picker delegates to this pure logic.
+var avatarOptions = StarterAvatarId.Bundled;
+Assert(avatarOptions.SequenceEqual(Enumerable.Range(1,8)) &&
+    avatarOptions.Select(StarterAvatarId.Id).SequenceEqual(Enumerable.Range(1,8).Select(i => $"avatar-{i:00}")),
+    "starter avatar selector exposes exactly eight bundled IDs");
+var avatarSubset = new[] { 2, 5, 8 };
+Assert(StarterAvatarId.Move(avatarSubset,8,true) == 2 &&
+    StarterAvatarId.Move(avatarSubset,2,false) == 8 &&
+    StarterAvatarId.Move(avatarSubset,3,true) == 2 &&
+    StarterAvatarId.Move(avatarSubset,3,false) == 8 &&
+    StarterAvatarId.Includes(avatarSubset,5) && !StarterAvatarId.Includes(avatarSubset,1),
+    "starter selector wraps within the published subset and replaces unavailable selection");
+Assert(StarterAvatarId.Move(Array.Empty<int>(),4,true) == 4 &&
+    !StarterAvatarId.Includes(Array.Empty<int>(),4),
+    "empty catalog does not invent a selectable avatar");
+try { StarterAvatarId.Id(9); throw new Exception("FAILED: unbundled ID accepted"); }
+catch (ArgumentOutOfRangeException) { Console.WriteLine("PASS: starter selector rejects unbundled avatar ID"); }
 var onboarding=new OnboardingFlow();
 var readyCallbacks=0;
 Assert(onboarding.RequestGuest(() => { readyCallbacks++; onboarding.BeginPractice(); }),
@@ -574,6 +791,24 @@ foreach (int level in new[] { HokmBot.Beginner, HokmBot.Intermediate, HokmBot.Ha
         trainingStore.Checkpoints.Last().PracticeDifficulty == level,
         "practice bot level is immutable room/checkpoint metadata " + level);
 }
+RoyalPresentationSmoke.Run(Assert);
+SocialLeaderboardSmoke.Run(Assert);
+await RoyalAcceptanceScenarios.RunAsync();
+await LanDiscoverySmoke.RunAsync();
+await LanAuthoritySmoke.RunAsync();
+await LanAuthoritySmoke.RunSessionAsync();
+SeededBotPolicySmoke.Run();
+BotObservationIsolationSmoke.Run();
+PracticeDifficultyPresentationSmoke.Run();
+RankedPresentationSmoke.Run(Assert);
+Assert(RankedMm01Scenarios.Run() == 25, "25 synthetic MM-01 scenarios (candidate policies, not live matchmaking)");
+RankedRecoverySmoke.Run(Assert);
+RankedQueuePolicySmoke.Run(Assert);
+RankedSkillShadowSmoke.Run(Assert);
+RankedPolicyRegistrySmoke.Run(Assert);
+await LanHostLossSmoke.RunAsync();
+await LanFullMatchSmoke.RunAsync();
+await E04AcceptanceScenarios.RunLanParityAsync();
 var lanGame = new HokmGame();
 lanGame.StartRound(0);
 var lanSeatView = lanGame.Snapshot(1);
@@ -712,6 +947,9 @@ Assert(HokmBot.ChooseCard(botDiscardControl, HokmBot.Hard) == 37 &&
     ClassicRules.LegalCards(botDiscardControl.hand, botDiscardControl.ledSuit)
         .Contains(HokmBot.ChooseCard(botDiscardControl, HokmBot.Hard)),
     "hard bot preserves a controlled non-trump when partner is ahead");
+
+RankedSeasonPolicySmoke.Run(Assert);
+RankedMm01Scenarios.RunQueueSimulation();
 
 // S07-W02-T02: complete result-history idempotence plus transaction-locked ladder guards.
 {
@@ -907,7 +1145,9 @@ Assert(cutStore.Events.Count == 3 && cutStore.Events[0].Kind == "cut-selected" &
     cutStore.Events[0].PublicValue == 17 && cutStore.Events[1].Kind == "round-started" &&
     cutStore.Events[2].Kind == "deal-initial" && cutStore.Events[2].PublicValue == 20 &&
     cutStore.Proofs.Single().Cut == 17, "accepted cut, proof and first cursor persisted in event order");
-AssertCutError(() => cutRoom.Cut(cutPlayers[3], chosenCut), "duplicate_cut_action", 409);
+Assert(cutRoom.Cut(cutPlayers[3], chosenCut).Replayed && cutStore.Events.Count == 3,
+    "an exact cut retry acknowledges the original commit without another cut");
+AssertCutError(() => cutRoom.Cut(cutPlayers[3], chosenCut with { CutIndex = 18 }), "duplicate_cut_action", 409);
 AssertCutError(() => cutRoom.Cut(cutPlayers[3], chosenCut with { ActionId = Guid.NewGuid() }), "cut_not_pending", 409);
 using (var replayCut = new ReplayBundleV1(cutRoom.Id, ClassicRules.ImmutableId,
     cutStore.Events.Count, cutStore.Events, cutStore.Proofs.Select(p =>
@@ -924,7 +1164,8 @@ using (var replayCut = new ReplayBundleV1(cutRoom.Id, ClassicRules.ImmutableId,
         restoredState.RootElement.GetProperty("turnDeadline").GetDateTimeOffset() ==
             cutStore.Checkpoints.Last().TurnDeadline,
         "restored authority keeps version, seat isolation and deadline");
-    AssertCutError(() => restored.Cut(cutPlayers[3], chosenCut), "cut_not_pending", 409);
+    Assert(restored.Cut(cutPlayers[3], chosenCut).Replayed && cutStore.Events.Count == 3,
+        "the recovered audit acknowledges the original cut without writing again");
     AssertRuleError(() => restored.State(Guid.NewGuid()), "restored room denies non-member state");
     restored.ChooseTrump(cutPlayers[0], new VersionedTrumpRequest(2, Guid.NewGuid(), 3));
     Assert(cutStore.Events.Count == 6 && cutStore.Checkpoints.Last().StateVersion == 6,
@@ -1083,8 +1324,11 @@ AssertCutError(() => guardedRoom.ChooseTrump(guardedPlayers[0],
 guardedRoom.ChooseTrump(guardedPlayers[0], new VersionedTrumpRequest(0, trumpId, guardedVersion));
 Assert(guardedStore.Events.Single(e => e.Kind == "trump-selected").ActionId == trumpId,
     "versioned trump writes the caller action ID");
+Assert(guardedRoom.ChooseTrump(guardedPlayers[0],
+    new VersionedTrumpRequest(0, trumpId, guardedVersion)).Replayed && guardedStore.Events.Count == guardedVersion + 1,
+    "an exact trump retry acknowledges the commit without advancing the audit");
 AssertCutError(() => guardedRoom.ChooseTrump(guardedPlayers[0],
-    new VersionedTrumpRequest(0, trumpId, guardedVersion)), "duplicate_action", 409);
+    new VersionedTrumpRequest(1, trumpId, guardedVersion)), "duplicate_action", 409);
 AssertCutError(() => guardedRoom.Play(guardedPlayers[0],
     new VersionedPlayRequest(0, trumpId, guardedStore.Events.Count)), "duplicate_action", 409);
 AssertCutError(() => guardedRoom.Play(guardedPlayers[0],
@@ -1558,7 +1802,8 @@ using (var randomSecond = E04Shuffle.CreateRandom(fixtureMatch, 2, ClassicRules.
     Assert(mailbox.Epoch == 0 && !mailbox.TryRead(out _, out _) && mailbox.TakeAck(0) == -1,
         "realtime mailbox starts empty and disconnected");
     long epoch1 = mailbox.Begin();
-    for (var i = 1; i <= 400; ++i) mailbox.Publish(epoch1, "state-" + i);
+    for (var i = 1; i <= 400; ++i) mailbox.Publish(epoch1, "state-" + i, i);
+    mailbox.Publish(epoch1, "out-of-order", 399);
     Assert(mailbox.TryRead(out var latest, out var gotEpoch) && latest == "state-400" &&
         gotEpoch == epoch1 && !mailbox.TryRead(out _, out _),
         "realtime mailbox retains exactly one newest snapshot under burst");
@@ -1573,7 +1818,7 @@ using (var randomSecond = E04Shuffle.CreateRandom(fixtureMatch, 2, ClassicRules.
     mailbox.Acknowledge(epoch1, 400);
     Assert(mailbox.TakeAck(epoch1) == -1,
         "realtime duplicate acknowledgement cannot requeue an already sent version");
-    mailbox.Publish(epoch1, "old-pending");
+    mailbox.Publish(epoch1, "old-pending", 401);
     mailbox.Acknowledge(epoch1, 401);
     mailbox.End(epoch1);
     Assert(mailbox.Epoch == -epoch1 && !mailbox.TryRead(out _, out _) && mailbox.TakeAck(epoch1) == -1,
@@ -1581,8 +1826,8 @@ using (var randomSecond = E04Shuffle.CreateRandom(fixtureMatch, 2, ClassicRules.
     long epoch2 = mailbox.Begin();
     Assert(epoch2 > epoch1 && !mailbox.TryRead(out _, out _) && mailbox.TakeAck(epoch2) == -1,
         "realtime reconnect exposes a distinct empty transport epoch");
-    mailbox.Publish(epoch2, "fresh");
-    mailbox.Publish(epoch1, "stale-after-reconnect");
+    mailbox.Publish(epoch2, "fresh", 5);
+    mailbox.Publish(epoch1, "stale-after-reconnect", 1000);
     mailbox.Acknowledge(epoch1, 1000);
     mailbox.End(epoch1);
     Assert(mailbox.TryRead(out var fresh, out var freshEpoch) && fresh == "fresh" &&
