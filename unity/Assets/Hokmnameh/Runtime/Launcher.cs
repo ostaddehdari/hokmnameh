@@ -89,7 +89,7 @@ namespace Hokmnameh.Unity
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Bootstrap()
         {
-            if (FindFirstObjectByType<Launcher>() != null) return;
+            if (FindAnyObjectByType<Launcher>() != null) return;
             var go = new GameObject("Hokmnameh Prototype Launcher");
             DontDestroyOnLoad(go);
             go.AddComponent<Launcher>();
@@ -99,7 +99,7 @@ namespace Hokmnameh.Unity
 #if UNITY_EDITOR
             if (AdvanceRankedRehearsal()) return;
 #endif
-#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
+#if UNITY_EDITOR || (UNITY_INCLUDE_INSTRUMENTATION && UNITY_ANDROID)
             if (_arenaEditor.IsOpen)
             {
                 _arenaEditor.Tick();
@@ -469,7 +469,7 @@ namespace Hokmnameh.Unity
         }
         private void OnDestroy()
         {
-#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
+#if UNITY_EDITOR || (UNITY_INCLUDE_INSTRUMENTATION && UNITY_ANDROID)
             _arenaEditor.Release();
 #endif
             _host?.Dispose(); _client?.Dispose(); _online?.Stop();
@@ -487,7 +487,7 @@ namespace Hokmnameh.Unity
             _matchTable.RequireFreshDealBaseline();
             _matchTable.ClearSelection();
             _cancelResumedCutDrag=true;
-#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
+#if UNITY_EDITOR || (UNITY_INCLUDE_INSTRUMENTATION && UNITY_ANDROID)
             if(!focused)_arenaEditor.Suspend();
 #endif
         }
@@ -499,7 +499,7 @@ namespace Hokmnameh.Unity
                 _presentationWasPaused = true;
                 _matchTable.SuppressMotion();
                 _online?.ResetDecisionCoach();
-#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
+#if UNITY_EDITOR || (UNITY_INCLUDE_INSTRUMENTATION && UNITY_ANDROID)
                 _arenaEditor.Suspend();
 #endif
                 return;
@@ -531,7 +531,7 @@ namespace Hokmnameh.Unity
                 _matchTable.ClearSelection();
                 // Do not deliver a stale IMGUI press after a transient viewport.
                 GUIUtility.hotControl = 0;
-#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
+#if UNITY_EDITOR || (UNITY_INCLUDE_INSTRUMENTATION && UNITY_ANDROID)
                 _arenaEditor.SuspendForUnavailableViewport();
 #endif
                 return;
@@ -715,7 +715,7 @@ namespace Hokmnameh.Unity
                 return;
             }
 #endif
-#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
+#if UNITY_EDITOR || (UNITY_INCLUDE_INSTRUMENTATION && UNITY_ANDROID)
             if (_arenaEditor.IsOpen)
             {
                 _arenaEditor.Draw(_title, _body, _lobby?.UsesPersian == true,frame);
@@ -729,7 +729,7 @@ namespace Hokmnameh.Unity
                 _lanJoinCode = ""; _showLanSeatCode = false; _lanInviteNotice = LanInviteNotice.None;
                 _showLobbyTools = false; SyncLobby(); return;
             }
-#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
+#if UNITY_EDITOR || (UNITY_INCLUDE_INSTRUMENTATION && UNITY_ANDROID)
             if (_arenaEditor.CanOpen&&LanButton("title", "Arena practice", 50, _arenaEditor.Labels))
             { _toolsScroll=Vector2.zero;_arenaEditor.Open(); }
 #endif
@@ -1068,7 +1068,7 @@ namespace Hokmnameh.Unity
                 _online.ResumeRememberedRoom();
                 return;
             }
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_EDITOR || UNITY_INCLUDE_INSTRUMENTATION
             if (_online?.State?.room?.started != true) _online?.DrawBetaFunnelConsent();
 #endif
             if (_online != null && DevPhoneEndpointGuard.IsLocalDevelopmentUrl(_onlineUrl) &&

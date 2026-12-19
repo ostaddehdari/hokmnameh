@@ -206,7 +206,7 @@ namespace Hokmnameh.Unity
             scaler.referenceResolution = new Vector2(UiDesignSystem.ReferenceWidth, UiDesignSystem.ReferenceHeight);
             scaler.matchWidthOrHeight = .5f;
 
-            if (FindFirstObjectByType<EventSystem>(FindObjectsInactive.Include) == null)
+            if (FindAnyObjectByType<EventSystem>(FindObjectsInactive.Include) == null)
             {
                 var events = new GameObject("Hokmnameh Event System", typeof(EventSystem), typeof(StandaloneInputModule));
                 events.transform.SetParent(transform.parent, false);

@@ -1,4 +1,4 @@
-#if UNITY_EDITOR || (DEVELOPMENT_BUILD && UNITY_ANDROID)
+#if UNITY_EDITOR || (UNITY_INCLUDE_INSTRUMENTATION && UNITY_ANDROID)
 using System;
 using Hokmnameh.Core;
 using Hokmnameh.Core.Arena;

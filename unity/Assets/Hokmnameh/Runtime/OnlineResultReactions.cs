@@ -172,6 +172,44 @@ namespace Hokmnameh.Unity
                     : Math.Max(now + .75d, Math.Min(_reactionWindow.Deadline, now + 5d));
             }
         }
+
+        // Same bounded, strict wire-decoding approach as the coach and sponsor
+        // readers. Never buffer an unbounded server response or decode a partial body.
+        private sealed class BoundedReactionDownload : DownloadHandlerScript
+        {
+            private const int MaxBytes = 4096;
+            private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
+            private readonly byte[] _body = new byte[MaxBytes];
+            private int _size;
+            private bool _rejected;
+
+            internal BoundedReactionDownload() : base(new byte[1024]) { }
+
+            protected override bool ReceiveData(byte[] data, int length)
+            {
+                if (_rejected || data == null || length < 0 || length > data.Length ||
+                    length > _body.Length - _size)
+                {
+                    _rejected = true;
+                    return false;
+                }
+                Buffer.BlockCopy(data, 0, _body, _size, length);
+                _size += length;
+                return true;
+            }
+
+            internal ResultReactionView Decode()
+            {
+                if (_rejected || _size == 0) return null;
+                try
+                {
+                    var json = Utf8.GetString(_body, 0, _size);
+                    return RealtimeEnvelope.TryResultReactionJson(json)
+                        ? JsonUtility.FromJson<ResultReactionView>(json) : null;
+                }
+                catch (ArgumentException) { return null; }
+            }
+        }
     }
 }
 

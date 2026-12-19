@@ -1,6 +1,6 @@
 using System;
 using Hokmnameh.Core;
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_EDITOR || UNITY_INCLUDE_INSTRUMENTATION
 using System.Collections.Generic;
 using UnityEngine;
 #endif
@@ -9,7 +9,7 @@ namespace Hokmnameh.Unity
 {
     public sealed partial class OnlineClient
     {
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_EDITOR || UNITY_INCLUDE_INSTRUMENTATION
         private const string FunnelPrefix = "/api/v1/beta-funnel/";
         private const string FunnelPolicy = "development-funnel-v1";
         private string _funnelBearer;
@@ -24,7 +24,7 @@ namespace Hokmnameh.Unity
             public bool allowed = false;
         }
 
-        private bool CanUseFunnel() => !_stopped && !string.IsNullOrEmpty(_token) &&
+        private bool CanUseFunnel() => (Application.isEditor || Debug.isDebugBuild) && !_stopped && !string.IsNullOrEmpty(_token) &&
             DevPhoneEndpointGuard.IsLocalDevelopmentUrl(_baseUrl);
 
         internal void DrawBetaFunnelConsent()
@@ -81,7 +81,7 @@ namespace Hokmnameh.Unity
 #endif
         private void ReportBetaStep(string step)
         {
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_EDITOR || UNITY_INCLUDE_INSTRUMENTATION
             if (!CanUseFunnel() || _funnelBearer != _token || !_funnelLoaded || !_funnelAllowed) return;
             var day = DateTime.UtcNow.Date;
             if (_funnelSentDay != day) { _funnelSentDay = day; _funnelSent.Clear(); }

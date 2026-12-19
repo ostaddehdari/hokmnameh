@@ -48,3 +48,12 @@
 - هشدار Input Manager مانع کامپایل نیست. تا مهاجرت کامل OnGUI و StandaloneInputModule، گزینه Input Manager (Old) را حفظ کنید؛ تغییر به New Only می‌تواند ورودی بازی را قطع کند.
 - برای Parsing PrefColor failed ابتدا Edit > Preferences > Colors > Use Defaults و سپس Layout > Default را امتحان کنید؛ این خطا مربوط به تنظیمات Editor است و حذف رجیستری یا داده پروژه توصیه نمی‌شود. اگر تکرار شد، پروژه خالی با همین نسخه را امتحان کنید.
 - اجرای واقعی Editor و APK هنوز نیازمند شواهد کاربران است. نسخه سرور و قوانین تغییر نکرده‌اند.
+
+## Hotfix QA2 — گزارش کامپایل Unity 6000.6.8f1
+
+- رنگ مو در StarterAvatarPreview با تبدیل صریح سه مقدار در بازهٔ byte ساخته می‌شود.
+- BoundedReactionDownload پاسخ را حداکثر ۴۰۹۶ بایت نگه می‌دارد، UTF-8 نامعتبر یا ساختار نامعتبر را رد می‌کند و همان قرارداد RealtimeEnvelope و اعتبارسنجی صندلی/زمان را حفظ می‌کند.
+- جست‌وجوی وجود Launcher و EventSystem به FindAnyObjectByType تغییر یافت؛ مرتب‌سازی شناسه لازم نیست.
+- مسیرهای QA در variant دارای instrumentation کامپایل می‌شوند؛ Arena، funnel و DeviceQaCapture بیرون Editor همچنان با Debug.isDebugBuild محدود هستند. برای Android QA گزینه Development Build و Managed Code Variant = Checked را همراه با تعریف صریح HOKM_QA_DEVICE_CAPTURE (فقط برای capture) فعال کنید. گیت امضا/انتشار دست نخورده است.
+- هشدار legacy input عمداً باقی است؛ IMGUI هنوز به آن نیاز دارد. PrefColor و اتصال packages.unity.com مشکلات جداگانهٔ تنظیمات/شبکهٔ Editor هستند؛ cache سالم Unity را حذف نکنید.
+- باید اجرای واقعی Editor، آواتارهای ۱ تا ۸، بازی و مسیر واکنش پس از بازی در محیط مجاز بررسی شود. بررسی ایستا جایگزین کامپایل Unity نیست.

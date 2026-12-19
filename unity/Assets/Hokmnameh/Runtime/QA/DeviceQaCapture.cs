@@ -1,4 +1,4 @@
-#if UNITY_EDITOR || (DEVELOPMENT_BUILD && HOKM_QA_DEVICE_CAPTURE)
+#if UNITY_EDITOR || (UNITY_INCLUDE_INSTRUMENTATION && HOKM_QA_DEVICE_CAPTURE)
 using System;
 using System.Globalization;
 using System.IO;
@@ -96,7 +96,15 @@ namespace Hokmnameh.Unity
         private NetworkReachability lastReachability;
         private Vector2 scroll;
 
-        private void Awake() => originalTarget = Application.targetFrameRate;
+        private void Awake()
+        {
+            if (!Application.isEditor && !Debug.isDebugBuild)
+            {
+                enabled = false;
+                return;
+            }
+            originalTarget = Application.targetFrameRate;
+        }
 
         private bool ArtifactReady => Application.platform != RuntimePlatform.Android ||
             (verifiedHash.Length == 64 && verifiedHash == apkSha256);
@@ -286,6 +294,7 @@ namespace Hokmnameh.Unity
 
         private void OnGUI()
         {
+            if (!Application.isEditor && !Debug.isDebugBuild) return;
             if (!show)
             {
                 // During measurement this target is omitted entirely.

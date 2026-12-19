@@ -29,7 +29,7 @@ namespace Hokmnameh.Unity
             { name = $"Starter avatar {number:00}", filterMode = FilterMode.Bilinear };
             var pixels = new Color32[size*size];
             var skin = new Color32(231,179,125,255);
-            var hair = new Color32(38+index*7,29+index*3,40+index*5,255);
+            var hair = new Color32((byte)(38+index*7),(byte)(29+index*3),(byte)(40+index*5),255);
             for (int y=0;y<size;y++) for (int x=0;x<size;x++)
             {
                 var dx=x-47; var dy=y-48; var distance=dx*dx+dy*dy;
