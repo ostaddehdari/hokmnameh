@@ -573,3 +573,40 @@ jobs:
             sleep 1
           done
           dotnet run --project "$proj" -c Release --no-build -- --s12-valkey-probe "$port"
+
+  staging-version-tag:
+    name: Record integrated staging version (Git tag only)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs:
+      - validate-repo
+      - core-and-api
+      - fake-phone-integration
+      - database-migrations
+      - docker-build
+      - staging-upgrade-rehearsal
+      - operations-drill
+      - network-synthetic-acceptance
+      - local-synthetic-acceptance
+      - domain-synthetic-acceptance
+      - beta-synthetic-acceptance
+      - arena-synthetic-acceptance
+      - valkey-hints-isolated
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create immutable staging tag after all CI gates pass
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          tag="v0.1.0-staging.20261219"
+          actual="$(git ls-remote --tags origin "refs/tags/$tag" | cut -f1)"
+          if [ -n "$actual" ]; then
+            test "$actual" = "$GITHUB_SHA"
+          else
+            git tag "$tag" "$GITHUB_SHA"
+            git push origin "refs/tags/$tag"
+          fi
+          test "$(git ls-remote --tags origin "refs/tags/$tag" | cut -f1)" = "$GITHUB_SHA"
+          echo "STAGING_TAG_PASS tag=$tag commit=$GITHUB_SHA"
