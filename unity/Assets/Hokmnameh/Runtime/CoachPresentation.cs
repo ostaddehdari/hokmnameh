@@ -107,19 +107,37 @@ namespace Hokmnameh.Unity
 
         [NonSerialized] internal DateTimeOffset Expiry;
 
+        // The API serializes a PostgreSQL UTC DateTimeOffset. A date-only,
+        // local-zone or culture-specific value cannot authorize cached visibility.
+        private static readonly string[] UtcExpiryFormats = {
+            "yyyy-MM-dd'T'HH:mm:sszzz","yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'","yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'"
+        };
+        private static bool TryUtcExpiry(string value,out DateTimeOffset expiry)
+        {
+            expiry=default;
+            return !string.IsNullOrEmpty(value)&&value.Length>=20&&value.Length<=33&&
+                (value.EndsWith("Z",StringComparison.Ordinal)||value.EndsWith("+00:00",StringComparison.Ordinal))&&
+                DateTimeOffset.TryParseExact(value,UtcExpiryFormats,CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal,out expiry)&&expiry.Offset==TimeSpan.Zero;
+        }
+
         internal bool IsValid(long terminalVersion, DateTimeOffset now)
         {
+            Expiry=default;
             if (terminalVersion is < 1 or > 2048) return false;
             bool hasLabels = modelVersion == "classic-seat-coach-report-v3";
             bool hasQuality = hasLabels || modelVersion == "classic-seat-quality-report-v2";
             if ((!hasQuality && modelVersion != "classic-seat-baseline-report-v1") ||
                 observationVersion != "hokmnameh-decision-observation-v2" ||
-                !DateTimeOffset.TryParse(expiresAt, CultureInfo.InvariantCulture, DateTimeStyles.None, out var expiry) ||
-                expiry <= now || expiry > now.AddDays(8))
+                !TryUtcExpiry(expiresAt,out var expiry) ||
+                expiry <= now || expiry-now>TimeSpan.FromDays(8))
                 return false;
-            Expiry = expiry;
             if (status is "pending" or "unavailable")
-                return observed == 0 && inspected == 0 && (summaries == null || summaries.Length == 0);
+            {
+                if (observed!=0||inspected!=0||(summaries!=null&&summaries.Length!=0))return false;
+                Expiry=expiry;return true;
+            }
             if (status != "ready" || observed < 0 || observed >= terminalVersion || inspected < 0 ||
                 inspected > observed || inspected > 8 || summaries == null || summaries.Length > inspected)
                 return false;
@@ -130,7 +148,7 @@ namespace Hokmnameh.Unity
                     !row.IsValid(terminalVersion, hasQuality, hasLabels)) return false;
                 previous = row.beforeSequence;
             }
-            return true;
+            Expiry=expiry;return true;
         }
     }
 
