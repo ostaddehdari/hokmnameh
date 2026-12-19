@@ -6,9 +6,8 @@ namespace Hokmnameh.Api;
 
 internal sealed record SocialOwnSettings(SocialPrivacy Privacy, Guid PublicProfileId);
 
-// Internal adapter only. It is not registered in Program and exposes no route.
-// A caller must authenticate the actor and resolve target social aliases using
-// approved discovery rules. Never bind either private account ID from user input.
+// Internal storage adapter. The optional Development pilot resolves public aliases
+// under the pair/privacy locks; no caller-supplied private account identifiers.
 internal sealed class SocialProfileStore(string connectionString)
 {
     internal async Task<SocialOwnSettings?> EnsureOwnSettingsAsync(Guid actor, CancellationToken ct)
@@ -62,7 +61,7 @@ internal sealed class SocialProfileStore(string connectionString)
     // privacy change. The pair CAS and audit append then commit atomically.
     // A retry carrying a stale expectedVersion never reapplies the action.
     internal async Task<SocialFriendStatus> ApplyFriendActionAsync(Guid actor, Guid resolvedOther,
-        long expectedVersion, SocialFriendAction action, CancellationToken ct)
+        long expectedVersion, SocialFriendAction action, CancellationToken ct, Guid? requiredAlias = null)
     {
         if (actor == Guid.Empty || resolvedOther == Guid.Empty || actor == resolvedOther)
             return SocialFriendStatus.Unavailable;
@@ -77,11 +76,28 @@ internal sealed class SocialProfileStore(string connectionString)
         var current = await ReadPair(c, tx, key, ct);
         if (current is null) return SocialFriendStatus.Conflict;
         SocialOwnSettings? target = null;
-        if (action == SocialFriendAction.Request)
+        if (action == SocialFriendAction.Request || requiredAlias.HasValue)
             target = await ReadSettings(c, tx, resolvedOther, ct);
+        if (requiredAlias.HasValue)
+        {
+            // The HTTP pilot uses only aliases. Recheck scope inside the same
+            // account/pair transaction so visibility changes cannot race an invite.
+            if (target is null || target.PublicProfileId != requiredAlias.Value)
+                return SocialFriendStatus.Unavailable;
+            bool ownBlock = actor == current.First ? current.FirstBlocks : current.SecondBlocks;
+            bool visible = !current.Blocked && (target.Privacy.Visibility == SocialVisibility.Public ||
+                (target.Privacy.Visibility == SocialVisibility.FriendsOnly && current.Connection == SocialConnection.Friends));
+            bool canApply = action switch
+            {
+                SocialFriendAction.Request => visible && target.Privacy.Visibility == SocialVisibility.Public &&
+                    target.Privacy.AllowFriendRequests,
+                SocialFriendAction.Block => ownBlock || visible || (!current.Blocked && current.Connection != SocialConnection.None),
+                SocialFriendAction.Unblock => ownBlock,
+                _ => !current.Blocked && current.Connection != SocialConnection.None
+            };
+            if (!canApply) return SocialFriendStatus.Unavailable;
+        }
 
-        // A future invitation route must separately apply alias/discovery,
-        // moderation and rate-limit decisions before calling this method.
         var now = DateTimeOffset.UtcNow;
         now = now.AddTicks(-(now.Ticks % 10)); // match PostgreSQL microsecond precision
         var change = current.Apply(actor, resolvedOther, expectedVersion, action, now, target?.Privacy);
@@ -126,6 +142,105 @@ internal sealed class SocialProfileStore(string connectionString)
         }
         await tx.CommitAsync(ct);
         return SocialFriendStatus.Proposed;
+    }
+
+    internal async Task<SocialFriendStatus> ApplyAliasActionAsync(Guid actor,Guid alias,long version,
+        SocialFriendAction action,CancellationToken ct)
+    {
+        if (actor==Guid.Empty || alias==Guid.Empty || version<0 || !Enum.IsDefined(action))
+            return SocialFriendStatus.Unavailable;
+        // A caller must have an alias before they send a request, so the
+        // recipient can read the pending relationship without private IDs.
+        if (await EnsureOwnSettingsAsync(actor,ct) is null) return SocialFriendStatus.Unavailable;
+        Guid target;
+        await using(var c=new NpgsqlConnection(connectionString))
+        {
+            await c.OpenAsync(ct);
+            await using var cmd=new NpgsqlCommand("""
+                SELECT s.account_id FROM social_profiles_v1 s
+                JOIN accounts a ON a.id=s.account_id AND a.status='active'
+                WHERE s.public_profile_id=@alias AND s.account_id<>@actor
+                """,c);
+            cmd.Parameters.AddWithValue("alias",alias);cmd.Parameters.AddWithValue("actor",actor);
+            if (await cmd.ExecuteScalarAsync(ct) is not Guid found) return SocialFriendStatus.Unavailable;
+            target=found;
+        }
+        return await ApplyFriendActionAsync(actor,target,version,action,ct,alias);
+    }
+
+    // Relationship summaries reveal only a peer alias and the caller's own
+    // relationship state. The other party's block and account IDs stay private.
+    internal sealed record AliasRelationship(Guid PublicProfileId,long Version,string Connection,bool BlockedByMe);
+    private static AliasRelationship? AliasView(Guid actor,SocialOwnSettings target,SocialFriendPair pair)
+    {
+        bool ownBlock=actor==pair.First?pair.FirstBlocks:pair.SecondBlocks;
+        if(ownBlock)return new(target.PublicProfileId,pair.Version,"none",true);
+        if(pair.Blocked)return null;
+        if(pair.Connection==SocialConnection.None && target.Privacy.Visibility!=SocialVisibility.Public)return null;
+        string status=pair.Connection switch
+        {
+            SocialConnection.Friends=>"friends",
+            SocialConnection.Pending when pair.RequestedBy==actor=>"outgoing",
+            SocialConnection.Pending=>"incoming",
+            _=>"none"
+        };
+        return new(target.PublicProfileId,pair.Version,status,false);
+    }
+
+    internal async Task<AliasRelationship?> ReadAliasRelationshipAsync(Guid actor,Guid alias,CancellationToken ct)
+    {
+        if(actor==Guid.Empty||alias==Guid.Empty)return null;
+        await using var c=new NpgsqlConnection(connectionString);await c.OpenAsync(ct);
+        await using var tx=await c.BeginTransactionAsync(IsolationLevel.RepeatableRead,ct);
+        await using(var active=new NpgsqlCommand("SELECT 1 FROM accounts WHERE id=@a AND status='active'",c,tx))
+        {active.Parameters.AddWithValue("a",actor);if(await active.ExecuteScalarAsync(ct) is null)return null;}
+        Guid target;
+        await using(var lookup=new NpgsqlCommand("""
+            SELECT s.account_id FROM social_profiles_v1 s JOIN accounts a ON a.id=s.account_id AND a.status='active'
+            WHERE s.public_profile_id=@alias AND s.account_id<>@actor
+            """,c,tx))
+        {
+            lookup.Parameters.AddWithValue("alias",alias);lookup.Parameters.AddWithValue("actor",actor);
+            if(await lookup.ExecuteScalarAsync(ct) is not Guid found)return null;target=found;
+        }
+        var settings=await ReadSettings(c,tx,target,ct);
+        var pair=await ReadPair(c,tx,SocialFriendPair.Empty(actor,target),ct);
+        return settings is null||pair is null?null:AliasView(actor,settings,pair);
+    }
+
+    // Bounded keyset inbox/list. Only known pending/friend relationships or the
+    // caller's own blocks appear. Unknown, removed and peer-only blocks are not listed.
+    internal async Task<IReadOnlyList<AliasRelationship>> ListAliasRelationshipsAsync(Guid actor,Guid after,int limit,CancellationToken ct)
+    {
+        if(actor==Guid.Empty||limit is <1 or >100)return [];
+        await using var c=new NpgsqlConnection(connectionString);await c.OpenAsync(ct);
+        await using var tx=await c.BeginTransactionAsync(IsolationLevel.RepeatableRead,ct);
+        await using(var active=new NpgsqlCommand("SELECT 1 FROM accounts WHERE id=@a AND status='active'",c,tx))
+        {active.Parameters.AddWithValue("a",actor);if(await active.ExecuteScalarAsync(ct) is null)return [];}
+        await using var query=new NpgsqlCommand("""
+            SELECT s.public_profile_id,p.version,p.connection,p.requested_by,
+                CASE WHEN p.first_account_id=@actor THEN p.first_blocks ELSE p.second_blocks END AS own_block
+            FROM social_friend_pairs_v1 p
+            JOIN social_profiles_v1 s ON s.account_id=CASE WHEN p.first_account_id=@actor THEN p.second_account_id ELSE p.first_account_id END
+            JOIN accounts a ON a.id=s.account_id AND a.status='active'
+            WHERE (p.first_account_id=@actor OR p.second_account_id=@actor)
+              AND s.public_profile_id>@after
+              AND ((NOT p.first_blocks AND NOT p.second_blocks AND p.connection<>0)
+                OR (CASE WHEN p.first_account_id=@actor THEN p.first_blocks ELSE p.second_blocks END))
+            ORDER BY s.public_profile_id LIMIT @limit
+            """,c,tx);
+        query.Parameters.AddWithValue("actor",actor);query.Parameters.AddWithValue("after",after);query.Parameters.AddWithValue("limit",limit);
+        await using var rows=await query.ExecuteReaderAsync(ct);
+        var list=new List<AliasRelationship>();
+        while(await rows.ReadAsync(ct))
+        {
+            bool own=rows.GetBoolean(4);
+            var connection=(SocialConnection)rows.GetInt16(2);
+            string state=own?"none":connection==SocialConnection.Friends?"friends":
+                connection==SocialConnection.Pending&&!rows.IsDBNull(3)&&rows.GetGuid(3)==actor?"outgoing":"incoming";
+            list.Add(new(rows.GetGuid(0),rows.GetInt64(1),state,own));
+        }
+        return list;
     }
 
     // No private identifier or unknown/blocked target distinction is present

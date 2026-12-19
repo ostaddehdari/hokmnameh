@@ -15,18 +15,21 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
     private readonly byte[] _key;
     private readonly string _mode;
     internal MatchActorFence? ActorFence { get; }
+    internal bool IsRankedWorker => _mode == "ranked";
+    internal static PostgresMatchStore ForRankedWorker(string connectionString,string keyBase64) =>
+        new(connectionString,keyBase64,"ranked",null,true);
 
     public PostgresMatchStore(string connectionString, string keyBase64, string mode)
         : this(connectionString, keyBase64, mode, null) { }
 
-    internal PostgresMatchStore(string connectionString, string keyBase64, string mode, MatchActorFence? actorFence)
+    internal PostgresMatchStore(string connectionString, string keyBase64, string mode, MatchActorFence? actorFence, bool rankedWorker = false)
     {
         if (string.IsNullOrWhiteSpace(connectionString)) throw new ArgumentException("PostgreSQL required");
         byte[] key;
         try { key = Convert.FromBase64String(keyBase64); }
         catch (FormatException e) { throw new ArgumentException("Invalid audit encryption key", e); }
         if (key.Length != 32) throw new ArgumentException("Audit encryption key must be 32 bytes");
-        if (mode != "free" && mode != "practice") throw new ArgumentException("Invalid mode");
+        if (mode != "free" && mode != "practice" && !(mode=="ranked"&&rankedWorker&&actorFence==null)) throw new ArgumentException("Invalid mode");
         _connectionString = connectionString; _key = key; _mode = mode;
         ActorFence = actorFence;
     }
@@ -60,6 +63,7 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
 
     public void RegisterParticipant(Guid roomId, Guid accountId, int seat, string rulesetVersion)
     {
+        if (IsRankedWorker) throw new GameRuleException("Ranked roster is immutable after start");
         if (roomId == Guid.Empty || accountId == Guid.Empty || seat is < 0 or > 3 ||
             rulesetVersion != ClassicRules.ImmutableId) throw new GameRuleException("Invalid match participant");
         using var c = new NpgsqlConnection(_connectionString);
@@ -130,10 +134,10 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
     private void PrepareCheckpointWrite(NpgsqlConnection c, NpgsqlTransaction tx, RoomCheckpointV1 checkpoint,
         long version)
     {
-        bool created = version == 0 && InsertMatch(c, tx, checkpoint.MatchId, ClassicRules.ImmutableId);
+        bool created = !IsRankedWorker && version == 0 && InsertMatch(c, tx, checkpoint.MatchId, ClassicRules.ImmutableId);
         LockVersion(c, tx, checkpoint.MatchId, ClassicRules.ImmutableId, version);
         ActorFence?.AuthorizeWrite(c, tx, checkpoint.MatchId, initializing: created);
-        if (version != 0) return;
+        if (version != 0 || IsRankedWorker) return;
 
         using var seats = new NpgsqlCommand("""
             INSERT INTO match_participants(match_id,account_id,seat)
@@ -156,6 +160,7 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
             checkpoint.Seats.Contains(Guid.Empty) ||
             checkpoint.Seats.Where(seat => seat.HasValue).Distinct().Count() != checkpoint.Seats.Count(seat => seat.HasValue) ||
             (checkpoint.GameMode == "practice" && checkpoint.Seats.Skip(1).Any(seat => seat.HasValue)) ||
+            (checkpoint.GameMode == "ranked" && (!checkpoint.RequiresCut || checkpoint.Seats.Any(seat=>!seat.HasValue))) ||
             (checkpoint.GameMode == "free" && (checkpoint.StateVersion != 0 || pendingCut != null) &&
                 checkpoint.Seats.Any(seat => !seat.HasValue)) ||
             checkpoint.TurnDeadline.Offset != TimeSpan.Zero || checkpoint.TurnDeadline == default ||
@@ -166,6 +171,16 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
             (pendingCut != null && (!checkpoint.RequiresCut || pendingCut.MatchId != checkpoint.MatchId ||
                                     (long)pendingCut.RoundNumber != checkpoint.PendingRound)))
             throw new GameRuleException("Invalid room checkpoint envelope");
+    }
+
+    // The start authority owns the same transaction as the allocation, roster,
+    // start receipt and frozen Focus. No new ranked match is made by checkpoints.
+    internal void SaveRankedStartCheckpoint(NpgsqlConnection c,NpgsqlTransaction tx,RoomCheckpointV1 checkpoint,E04Round pending)
+    {
+        if(!IsRankedWorker||checkpoint.StateVersion!=0||checkpoint.PendingRound!=1)throw new GameRuleException("Invalid ranked start checkpoint");
+        ValidateCheckpoint(checkpoint,pending);
+        LockVersion(c,tx,checkpoint.MatchId,ClassicRules.ImmutableId,0);
+        SaveCheckpoint(c,tx,checkpoint,pending);
     }
 
     private static void BindSeats(NpgsqlCommand cmd, RoomCheckpointV1 checkpoint)
@@ -262,6 +277,9 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
             JOIN recorded_matches m ON m.id=cp.match_id
             WHERE cp.game_mode=@mode AND m.game_mode=cp.game_mode
               AND m.audit_sequence=cp.state_version
+              AND (cp.game_mode<>'ranked' OR EXISTS(SELECT 1 FROM ranked_match_starts_v1 s
+                JOIN ranked_session_allocations_v1 a ON a.candidate_id=s.candidate_id AND a.state='started'
+                WHERE s.match_id=cp.match_id))
               AND NOT EXISTS (
                 SELECT 1 FROM (VALUES (0,cp.seat0),(1,cp.seat1),(2,cp.seat2),(3,cp.seat3)) AS roster(seat,account_id)
                 LEFT JOIN match_participants p ON p.match_id=cp.match_id AND p.seat=roster.seat
@@ -301,6 +319,14 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
             if (bundle.AuditSequence != checkpoint.StateVersion)
                 throw new GameRuleException("Recovery checkpoint version mismatch");
             pending = LoadPendingCut(c, tx, checkpoint, bundle.Ruleset);
+            if(IsRankedWorker)
+            {
+                using var proof=new NpgsqlCommand("SELECT first_commitment FROM ranked_match_starts_v1 WHERE match_id=@id",c,tx);
+                proof.Parameters.AddWithValue("id",matchId);
+                var expected=proof.ExecuteScalar() as string;
+                var actual=checkpoint.PendingRound==1?pending?.CommitmentHex:bundle.Rounds.FirstOrDefault(x=>x.Round==1)?.Commitment;
+                if(expected==null||actual!=expected)throw new GameRuleException("Ranked first-round start commitment mismatch");
+            }
             tx.Commit();
             return (checkpoint, bundle, pending);
         }
@@ -388,13 +414,21 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
     {
         using var guard = new NpgsqlCommand("""
             SELECT audit_sequence FROM recorded_matches
-            WHERE id=@id AND game_mode=@mode AND ruleset_version=@ruleset FOR UPDATE
+            WHERE id=@id AND game_mode=@mode AND ruleset_version=@ruleset AND (game_mode<>'ranked' OR ended_at IS NULL) FOR UPDATE
             """, c, tx);
         guard.Parameters.AddWithValue("id", roomId);
         guard.Parameters.AddWithValue("mode", _mode);
         guard.Parameters.AddWithValue("ruleset", ruleset);
         if (guard.ExecuteScalar() is not long version || version != expected)
             throw new GameRuleException("Stale or missing durable match version");
+        if(IsRankedWorker)
+        {
+            using var start=new NpgsqlCommand("""
+                SELECT EXISTS(SELECT 1 FROM ranked_match_starts_v1 s JOIN ranked_session_allocations_v1 a ON a.candidate_id=s.candidate_id
+                    WHERE s.match_id=@id AND a.state='started')
+                """,c,tx);start.Parameters.AddWithValue("id",roomId);
+            if(start.ExecuteScalar() is not true)throw new GameRuleException("Ranked worker start receipt missing");
+        }
     }
 
     private void Append(NpgsqlConnection connection, NpgsqlTransaction tx, Guid roomId,
@@ -404,7 +438,7 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
         if (command.Kind == "round-started" &&
             (preparedRound == null || publicValue != (int)preparedRound.RoundNumber))
             throw new GameRuleException("A round event requires a prepared proof");
-        if (createMatch && (command.Kind is "round-started" or "cut-selected" or "cut-fallback"))
+        if (!IsRankedWorker && createMatch && (command.Kind is "round-started" or "cut-selected" or "cut-fallback"))
             InsertMatch(connection, tx, roomId, command.RulesetVersion, command.Timestamp);
         if (command.Sequence != command.StateVersion + 1)
             throw new GameRuleException("Out of sequence durable command");
@@ -635,6 +669,7 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
             result.Parameters.AddWithValue("eligible", (short)outcome.EligibleSeats);
             result.ExecuteNonQuery();
         }
+        if(IsRankedWorker)return; // Official adjudication owns ranked economic effects.
         int version, baseXp, winXp, modeCap, totalCap;
         DateOnly day;
         using (var policy = new NpgsqlCommand("""
@@ -785,6 +820,12 @@ public sealed class PostgresMatchStore : IMatchEventStore, IMatchParticipantStor
         var bundle = LoadReplay(c, tx, matchId);
         try { tx.Commit(); return bundle; }
         catch { bundle.Dispose(); throw; }
+    }
+
+    internal ReplayBundleV1 LoadRankedTerminalReplay(NpgsqlConnection c,NpgsqlTransaction tx,Guid matchId)
+    {
+        if(!IsRankedWorker)throw new GameRuleException("Ranked terminal worker required");
+        return LoadReplay(c,tx,matchId);
     }
 
     private ReplayBundleV1 LoadReplay(NpgsqlConnection c, NpgsqlTransaction tx, Guid matchId)

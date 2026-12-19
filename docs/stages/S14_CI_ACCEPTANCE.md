@@ -1,0 +1,5 @@
+# S14 Arena isolated acceptance
+
+PR CI runs the existing deterministic rules fixture (32 timeout rounds) and the actual in-process Development Arena queue, rollout and balance classes with a manual authority clock and synthetic accounts. Covers unique allocation, stable cohorts, foreign-seat rejection, disjoint own-hand projections, exact retry, altered request conflict, timeout completion, kill switch retaining active rounds, terminal retention, four-consent reporting and complaint replay. The test uses short-lived random data, no real accounts or external connections. It tests **service classes**, not authenticated HTTP routes, WebSocket, production load or durable recovery.
+
+The Editor-only experience, motion/accessibility controls and Persian layout remain source-level until Unity can be exercised; actual device evidence and approved balance criteria are pending. The pilot is not publicly activated and the existing default-off/Development-only configuration is unchanged. No transaction, wallet, ranking, real prize, live telemetry or release.

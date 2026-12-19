@@ -1,0 +1,13 @@
+# S02-W08-T05 — P2 entropy / independent attempt accounting assessment
+
+Status: assessed, not approved or activated. E04 V1 and its official vectors remain unchanged. A single verified commitment/reveal proves consistency of the **observed** transcript, not how the seed was selected, completeness of attempted rounds, absence of selective abort, or operator independence.
+
+| Option | What it adds | Limits and gates |
+| --- | --- | --- |
+| Current V1 with independent attempt intake | Binds every accepted allocation to an opaque attempt ID before the outcome is available, then reconciles closure/interruption/pending against an independently held anchor | Coverage depends on custody, writer authority, durable intake and operator review. An absent attempt cannot be proved by the server's own ledger. |
+| Multiparty commit/reveal | Multiple separately operated parties can contribute independently | Fix participant set, canonical ordering and deadline before any reveal. A withheld/late contribution or last-revealer abort must be visible as an interruption, never silently retried or dropped. Requires authenticated participants and privacy-preserving transcript design. |
+| Private precommitted contribution plus future public beacon | A specifically scheduled independently verifiable future pulse constrains post-selection of public entropy | Never use public pulse alone to generate the live private deck. Bind exact pulse identity/round and commitment before pulse publication; validate provenance and pulse, account for unavailable/late pulses, never silently switch to favorable pulses. No provider integration or purchase in P2 assessment. |
+
+Recommended staged decision: first establish the independent intake/anchor and incident procedure; then prototype both options in isolated fixtures against the unchanged V1 baseline. Choose only after privacy/security review and product owner approval, version the canonical transcript and rules, establish latency/outage policy and backward compatibility. No live rule change, migration, seed disclosure, or entropy vendor activation. No fairness or statistical-proof claim.
+
+Acceptance evidence: the synthetic comparison in `tools/test-entropy-assessment.mjs` uses public dummy strings, shows exactly the same visible verified transcript in two histories, and demonstrates why a complete independent attempt list is required to notice an interrupted/open attempt. This is a regression check of evidence semantics, not a cryptographic protocol or production randomness measurement. Actual independent custody is a separate S12 acceptance/operations gate.

@@ -96,9 +96,56 @@ internal sealed class RoyalHallPuzzleStore(string connectionString, RoyalHallCol
         One(insert); tx.Commit(); return RoyalHallClueWrite.Recorded;
     }
 
+    // Own snapshot under same lock order as Submit. Clue order independent
+    // of answer and discovery time. Historical unlock stays readable.
+    internal RoyalHallPlayerView? ReadPlayer(Guid account,IRoyalHallPlayerAuthority authority)
+    {
+        if(account==Guid.Empty)return null;
+        ArgumentNullException.ThrowIfNull(authority);
+        using var c=Open();using var tx=c.BeginTransaction();
+        if(!LockAccount(c,tx,account))return null;
+        var now=Now();
+        if(ReadUnlock(c,tx,account) is { } prior)
+        {
+            var old=ReadPolicy(c,tx,prior.Unlock.Puzzle);
+            if(old==null||old.Cosmetic.Reference!=prior.Unlock.Cosmetic||
+                old.Policy.MemoryGate!=prior.Unlock.MemoryGate||old.ApprovedAt>prior.Unlock.UnlockedAt||
+                RoyalHallPuzzle.Plan(account,old.Policy,now,null,null,null,new[]{prior.Unlock}).Status!=RoyalHallPuzzleStatus.Replay)return null;
+            string reward="Pending";
+            using(var q=Cmd(c,tx,"""
+                SELECT s.settled_at,i.granted_at,i.reward_kind,i.asset_key
+                FROM royal_hall_cosmetic_settlements_v1 s
+                LEFT JOIN royal_cosmetic_inventory_v1 i ON i.account_id=s.account_id AND
+                    i.reward_id=s.cosmetic_id AND i.reward_revision=s.cosmetic_revision
+                WHERE s.account_id=@account AND s.achievement_id=@achievement
+                """,("account",account),("achievement",prior.Unlock.AchievementId)))
+            using(var row=q.ExecuteReader())
+                if(row.Read())
+                {
+                    if(row.IsDBNull(1)||Time(row,0)<prior.EnqueuedAt||Time(row,0)>now||Time(row,1)>Time(row,0)||
+                        row.GetInt16(2)!=(short)old.Cosmetic.Kind||row.GetString(3)!=old.Cosmetic.AssetKey)return null;
+                    reward="Claimed";
+                }
+            tx.Commit();return new(prior.Unlock.Puzzle.Id,prior.Unlock.Puzzle.Revision,"Solved",4,3,[],null,null,reward);
+        }
+        var publication=authority.ReadPublication(c,tx,account);
+        if(publication?.Valid()!=true||ReadPolicy(c,tx,publication.Puzzle) is not { } stored||
+            stored.ApprovalId!=publication.PolicyApprovalId||stored.ApprovedAt>now||readRelease(c,tx,publication.Puzzle)!=true)return null;
+        var completions=ReadEffectiveCompletions(c,tx,account,stored.Policy,now);
+        var clues=ReadClues(c,tx,account,publication.Puzzle);
+        var plan=RoyalHallPuzzle.Plan(account,stored.Policy,now,completions,clues,null,[]);
+        if(plan.Status is not (RoyalHallPuzzleStatus.Locked or RoyalHallPuzzleStatus.Incorrect)||completions==null)return null;
+        bool ready=plan.Status==RoyalHallPuzzleStatus.Incorrect;
+        var view=new RoyalHallPlayerView(publication.Puzzle.Id,publication.Puzzle.Revision,ready?"Available":"Locked",
+            completions.Count,clues.Count,ready?Enum.GetNames<RoyalHallSymbol>():[],ready?publication.HintFa:null,
+            ready?publication.HintEn:null,"Unavailable");
+        tx.Commit();return view;
+    }
+
     // Completion and clue evidence are read, never accepted from a device. The
     // one unlock, gate entitlement and outbox append in one account transaction.
-    internal RoyalHallPuzzlePlan Submit(Guid account, RoyalContentRevision puzzle, IReadOnlyList<RoyalHallSymbol>? answer)
+    internal RoyalHallPuzzlePlan Submit(Guid account, RoyalContentRevision puzzle, IReadOnlyList<RoyalHallSymbol>? answer,
+        IRoyalHallPlayerAuthority? playerAuthority=null)
     {
         if (account == Guid.Empty || !RoyalStoryRegistryStore.Bounded(puzzle)) return new(RoyalHallPuzzleStatus.Conflict);
         using var c = Open(); using var tx = c.BeginTransaction();
@@ -109,11 +156,18 @@ internal sealed class RoyalHallPuzzleStore(string connectionString, RoyalHallCol
         var prior = ReadUnlock(c, tx, account);
         if (prior is not null)
         {
+            if(playerAuthority!=null&&puzzle!=prior.Unlock.Puzzle)return new(RoyalHallPuzzleStatus.Conflict);
             var oldPolicy = ReadPolicy(c, tx, prior.Unlock.Puzzle);
             if (oldPolicy is null || oldPolicy.Policy.Cosmetic != prior.Unlock.Cosmetic ||
                 oldPolicy.Policy.MemoryGate != prior.Unlock.MemoryGate || oldPolicy.ApprovedAt > prior.Unlock.UnlockedAt)
                 return new(RoyalHallPuzzleStatus.Conflict);
             return RoyalHallPuzzle.Plan(account, stored.Policy, now, null, null, null, new[] { prior.Unlock });
+        }
+        if(playerAuthority!=null)
+        {
+            var publication=playerAuthority.ReadPublication(c,tx,account);
+            if(publication?.Valid()!=true||publication.Puzzle!=puzzle||publication.PolicyApprovalId!=stored.ApprovalId)
+                return new(RoyalHallPuzzleStatus.NotApproved);
         }
         if (readRelease(c, tx, puzzle) != true) return new(RoyalHallPuzzleStatus.NotApproved);
         var completions = ReadEffectiveCompletions(c, tx, account, stored.Policy, now);

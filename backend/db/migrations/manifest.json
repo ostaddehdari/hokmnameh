@@ -161,6 +161,166 @@
       "version": "032_identity_challenge_scope",
       "file": "032_identity_challenge_scope.sql",
       "sha256": "7f0b0107c3af61123fa956e14c644280a40adcc5128a826ce8e579341e3bc6ed"
+    },
+    {
+      "version": "033_ranked_rating_storage",
+      "file": "033_ranked_rating_storage.sql",
+      "sha256": "4fe18d8e209f71a8d48a037cf29187a780c603f126c4906955b987a02374a8ee"
+    },
+    {
+      "version": "034_ranked_behavior_ledger",
+      "file": "034_ranked_behavior_ledger.sql",
+      "sha256": "94b85b2a8f8fed604275de603b8579dc518703734936c2a0c716d433f3d1b0e6"
+    },
+    {
+      "version": "035_ranked_recovery",
+      "file": "035_ranked_recovery.sql",
+      "sha256": "c0946fd67f697eeeb2f53ca8e74223a39ba53187dc971b1801451367182ce1fd"
+    },
+    {
+      "version": "036_ranked_party_queue",
+      "file": "036_ranked_party_queue.sql",
+      "sha256": "e580736b2aa6fa1b8d08364a7814fc41c27ebd3e2697bd27de11bdf41c263706"
+    },
+    {
+      "version": "037_ranked_ready_journal",
+      "file": "037_ranked_ready_journal.sql",
+      "sha256": "04421045a9365ff4742511e5925730b4ac3f2aaaf280571abf2371ea39bdaa85"
+    },
+    {
+      "version": "038_ranked_policy_rehearsal",
+      "file": "038_ranked_policy_rehearsal.sql",
+      "sha256": "bf9aa61ee3a3557ed0ada38924a38b8d88744d0982845abfb7c85ea23cb5f911"
+    },
+    {
+      "version": "039_wallet_ledger",
+      "file": "039_wallet_ledger.sql",
+      "sha256": "cefe11be916834a581a7d88647d66f74b432fc962df5cf0eead90ebbcee7f6c8"
+    },
+    {
+      "version": "040_cosmetic_inventory",
+      "file": "040_cosmetic_inventory.sql",
+      "sha256": "8054bb052da0602a91daa1f38f5157d1d8f97f4c2fbf8d6828a923e355cde112"
+    },
+    {
+      "version": "041_match_soft_coin_budget",
+      "file": "041_match_soft_coin_budget.sql",
+      "sha256": "d6b454746a4ca608457ec68dc2a71e192c9db145305ece3bd63936daa35335f4"
+    },
+    {
+      "version": "042_lucky_card",
+      "file": "042_lucky_card.sql",
+      "sha256": "53dc70e06a17593b71eb59a88d76c9a8758f966ac52be342cd73c6925f87297a"
+    },
+    {
+      "version": "043_royal_collection_registry",
+      "file": "043_royal_collection_registry.sql",
+      "sha256": "bc9d736fb6cbfa1e988e0da9dd46dc2dd87a07bb72127f0876836c40437aacd1"
+    },
+    {
+      "version": "044_royal_victory_records",
+      "file": "044_royal_victory_records.sql",
+      "sha256": "3d242574c45e8a6538bbe7288a6b91666deb75720083d951e6b1221e379fcb4f"
+    },
+    {
+      "version": "045_royal_canonical_lifecycle",
+      "file": "045_royal_canonical_lifecycle.sql",
+      "sha256": "2c294668859390a41d571f825160e8b91f880cc1c99fdfc9aaf15750191dfbe3"
+    },
+    {
+      "version": "046_royal_collection_schedules",
+      "file": "046_royal_collection_schedules.sql",
+      "sha256": "fc2d99e832f8d278f54a82884ac9b9e2872853047270e449ec1ff1bdc3a6460e"
+    },
+    {
+      "version": "047_development_social_club_pilot",
+      "file": "047_development_social_club_pilot.sql",
+      "sha256": "297a27f55cfef1b2ce4e17ba3cfcc3f1ae615c1c36b1111f21bbd0e98e277ff3"
+    },
+    {
+      "version": "048_ranked_cross_domain_settlement",
+      "file": "048_ranked_cross_domain_settlement.sql",
+      "sha256": "57cbc68a217f53e149d11df6ed078fd5128713526f148ad7494cb8f5315068ac"
+    },
+    {
+      "version": "049_ranked_kpi_receipts",
+      "file": "049_ranked_kpi_receipts.sql",
+      "sha256": "efc1d68446cb50b744e199cb83a65aa6aa901d094d76c008a50aed8035edb412"
+    },
+    {
+      "version": "050_ranked_integrity_cases",
+      "file": "050_ranked_integrity_cases.sql",
+      "sha256": "739be43cc5054a2395a0fd832ef21678a12f23baf614c1825298e5462a3121b7"
+    },
+    {
+      "version": "051_royal_lifecycle_feed",
+      "file": "051_royal_lifecycle_feed.sql",
+      "sha256": "06bf262982dac8e79ab6afdd1cb78f6ac92cede98ec09a39ed86489dc2eb6340"
+    },
+    {
+      "version": "052_ranked_network_probe",
+      "file": "052_ranked_network_probe.sql",
+      "sha256": "4f26371e722e783b3991f6ce459b33d3d19671f87ebe9bb998f5c92087132d5f"
+    },
+    {
+      "version": "053_ranked_rehearsal_reservation",
+      "file": "053_ranked_rehearsal_reservation.sql",
+      "sha256": "d7d2b83f604ef9f93db91a0c5159ce195bd037d22edb0e4d54639827e929599e"
+    },
+    {
+      "version": "054_ranked_settlement_victory",
+      "file": "054_ranked_settlement_victory.sql",
+      "sha256": "e509a3acfd756b062dd8558f1436728c01d85d5e372b964eeb2d116842df1b45"
+    },
+    {
+      "version": "055_royal_cosmetic_equipment",
+      "file": "055_royal_cosmetic_equipment.sql",
+      "sha256": "eb0341e308b88b115f1670b5075b237844b3b2d255cb47fd83ee50783ca5a86e"
+    },
+    {
+      "version": "056_royal_health_evidence",
+      "file": "056_royal_health_evidence.sql",
+      "sha256": "f629a457c571328ab5a578c7f71ebfb7c3f8b09687e325e9d07657eca701c8b6"
+    },
+    {
+      "version": "057_ranked_recovery_approval",
+      "file": "057_ranked_recovery_approval.sql",
+      "sha256": "a8f32483ded6e868253eee2e390ab3697c86c1dfc166cb067da2a400fddb5f56"
+    },
+    {
+      "version": "058_royal_participation_policy",
+      "file": "058_royal_participation_policy.sql",
+      "sha256": "dfa90925ed3e595392d5c4b68bdc3b185d7c6494540c2ed409e31b893134d5c6"
+    },
+    {
+      "version": "059_ranked_match_start",
+      "file": "059_ranked_match_start.sql",
+      "sha256": "8898cd5ef6db29564ca5a931baa450832c8149fb4a13254118df4e4269e7bca1"
+    },
+    {
+      "version": "060_ranked_match_adjudication",
+      "file": "060_ranked_match_adjudication.sql",
+      "sha256": "dfc1d17f87e7d21c370ae462c070fbaf4a47e9d9d0c633b5d0cc3454251b100b"
+    },
+    {
+      "version": "061_ranked_completed_reservation",
+      "file": "061_ranked_completed_reservation.sql",
+      "sha256": "38f58a1d417036538f56d8acf6003aaa7241b30ccee17abc12062f128253937b"
+    },
+    {
+      "version": "062_e04_independent_audit_windows",
+      "file": "062_e04_independent_audit_windows.sql",
+      "sha256": "9bcff0a22aa823f5e05012b3c9549dd351148eae7eb87978a18210a9ea6fe7e1"
+    },
+    {
+      "version": "063_e04_preallocation_receipts",
+      "file": "063_e04_preallocation_receipts.sql",
+      "sha256": "a96f60a0547d0ad88ee4aefd7d336ec7a9c4f258c4ff9001c935ef3442a0ee71"
+    },
+    {
+      "version": "064_e04_audit_window_receipt_clock",
+      "file": "064_e04_audit_window_receipt_clock.sql",
+      "sha256": "2a8e0a67f36bc851c55c610dc4fdcfd79da3bed7fc66f561ba2b4197378fa4da"
     }
   ]
 }

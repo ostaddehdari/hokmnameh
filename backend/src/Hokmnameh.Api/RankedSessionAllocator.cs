@@ -111,10 +111,10 @@ internal sealed class RankedSessionAllocator
             expectedRevision, _clock.GetUtcNow());
         if (candidate == null)
             throw new GameRuleException("Four committed Ready answers are required before allocation");
-        return AllocateCandidate(candidate);
+        return AllocateCandidate(candidate, fence, expectedRevision);
     }
 
-    private RankedAllocation AllocateCandidate(RankedReadyCandidate candidate)
+    private RankedAllocation AllocateCandidate(RankedReadyCandidate candidate,long fence,int expectedRevision)
     {
         var seats = ValidateRoster(candidate);
         var fingerprint = Fingerprint(candidate, seats);
@@ -137,6 +137,18 @@ internal sealed class RankedSessionAllocator
             now < candidate.ReadyOpenedAt || seats.Any(s => s.ReadyAt > now))
             throw new GameRuleException("Ranked reservation expired, not Ready, or server unavailable");
 
+        // Serialize with Ready expiry/return and re-read the authoritative
+        // persisted journal inside the allocation transaction. A caller's
+        // stale all-ready object cannot create a match after its tickets return.
+        var persisted=PostgresRankedReadyStore.ReadForAllocationAsync(connection,tx,candidate.ReservationId)
+            .GetAwaiter().GetResult();
+        RankedReadyCandidate? durableCandidate;
+        try { durableCandidate=persisted?.ToAllocatorCandidate(candidate.ReservationId,fence,expectedRevision,now); }
+        catch(InvalidOperationException){throw new GameRuleException("Stale committed Ready journal");}
+        if(durableCandidate==null||!CryptographicOperations.FixedTimeEquals(fingerprint,
+            Fingerprint(durableCandidate,ValidateRoster(durableCandidate))))
+            throw new GameRuleException("Missing or changed committed Ready journal");
+
         // Active human account check is local. Session/party/eligibility/network policy
         // are validated by the trusted matchmaking dependency before supplying this record.
         using (var accounts = new NpgsqlCommand("""
@@ -149,6 +161,8 @@ internal sealed class RankedSessionAllocator
             while (reader.Read()) count++;
             if (count != 4) throw new GameRuleException("Ranked allocation requires four active accounts");
         }
+        if(RankedRecoveryGate.IsRestrictedAsync(connection,tx,seats.Select(s=>s.AccountId).ToArray(),now).GetAwaiter().GetResult())
+            throw new GameRuleException("Ranked recovery requirement is active");
 
         try
         {
@@ -247,6 +261,24 @@ internal sealed class RankedSessionAllocator
         }
         if (stored.Allocation.State != "return_pending" || MatchExists(connection, tx, matchId))
             throw new GameRuleException("Ranked queue return is not pending or match exists");
+
+        // An internal receipt alone is insufficient. The fenced Ready journal
+        // must have committed its expiry and returned the exact intact tickets.
+        var returnedReady=PostgresRankedReadyStore.ReadForAllocationAsync(connection,tx,stored.Allocation.ReservationId)
+            .GetAwaiter().GetResult();
+        var ticketIds=stored.Allocation.Seats.Select(s=>s.QueueTicketId).Distinct().Order().ToArray();
+        if(returnedReady is not {Status:RankedReadyStatus.Expired} ||
+            !returnedReady.ReadyTicketsToReturn().Select(x=>x.TicketId).Order().SequenceEqual(ticketIds))
+            throw new GameRuleException("Durable queue return not yet committed");
+        using(var tickets=new NpgsqlCommand("""
+            SELECT count(*) FROM ranked_queue_tickets_v1
+            WHERE ticket_id=ANY(@ids) AND reservation_id IS NULL AND state IN ('queued','cancelled')
+            """,connection,tx))
+        {
+            tickets.Parameters.AddWithValue("ids",ticketIds);
+            if(tickets.ExecuteScalar() is not long count||count!=ticketIds.Length)
+                throw new GameRuleException("Returned queue ticket state is inconsistent");
+        }
         using (var update = new NpgsqlCommand("""
             UPDATE ranked_session_allocations_v1 SET state='returned',queue_receipt_id=@receipt,
                 returned_at=now() WHERE candidate_id=@candidate AND state='return_pending'
@@ -307,7 +339,7 @@ internal sealed class RankedSessionAllocator
         return SHA256.HashData(Encoding.UTF8.GetBytes(canonical.ToString()));
     }
 
-    private static void LockCandidate(NpgsqlConnection connection, NpgsqlTransaction tx, Guid candidateId)
+    internal static void LockCandidate(NpgsqlConnection connection, NpgsqlTransaction tx, Guid candidateId)
     {
         if (candidateId == Guid.Empty) throw new GameRuleException("Candidate ID is required");
         using var cmd = new NpgsqlCommand("""
@@ -333,11 +365,11 @@ internal sealed class RankedSessionAllocator
         return stored;
     }
 
-    private sealed record StoredAllocation(RankedAllocation Allocation, byte[] Fingerprint, Guid? QueueReceiptId);
+    internal sealed record StoredAllocation(RankedAllocation Allocation, byte[] Fingerprint, Guid? QueueReceiptId);
 
     // Existing allocations are always read from persistent rows, never regenerated.
     // The row lock also fences the future worker-start transaction.
-    private static StoredAllocation? Read(NpgsqlConnection connection, NpgsqlTransaction tx, Guid candidateId)
+    internal static StoredAllocation? Read(NpgsqlConnection connection, NpgsqlTransaction tx, Guid candidateId)
     {
         Guid reservationId, matchId, serverId;
         string ruleset, state;
@@ -383,5 +415,56 @@ internal sealed class RankedSessionAllocator
             throw new GameRuleException("Stored ranked allocation roster is invalid");
         return new StoredAllocation(new RankedAllocation(candidateId, reservationId, matchId, serverId,
             ruleset, deadline, state, returnReason, seats.AsReadOnly()), fingerprint, queueReceipt);
+    }
+}
+
+// Bounded restart-safe reconciliation of definitive PRE-START returns only.
+// This worker is intentionally not auto-started or registered in Production.
+// It consumes durable pending rows, never fabricates a failed worker verdict.
+// Stable receipts allow concurrent workers and lost acknowledgements to replay
+// the exact same return without releasing claims before ticket restoration.
+internal sealed class RankedQueueReturnReconciler(RankedSessionAllocator allocator,
+    PostgresRankedReadyStore ready,TimeProvider clock)
+{
+    internal static Guid Receipt(RankedAllocation allocation)
+    {
+        var hash=SHA256.HashData(Encoding.UTF8.GetBytes(FormattableString.Invariant(
+            $"ranked-return-v1|{allocation.CandidateId:N}|{allocation.ReservationId:N}|{allocation.MatchId:N}")));
+        return new Guid(hash.AsSpan(0,16));
+    }
+
+    internal async Task<RankedAllocation?> ReconcileAsync(RankedAllocation pending,CancellationToken ct=default)
+    {
+        if(pending.State!="return_pending"||pending.CandidateId==Guid.Empty||
+            pending.ReservationId==Guid.Empty||pending.MatchId==Guid.Empty)return null;
+        ct.ThrowIfCancellationRequested();
+        var utc=clock.GetUtcNow().ToUniversalTime();
+        var now=new DateTimeOffset(utc.Ticks-utc.Ticks%10,TimeSpan.Zero);
+        var journal=await ready.ReadInternalAsync(pending.ReservationId,ct);
+        if(journal is null)return null;
+        // A failed pre-start request can be early, but the committed Ready
+        // deadline is not bypassed. Pending rows remain discoverable on restart.
+        if(journal.Status!=RankedReadyStatus.Expired)
+        {
+            if(journal.Status!=RankedReadyStatus.AllReady||now<journal.Deadline)return null;
+            journal=await ready.ExpireAsync(journal.ReservationId,journal.Fence,journal.Revision,now,ct)
+                ??await ready.ReadInternalAsync(pending.ReservationId,ct);
+        }
+        if(journal?.Status!=RankedReadyStatus.Expired)return null;
+        ct.ThrowIfCancellationRequested();
+        // ConfirmQueueReturn rechecks original tickets/current allocation under lock.
+        return allocator.ConfirmQueueReturn(pending.CandidateId,pending.MatchId,Receipt(pending));
+    }
+
+    internal async Task<int> RunBatchAsync(int limit=64,CancellationToken ct=default)
+    {
+        var pending=allocator.PendingQueueReturns(Math.Clamp(limit,1,256));
+        int completed=0;
+        foreach(var row in pending)
+        {
+            ct.ThrowIfCancellationRequested();
+            if(await ReconcileAsync(row,ct) is {State:"returned"})completed++;
+        }
+        return completed;
     }
 }

@@ -18,6 +18,7 @@ retains its existing defaults.
 | --- | --- |
 | `HOKM_ANDROID_CHANNEL` | Explicit `staging` or `production`. |
 | `HOKM_ANDROID_STAGING_API`, `HOKM_ANDROID_PRODUCTION_API` | Corresponding HTTPS base URLs on distinct DNS hosts. Each must use `/hokmnameh` without credentials, query, fragment, or a loopback host. |
+| `HOKM_ANDROID_CANDIDATE_COMMIT` | Exact candidate Git SHA, supplied and independently verified by build operator. |
 | `HOKM_ANDROID_CANDIDATE_API` | Exact host and port of the selected channel, with the same HTTPS base path. Supplied by the eventual build operator. |
 | `HOKM_ANDROID_KEYSTORE_PATH` | Absolute local path outside Git. Linked files and reparse-point paths are rejected. |
 | `HOKM_ANDROID_KEYSTORE_PASSWORD`, `HOKM_ANDROID_KEY_ALIAS`, `HOKM_ANDROID_KEY_PASSWORD` | Nonempty inputs from approved secret injection. Use the correct signing identity for the selected environment. Keep them out of arguments, Git, and Unity project settings. |
@@ -27,11 +28,30 @@ retains its existing defaults.
 
 The menu verifies local input shape and readability without using credentials.
 The reference digests require separate review of the underlying evidence. The
-menu does not contact the URLs, sign or package anything, bind runtime endpoints,
-or claim an approved release. Future build tooling must carry the validated
-channel to the actual player configuration and verify that binding against
-the exact artifact. Per-device, security, stability and recovery evidence is
+menu does not contact the URLs, sign or package anything or claim an approved
+release. The separate build callback checks the current PlayerSettings custom
+keystore, configured local path, key alias and transient passwords against the
+approved process values; it never writes or logs these inputs. Configure these
+in memory through the approved build process before starting the build. Staging
+can produce a signed QA APK or AAB; production must produce an AAB with no
+development, debugging or profiling options. Inspect the actual output and
+signing certificate independently; this check is not a signature verification. Per-device, security, stability and recovery evidence is
 reviewed using the [signed release evidence contract](../qa/S12_RELEASE_EVIDENCE.md).
+An APK-only check is staging QA only. Distribution of an AAB requires the
+reviewer-signed binding of that exact AAB to its exact tested derived APK,
+`CANDIDATE_PAIR_EVIDENCE_ACCEPTED` and the separate release authorization.
 
 No preflight execution, Unity test, signing operation, artifact generation or
 distribution was performed in this work.
+
+## Follow-up: reviewed release input identity
+
+The offline signed evidence verifier now rechecks the complete named
+ordinary file set (including the public trust root, signatures and both
+artifact digests when applicable) before reporting an accepted evidence
+shape. Read-only checks reject path aliases, same-byte file replacement
+and changed bytes. Freshness is evaluated after the second hash pass.
+Use direct canonical paths and independently retain and review the exact
+artifacts. CI uses disposable synthetic signatures and opaque fixture
+bytes, not an owner keystore, actual APK/AAB or release review. No
+signing, staging/production activation or distribution occurred.

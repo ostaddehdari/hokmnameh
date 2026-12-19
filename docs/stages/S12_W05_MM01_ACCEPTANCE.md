@@ -55,3 +55,28 @@ reported as unavailable. Production load, continuous network conditions,
 release SLA, database crash and idempotency, live moderation case storage and
 actual policy approval still require separate acceptance. No acceptance or
 load execution was initiated in this work.
+
+## Queue timing and fairness simulation (S07-W01-T03)
+
+`dotnet run --project backend/tests/Hokmnameh.SmokeTests -- --s07-ranked-simulation`
+emits one JSON record per provisional policy. Simulated requests arrive at
+fixed times within a 120-second window. The virtual clock advances to
+arrivals, Mixed wait boundaries and the closing horizon. On each scan, the
+regional candidate bucket and the Ranked quality evaluator select from the
+waiting tickets. A selection removes its tickets for the remainder of that
+window.
+
+The report includes the three possible pairings of four Solo tickets, two
+intact Duos, and a Duo against two Solos with independent consent and wait
+conditions on each ticket. Separate windows cover same-type priority and
+rejection on RTT or estimated win balance. Rejection counts describe
+candidate evaluations across scans. A candidate that exceeds both limits
+contributes to both counts. Per-ticket waits cover successful selections.
+Unmatched tickets appear in a separate count at the horizon.
+
+RTT and skill values come from the synthetic inputs. The win statistic is
+the quality model's upper bound for the more favored side. Reported p95
+values summarize simulated ticket wait, each selected lineup's worst RTT,
+and the favored-side model estimate. The four policies provide comparison
+data for approval and calibration. The simulation uses process-local
+fixtures and requires no account, game service, network or database.

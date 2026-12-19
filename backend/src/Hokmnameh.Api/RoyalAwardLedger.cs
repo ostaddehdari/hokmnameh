@@ -36,8 +36,47 @@ internal sealed class RoyalAwardLedger(string connectionString)
             : new(review);
     }
 
+    // The future ranked settlement coordinator must use this path, never the rehearsal overload
+    // receiving caller-supplied focus and collection. A committed snapshot/revision is read under
+    // the same transaction as result, ownership, progress and outbox.
+    internal RoyalReviewedAward ApplyCommittedReviewed(Guid accountId,RoyalAdjudicatedMatch match,
+        string participationPolicyRevision,RoyalAwardReviewReceipt? receipt)
+    {
+        ArgumentNullException.ThrowIfNull(match);
+        var review=RoyalAwardReviewGate.Evaluate(accountId,match,participationPolicyRevision,receipt);
+        return review==RoyalReviewGateStatus.Clear
+            ?new(review,Apply(accountId,match,null,null,participationPolicyRevision,true)):new(review);
+    }
+
     private RoyalStoredAward Apply(Guid accountId, RoyalAdjudicatedMatch match, RoyalFocusAtStart? lockedFocus,
-        RoyalPublishedCollection? publishedRevision, string participationPolicyRevision)
+        RoyalPublishedCollection? publishedRevision, string participationPolicyRevision,bool committedOnly=false)
+    {
+        ArgumentNullException.ThrowIfNull(match);
+        if(accountId==Guid.Empty||match.MatchId==Guid.Empty||!ValidId(participationPolicyRevision)||match.Seats is null)
+            return new(RoyalAwardStatus.Conflict);
+        using var c=Open();using var tx=c.BeginTransaction();
+        try
+        {
+            var plan=ApplyInTransaction(c,tx,accountId,match,lockedFocus,publishedRevision,participationPolicyRevision,committedOnly);
+            if(plan.Status is RoyalAwardStatus.Proposed or RoyalAwardStatus.Replay)tx.Commit();
+            return plan;
+        }
+        catch(PostgresException ex) when(ex.SqlState==PostgresErrorCodes.UniqueViolation)
+        {return new(RoyalAwardStatus.Conflict);}
+    }
+
+    // Internal coordinator must use committed Focus, not rehearsal arguments.
+    internal static RoyalReviewedAward ApplyCommittedReviewedInTransaction(NpgsqlConnection c,NpgsqlTransaction tx,
+        Guid accountId,RoyalAdjudicatedMatch match,string participationPolicyRevision,RoyalAwardReviewReceipt? receipt)
+    {
+        var review=RoyalAwardReviewGate.Evaluate(accountId,match,participationPolicyRevision,receipt);
+        return review==RoyalReviewGateStatus.Clear
+            ?new(review,ApplyInTransaction(c,tx,accountId,match,null,null,participationPolicyRevision,true,true)):new(review);
+    }
+
+    private static RoyalStoredAward ApplyInTransaction(NpgsqlConnection c,NpgsqlTransaction tx,
+        Guid accountId,RoyalAdjudicatedMatch match,RoyalFocusAtStart? lockedFocus,
+        RoyalPublishedCollection? publishedRevision,string participationPolicyRevision,bool committedOnly,bool coordinated=false)
     {
         ArgumentNullException.ThrowIfNull(match);
         if (accountId == Guid.Empty || match.MatchId == Guid.Empty ||
@@ -46,70 +85,94 @@ internal sealed class RoyalAwardLedger(string connectionString)
 
         // Defensive snapshot; caller cannot mutate the evidence during the write.
         match = match with { Seats = match.Seats.ToArray() };
-        using var c = Open();
-        using var tx = c.BeginTransaction();
-        try
+        if (!Lock(c, tx, match.MatchId, accountId)) return new(RoyalAwardStatus.Conflict);
+        if(!coordinated)
         {
-            if (!Lock(c, tx, match.MatchId, accountId)) return new(RoyalAwardStatus.Conflict);
-            var prior = ReadPrior(c, tx, match.MatchId, accountId);
-            var collection = publishedRevision?.Collection;
-            if (collection != null && (!ValidId(collection.CollectionId) || !ValidId(collection.Revision)))
-                return new(RoyalAwardStatus.Conflict);
-            var owned = collection == null ? Array.Empty<string>() :
-                ReadActivePieces(c, tx, accountId, collection.CollectionId, collection.Revision);
-            if (collection != null && owned.Any(piece => !collection.ContainsPiece(piece)))
-                return new(RoyalAwardStatus.Conflict);
-            var plan = RoyalLegacyAwards.Plan(accountId, match, lockedFocus, collection, owned, prior?.Award);
-            if (plan.Status is not (RoyalAwardStatus.Proposed or RoyalAwardStatus.Replay))
-                return new(plan.Status);
-            // Proposed/replayed plans require the immutable, durable ranked match
-            // roster and terminal facts, not merely an in-memory MatchEnded payload.
-            if (!MatchesRecordedRoster(c, tx, match) || plan.Award is not { } award ||
-                !ValidId(award.PieceId))
-                return new(RoyalAwardStatus.Conflict);
-
-            var fingerprint = EvidenceFingerprint(match, participationPolicyRevision);
-            if (!BindResult(c, tx, match, fingerprint, plan.Status == RoyalAwardStatus.Proposed))
-                return new(RoyalAwardStatus.Conflict);
-
-            var progress = ReadProgress(c, tx, accountId, award.CollectionId, award.CollectionRevision);
-            if (progress.Count != owned.Length || (prior is not null && progress.Version == 0))
-                return new(RoyalAwardStatus.Conflict);
-            if (plan.Status == RoyalAwardStatus.Replay)
+            using var settled=Command(c,tx,"SELECT EXISTS(SELECT 1 FROM ranked_settlement_batches_v1 WHERE match_id=@match)",("match",match.MatchId));
+            if(settled.ExecuteScalar() is true)return new(RoyalAwardStatus.Conflict);
+        }
+        if(committedOnly)
+        {
+            using(var active=Command(c,tx,"SELECT EXISTS(SELECT 1 FROM accounts WHERE id=@account AND status='active')",("account",accountId)))
+                if(active.ExecuteScalar() is not true)return new(RoyalAwardStatus.Conflict);
+            // Exact four-row snapshot (including null Focus) is required. A
+            // later Pause cannot rewrite the collection already frozen at start.
+            using(var snapshot=Command(c,tx,"""
+                SELECT account_id,collection_id,revision,focus_version,locked_at
+                FROM royal_match_focus_v1 WHERE match_id=@match
+                """,("match",match.MatchId)))
             {
-                if (prior is null || !HasOutbox(c, tx, award, "piece-awarded") ||
-                    (prior.CompensationId.HasValue && !HasOutbox(c, tx, award, "piece-compensated")))
-                    return new(RoyalAwardStatus.Conflict);
-                tx.Commit();
-                // Historical retry never grants a new piece, even after compensation
-                // or re-earning the same piece in a later eligible match.
-                return new(RoyalAwardStatus.Replay, award, prior.CompensationId.HasValue);
+                using var row=snapshot.ExecuteReader();var accounts=new HashSet<Guid>();
+                while(row.Read())
+                {
+                    var a=row.GetGuid(0);
+                    if(!accounts.Add(a)||!match.Seats.Any(s=>s is not null&&s.AccountId==a)||row.GetFieldValue<DateTimeOffset>(4)!=match.StartedAt)
+                        return new(RoyalAwardStatus.Conflict);
+                    if(a==accountId&&!row.IsDBNull(1))lockedFocus=new(match.MatchId,a,row.GetString(1),row.GetString(2),
+                        row.GetInt64(3),match.StartedAt);
+                }
+                if(accounts.Count!=4||!accounts.Contains(accountId))return new(RoyalAwardStatus.Conflict);
             }
-
-            if (progress.Version == long.MaxValue) return new(RoyalAwardStatus.Conflict);
-            using (var insert = Command(c, tx, """
-                INSERT INTO royal_piece_awards_v1(match_id,account_id,result_id,collection_id,collection_revision,piece_id,focus_version)
-                VALUES (@match,@account,@result,@collection,@revision,@piece,@focus)
-                """, ("match", award.MatchId), ("account", award.AccountId), ("result", award.ResultId),
-                ("collection", award.CollectionId), ("revision", award.CollectionRevision),
-                ("piece", award.PieceId), ("focus", award.FocusVersion)))
-                RequireOne(insert);
-            using (var piece = Command(c, tx, """
-                INSERT INTO royal_player_pieces_v1(match_id,account_id,collection_id,collection_revision,piece_id)
-                VALUES (@match,@account,@collection,@revision,@piece)
-                """, ("match", award.MatchId), ("account", award.AccountId), ("collection", award.CollectionId),
-                ("revision", award.CollectionRevision), ("piece", award.PieceId)))
-                RequireOne(piece);
-            WriteProgress(c, tx, award, progress, checked(progress.Count + 1));
-            AppendOutbox(c, tx, award, null);
-            tx.Commit();
-            return new(RoyalAwardStatus.Proposed, award);
+            if(lockedFocus!=null)
+                publishedRevision=PostgresRoyalRegistry.Read(c,tx,new(lockedFocus.CollectionId,lockedFocus.CollectionRevision))?.Definition;
         }
-        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
-        {
-            tx.Rollback();
+        using (var victory = Command(c, tx, """
+            SELECT EXISTS (SELECT 1 FROM royal_victory_records_v1
+                WHERE match_id=@match AND (account_id=@account OR result_id<>@result))
+            """, ("match", match.MatchId), ("account", accountId), ("result", match.ResultId)))
+            if (victory.ExecuteScalar() is true) return new(RoyalAwardStatus.Conflict);
+        var prior = ReadPrior(c, tx, match.MatchId, accountId);
+        var collection = publishedRevision?.Collection;
+        if (collection != null && (!ValidId(collection.CollectionId) || !ValidId(collection.Revision)))
             return new(RoyalAwardStatus.Conflict);
+        var owned = collection == null ? Array.Empty<string>() :
+            ReadActivePieces(c, tx, accountId, collection.CollectionId, collection.Revision);
+        if (collection != null && owned.Any(piece => !collection.ContainsPiece(piece)))
+            return new(RoyalAwardStatus.Conflict);
+        var plan = RoyalLegacyAwards.Plan(accountId, match, lockedFocus, collection, owned, prior?.Award);
+        if (plan.Status is not (RoyalAwardStatus.Proposed or RoyalAwardStatus.Replay))
+            return new(plan.Status);
+        // Proposed/replayed plans require the immutable, durable ranked match
+        // roster and terminal facts, not merely an in-memory MatchEnded payload.
+        if (!MatchesRecordedRoster(c, tx, match) || plan.Award is not { } award ||
+            !ValidId(award.PieceId))
+            return new(RoyalAwardStatus.Conflict);
+
+        var fingerprint = EvidenceFingerprint(match, participationPolicyRevision);
+        if (!BindResult(c, tx, match, fingerprint, plan.Status == RoyalAwardStatus.Proposed))
+            return new(RoyalAwardStatus.Conflict);
+
+        var progress = ReadProgress(c, tx, accountId, award.CollectionId, award.CollectionRevision);
+        if (progress.Count != owned.Length || (prior is not null && progress.Version == 0))
+            return new(RoyalAwardStatus.Conflict);
+        if (plan.Status == RoyalAwardStatus.Replay)
+        {
+            if (prior is null || !HasOutbox(c, tx, award, "piece-awarded") ||
+                (prior.CompensationId.HasValue && !HasOutbox(c, tx, award, "piece-compensated")))
+                return new(RoyalAwardStatus.Conflict);
+            // Historical retry never grants a new piece, even after compensation
+            // or re-earning the same piece in a later eligible match.
+            return new(RoyalAwardStatus.Replay, award, prior.CompensationId.HasValue);
         }
+
+        if (progress.Version == long.MaxValue) return new(RoyalAwardStatus.Conflict);
+        using (var insert = Command(c, tx, """
+            INSERT INTO royal_piece_awards_v1(match_id,account_id,result_id,collection_id,collection_revision,piece_id,focus_version)
+            VALUES (@match,@account,@result,@collection,@revision,@piece,@focus)
+            """, ("match", award.MatchId), ("account", award.AccountId), ("result", award.ResultId),
+            ("collection", award.CollectionId), ("revision", award.CollectionRevision),
+            ("piece", award.PieceId), ("focus", award.FocusVersion)))
+            RequireOne(insert);
+        using (var piece = Command(c, tx, """
+            INSERT INTO royal_player_pieces_v1(match_id,account_id,collection_id,collection_revision,piece_id)
+            VALUES (@match,@account,@collection,@revision,@piece)
+            """, ("match", award.MatchId), ("account", award.AccountId), ("collection", award.CollectionId),
+            ("revision", award.CollectionRevision), ("piece", award.PieceId)))
+            RequireOne(piece);
+        WriteProgress(c, tx, award, progress, checked(progress.Count + 1));
+        AppendOutbox(c, tx, award, null);
+        return new(RoyalAwardStatus.Proposed, award);
+
     }
 
     // This is an explicit reviewed correction to an exact historical award;
@@ -280,12 +343,14 @@ internal sealed class RoyalAwardLedger(string connectionString)
         return new(award, inactive);
     }
 
-    private static bool MatchesRecordedRoster(NpgsqlConnection c, NpgsqlTransaction tx, RoyalAdjudicatedMatch result)
+    internal static bool MatchesRecordedRoster(NpgsqlConnection c, NpgsqlTransaction tx, RoyalAdjudicatedMatch result)
     {
+        if(!RankedTerminalProducer.MatchesResult(c,tx,result))return false;
         using (var match = Command(c, tx, """
             SELECT EXISTS (SELECT 1 FROM recorded_matches
                 WHERE id=@match AND game_mode='ranked' AND started_at=@started
-                AND ended_at > started_at AND ended_at<=@adjudicated AND winning_team=@winner)
+                AND ended_at > started_at AND ended_at<=@adjudicated AND @adjudicated<=now()
+                AND audit_checksum IS NOT NULL AND length(audit_checksum)>0 AND winning_team=@winner)
             """, ("match", result.MatchId), ("started", result.StartedAt), ("adjudicated", result.AdjudicatedAt),
             ("winner", (short)result.WinningTeam)))
             if (match.ExecuteScalar() is not true) return false;

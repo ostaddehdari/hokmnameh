@@ -21,6 +21,7 @@ internal sealed class RankedIntegrityReview
     internal const int MaximumReceipts = 256;
     private readonly string _policyVersion;
     private readonly TimeSpan _window;
+    internal TimeSpan Window=>_window;
     private readonly int _repeatedOpposition, _concentratedWins, _readyDeclines;
 
     public RankedIntegrityReview(string policyVersion, TimeSpan window, int repeatedOpposition,

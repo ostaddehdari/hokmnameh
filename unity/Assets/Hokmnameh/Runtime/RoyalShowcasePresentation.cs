@@ -29,10 +29,8 @@ namespace Hokmnameh.Unity
             ContentKind kind, bool rtl, out Artwork artwork)
         {
             artwork = default;
-            if (!currentAuthorizedView || string.IsNullOrWhiteSpace(title) || title.Length > 160 ||
+            if (!currentAuthorizedView || !DisplayLabelPolicy.IsSafe(title,160) ||
                 !ValidAssetKey(assetKey)) return false;
-            foreach (char character in title)
-                if (char.IsControl(character)) return false;
 
             string classification;
             switch (kind)

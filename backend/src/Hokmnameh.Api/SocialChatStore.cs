@@ -57,7 +57,7 @@ internal sealed class SocialChatStore(string connectionString, ISocialChatAuthor
             if (await restricted.ExecuteScalarAsync(ct) is true)
                 return new(SocialChatSendStatus.Unavailable);
 
-        var repeatedText = words.Length == 0 ? text : string.Concat(words);
+        var repeatedText = words.Length == 0 ? text : PersianChatModeration.JoinFolded(words);
         var repeat = key.Fingerprint("repeat", repeatedText);
         var since = now - policy.Window;
         long attempts = 0, repeated = 0;
@@ -424,7 +424,11 @@ internal sealed class SocialChatStore(string connectionString, ISocialChatAuthor
         catch { await db.DisposeAsync(); throw; }
     }
 
-    private DateTimeOffset Now() => clock.GetUtcNow().ToUniversalTime();
+    private DateTimeOffset Now()
+    {
+        var utc=clock.GetUtcNow().ToUniversalTime();
+        return utc.AddTicks(-(utc.Ticks%10)); // PostgreSQL timestamptz precision
+    }
 
     private bool Authorized(Guid actor, SocialChatStaffPermission permission) =>
         actor != Guid.Empty && authority.HasStaffPermission(actor, permission);

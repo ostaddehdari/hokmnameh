@@ -1,0 +1,71 @@
+Claim a completed collection to preview its artwork|6|983|693|35
+One sample piece recorded|705|983|311|35
+Choose symbols in order, or drag to the sequence|6|942|608|35
+Back to story preview|620|936|398|41
+Try again without spending pieces or coins|6|895|561|35
+Restore the Crown and all three portraits|573|891|415|39
+Choose a collection to set your focus|6|850|456|35
+Sample clue · water comes before the roots|468|841|456|44
+3 / 3|930|850|77|35
+Sample clue found in this portrait|6|795|447|40
+Sample claim pending|459|793|387|42
+Restored|852|800|159|35
+View cosmetic claim|6|752|386|35
+Editor rehearsal · sample records only|398|752|379|35
+Hide showcase|783|750|224|37
+Finish the sample Crown first|6|705|376|39
+The sample chapter is available|388|709|370|35
+Set as focus|764|709|253|35
+View latest sample season|6|664|368|35
+Hall of Forgotten Kings|380|662|347|37
+Submit sample claim|733|664|276|35
+Read-only sample archive|6|617|322|39
+Editor rehearsal|334|617|319|39
+View earlier sample season|659|621|308|35
+Wind|973|623|37|33
+Sample claim received|6|576|295|35
+Royal Legacy rehearsal|307|574|292|37
+Latest sample season|605|576|273|35
+Fiction|884|577|119|34
+Collection reward · cosmetic|6|533|271|35
+Skip to claim|283|533|271|35
+Sequence did not match|560|537|268|31
+Season archive|834|529|181|39
+Cosmetic claim|6|488|264|35
+Current focus|276|488|259|35
+Sample match result|541|488|249|35
+Earlier sample season|796|488|213|35
+Sample secret uncovered|6|447|243|35
+Showcase hidden|255|445|238|37
+The Broken Crown · 2 / 3|499|443|237|39
+View puzzle result|742|448|237|34
+Royal Legacy|6|400|210|37
+Continue to collection|222|402|210|35
+Hide clue|438|397|209|40
+Showcase|653|402|208|35
+Try again|867|402|151|35
+Show sample artwork|6|356|203|35
+Return to Hall|215|352|200|39
+View restoration|421|356|199|35
+Sea portrait · 1 / 3|626|354|196|37
+Record a sample win|828|356|178|35
+Clear sequence|6|309|192|37
+In progress|204|311|178|35
+Check sequence|388|315|172|31
+Free clue|566|302|154|44
+The Broken Crown|726|307|148|39
+Forest portrait|880|305|137|41
+Available|6|268|143|28
+Puzzle result|155|263|142|33
+Desert portrait|303|259|136|37
+Sea portrait|445|259|113|37
+Back|564|257|109|39
+Restoration|679|261|104|35
+Secret room|789|261|95|35
+2 / 3|890|261|74|35
+Root|6|218|68|33
+0 / 3|80|216|68|35
+1 / 3|154|216|68|35
+Empty|228|217|64|34
+Locked|298|217|58|34
+Wave|362|221|56|30

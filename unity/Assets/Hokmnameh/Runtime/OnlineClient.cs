@@ -10,7 +10,7 @@ using UnityEngine.Networking;
 namespace Hokmnameh.Unity
 {
     [Serializable] public sealed class OnlineGuest { public string accountId; public string nickname; public string accessToken; }
-    [Serializable] public sealed class OnlineRoom { public string id; public string code; public string mode; public int practiceDifficulty = HokmBot.Intermediate; public int playerCount; public int phase; public bool started; public string cutPhase; public string cutDeadline; }
+    [Serializable] public sealed class OnlineRoom { public string id; public string code; public string mode; public string rulesetVersion; public int practiceDifficulty = HokmBot.Intermediate; public int playerCount; public int phase; public bool started; public string cutPhase; public string cutDeadline; }
     [Serializable] public sealed class OnlineJoin { public OnlineRoom room; public int seat; }
     [Serializable] public sealed class OnlineProof { public long stateVersion; public string signature; }
     [Serializable] public sealed class OnlineState { public OnlineRoom room; public GameSnapshot game; public OnlineProof snapshotProof; public long stateVersion; public bool isYourTurn; public bool isYourCut; public string yourControl; public long controlEpoch; public string turnDeadline; }
@@ -44,13 +44,27 @@ namespace Hokmnameh.Unity
         public ReactionCatalogEntry[] items;
     }
 
-    // Runtime-only continuation scoped to one exact API base URL. This is
-    // not persistent login or a device credential: no token is written to
-    // PlayerPrefs, files or logs. Explicit phone sign-in may replace it.
+    internal readonly struct OnlineRoomResumePoint
+    {
+        internal readonly string RoomId;
+        internal readonly int Seat;
+        internal readonly long Cursor;
+
+        internal OnlineRoomResumePoint(string roomId, int seat, long cursor)
+        {
+            RoomId = roomId;
+            Seat = seat;
+            Cursor = cursor;
+        }
+    }
+
+    // Runtime-only continuation for one exact API and account. A room entry
+    // stores its address and cursor. Private snapshots live on the client.
     internal sealed class OnlineSessionMemory
     {
         private string _endpoint = "", _accountId = "", _bearer = "";
         private bool _rejected;
+        private OnlineRoomResumePoint? _room;
 
         internal bool TryRestore(string endpoint, out string accountId, out string bearer, out bool rejected)
         {
@@ -71,15 +85,42 @@ namespace Hokmnameh.Unity
                 return;
             if (!Guid.TryParse(accountId, out var id) || id == Guid.Empty ||
                 string.IsNullOrWhiteSpace(bearer)) return;
+            if (_endpoint != endpoint || _accountId != accountId) _room = null;
             _endpoint = endpoint;
             _accountId = accountId;
             _bearer = bearer;
             _rejected = false;
         }
 
+        private bool Matches(string endpoint, string accountId, string bearer) =>
+            !_rejected && !string.IsNullOrEmpty(_bearer) &&
+            _endpoint == endpoint && _accountId == accountId && _bearer == bearer;
+
+        internal bool TryRememberedRoom(string endpoint, string accountId, string bearer,
+            out OnlineRoomResumePoint room)
+        {
+            room = default;
+            if (!Matches(endpoint, accountId, bearer) || _room is not { } stored) return false;
+            room = stored;
+            return true;
+        }
+
+        internal void RememberRoom(string endpoint, string accountId, string bearer, OnlineRoomResumePoint room)
+        {
+            if (!Matches(endpoint, accountId, bearer)) return;
+            if (_room is { } stored && stored.RoomId == room.RoomId && stored.Cursor > room.Cursor) return;
+            _room = room;
+        }
+
+        internal void ForgetRoom(string endpoint, string accountId, string bearer, string roomId)
+        {
+            if (Matches(endpoint, accountId, bearer) && _room is { } stored && stored.RoomId == roomId) _room = null;
+        }
+
         internal void Reject(string endpoint, string accountId, string bearer)
         {
             if (_endpoint != endpoint || _accountId != accountId || _bearer != bearer) return;
+            _room = null;
             _bearer = "";
             _accountId = "";
             // Preserve this marker until explicit recovery/new guest, rather
@@ -92,6 +133,7 @@ namespace Hokmnameh.Unity
             if (_endpoint != endpoint) return;
             _endpoint = _accountId = _bearer = "";
             _rejected = false;
+            _room = null;
         }
     }
 
@@ -109,6 +151,7 @@ namespace Hokmnameh.Unity
         private string _roomId = "";
         private int _roomSeat = -1;
         private long _lastAcceptedRoomVersion = -1;
+        private bool _restoringRoom;
         private bool _roomJoinPending;
         private DevPhoneChallenge _phoneChallenge;
         private Coroutine _poller;
@@ -119,8 +162,8 @@ namespace Hokmnameh.Unity
         private bool _commandPending;
         private bool _waitingForSnapshot = true;
         internal long DealPresentationEpoch { get; private set; }
-        private float _lastHttpSnapshotAt = float.NegativeInfinity;
-        private const float HttpSnapshotFreshnessSeconds = 6f;
+        private double _lastHttpSnapshotAt = double.NegativeInfinity;
+        private double _lastSocketSnapshotAt = double.NegativeInfinity;
         private DateTimeOffset? _phaseDeadlineUtc;
         private OnlineRealtime _realtime;
         private long _observedConnectionEpoch;
@@ -152,18 +195,21 @@ namespace Hokmnameh.Unity
         internal bool BehaviorAppealFailed { get; private set; }
         public OnlineState State { get; private set; }
         public string InviteCode { get; private set; } = "";
+        internal bool HasRoom => !string.IsNullOrEmpty(_roomId);
+        internal bool CanResumeRememberedRoom => !_stopped && !HasRoom && !_roomJoinPending && Profile != null &&
+            _sessionMemory != null && _sessionMemory.TryRememberedRoom(_baseUrl, _accountId, _token, out _);
         private long CurrentConnectionEpoch => _realtime?.ConnectionEpoch ?? 0;
         private bool TransportUnchanged => CurrentConnectionEpoch == _observedConnectionEpoch;
         private bool HasLiveSocket => _observedConnectionEpoch > 0 && TransportUnchanged;
-        private bool HasRecentHttpSnapshot => TransportUnchanged &&
-            Time.realtimeSinceStartup - _lastHttpSnapshotAt <= HttpSnapshotFreshnessSeconds;
+        private bool HasFreshAuthority => OnlineAuthorityFreshness.IsFresh(Time.realtimeSinceStartupAsDouble,
+            _lastHttpSnapshotAt, _lastSocketSnapshotAt, TransportUnchanged, HasLiveSocket);
         private bool CanSendRoomCommand => !_waitingForSnapshot && !_commandPending &&
-            State != null && TransportUnchanged && (HasLiveSocket || HasRecentHttpSnapshot);
+            State != null && HasFreshAuthority;
         public bool CanTakeTurn => CanSendRoomCommand && State.isYourTurn;
         public bool CanCut => CanSendRoomCommand && State.isYourCut && IsCutPending;
         public bool CanChangeControl => CanSendRoomCommand && State.room.started && State.room.phase != (int)GamePhase.Finished;
         public bool AwaitingRoomState => !string.IsNullOrEmpty(_roomId) &&
-            (_waitingForSnapshot || !TransportUnchanged || (!HasLiveSocket && !HasRecentHttpSnapshot));
+            (_waitingForSnapshot || State == null || !HasFreshAuthority);
         public bool IsCutPending => State?.room?.cutPhase == "CUT_PENDING";
         internal enum LinkState { NoRoom, Synchronizing, Live, HttpFallback, Reconnecting }
 
@@ -178,13 +224,18 @@ namespace Hokmnameh.Unity
         }
 
         internal LinkState Connection => string.IsNullOrEmpty(_roomId) ? LinkState.NoRoom :
-            _waitingForSnapshot || !TransportUnchanged ? LinkState.Synchronizing :
+            _waitingForSnapshot || !TransportUnchanged || (HasLiveSocket && !HasFreshAuthority)
+                ? LinkState.Synchronizing :
             HasLiveSocket ? LinkState.Live :
-            HasRecentHttpSnapshot ? LinkState.HttpFallback : LinkState.Reconnecting;
+            HasFreshAuthority ? LinkState.HttpFallback : LinkState.Reconnecting;
         public OnlineClient(MonoBehaviour runner, string baseUrl) : this(runner, baseUrl, null, false) { }
 
         internal OnlineClient(MonoBehaviour runner, string baseUrl, OnlineSessionMemory sessionMemory, bool restoreIdentity = true)
         {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if(AndroidCandidateResource.Read() is not { } binding||!binding.Allows(baseUrl))
+                throw new ArgumentException("Android candidate endpoint unavailable.");
+#endif
             _runner = runner; _baseUrl = baseUrl.TrimEnd('/');
             _sessionMemory = sessionMemory;
             if (restoreIdentity && sessionMemory != null)
@@ -381,6 +432,7 @@ namespace Hokmnameh.Unity
 
         private void ResetRoomRequestsForBearerChange()
         {
+            CloseRankedPlayerStatus();
             ResetDecisionCoach();
             _roomGeneration++;
             if (_roomJoinPending) _onboarding.EndPractice();
@@ -391,16 +443,18 @@ namespace Hokmnameh.Unity
             if (string.IsNullOrEmpty(_roomId)) return;
             _requiresPostCommandRefresh = true;
             InvalidateDealPresentation();
-            _lastHttpSnapshotAt = float.NegativeInfinity;
+            _lastHttpSnapshotAt = _lastSocketSnapshotAt = double.NegativeInfinity;
             _phaseDeadlineUtc = null;
             State = null; // Never show the last private state under a new bearer.
             _realtime?.Dispose();
-            _realtime = new OnlineRealtime(_baseUrl, _roomId, _token);
-            _observedConnectionEpoch = CurrentConnectionEpoch;
+            _realtime = null;
+            _observedConnectionEpoch = 0;
+            _restoringRoom = true;
         }
 
         private void ClearLocalRoom()
         {
+            CloseRankedPlayerStatus();
             ResetDecisionCoach();
             _roomGeneration++;
             _roomJoinPending = false;
@@ -409,9 +463,10 @@ namespace Hokmnameh.Unity
             _roomId = InviteCode = "";
             _roomSeat = -1;
             _lastAcceptedRoomVersion = -1;
+            _restoringRoom = false;
             State = null;
             _phaseDeadlineUtc = null;
-            _lastHttpSnapshotAt = float.NegativeInfinity;
+            _lastHttpSnapshotAt = _lastSocketSnapshotAt = double.NegativeInfinity;
             InvalidateDealPresentation();
             _realtime?.Dispose();
             _realtime = null;
@@ -448,6 +503,7 @@ namespace Hokmnameh.Unity
             _sessionMemory?.Reject(_baseUrl, _accountId, _token);
             _restoringIdentity = false;
             SessionRejected = true;
+            CloseRankedPlayerStatus();
             _token = _accountId = "";
             _hudRefresh.Reset();
             _onboarding.CompleteGuest(false);
@@ -784,6 +840,14 @@ namespace Hokmnameh.Unity
         {
             _waitingForSnapshot = true;
             DealPresentationEpoch++;
+            InvalidateRoomAuxiliaryAuthority();
+        }
+
+        private void InvalidateRoomAuxiliaryAuthority()
+        {
+            InvalidateReactionAuthority();
+            InvalidateSponsorAuthority();
+            InvalidateCoachAuthority();
         }
         private void Command(string suffix, string body, bool requireTurn = true)
         {
@@ -802,7 +866,7 @@ namespace Hokmnameh.Unity
             {
                 if (generation != _roomGeneration) return;
                 _commandPending = false;
-                if (!ApplyState(JsonUtility.FromJson<OnlineState>(data))) RecoverRoomCommand();
+                if (!TryReadHttpRoomState(data,out var incoming)||!ApplyState(incoming)) RecoverRoomCommand();
             }, null, () =>
             {
                 if (generation != _roomGeneration) return;
@@ -816,11 +880,16 @@ namespace Hokmnameh.Unity
         {
             // The server may have applied the action before the response was lost.
             // Never resend it automatically; request a read that starts after the failure.
+            InvalidateRoomSnapshotAuthority();
+            Refresh();
+        }
+
+        private void InvalidateRoomSnapshotAuthority()
+        {
             _commandRecoveryEpoch++;
             _requiresPostCommandRefresh = true;
-            _lastHttpSnapshotAt = float.NegativeInfinity;
+            _lastHttpSnapshotAt = _lastSocketSnapshotAt = double.NegativeInfinity;
             InvalidateDealPresentation();
-            Refresh();
         }
 
         private void SetRoom(OnlineJoin joined)
@@ -828,6 +897,23 @@ namespace Hokmnameh.Unity
             if (joined?.room == null || !Guid.TryParse(joined.room.id, out var roomId) ||
                 roomId == Guid.Empty || joined.seat < 0 || joined.seat > 3 || string.IsNullOrEmpty(_token))
                 throw new FormatException("Incomplete room membership");
+            var point = new OnlineRoomResumePoint(joined.room.id, joined.seat, -1);
+            if (_sessionMemory != null && _sessionMemory.TryRememberedRoom(_baseUrl, _accountId, _token, out var previous) &&
+                previous.RoomId == point.RoomId && previous.Seat == point.Seat) point = previous;
+            _sessionMemory?.RememberRoom(_baseUrl, _accountId, _token, point);
+            BeginRoom(point, joined.room.code, restoring: false);
+        }
+
+        internal void ResumeRememberedRoom()
+        {
+            if (!CanResumeRememberedRoom || !_sessionMemory.TryRememberedRoom(_baseUrl, _accountId, _token, out var room))
+                return;
+            BeginRoom(room, "", restoring: true);
+        }
+
+        private void BeginRoom(OnlineRoomResumePoint room, string inviteCode, bool restoring)
+        {
+            CloseRankedPlayerStatus();
             ResetDecisionCoach();
             _roomGeneration++;
             _roomJoinPending = false;
@@ -837,16 +923,17 @@ namespace Hokmnameh.Unity
             _commandPending = false;
             _requiresPostCommandRefresh = true;
             InvalidateDealPresentation();
-            _lastHttpSnapshotAt = float.NegativeInfinity;
-            _roomId = joined.room.id;
-            _roomSeat = joined.seat;
-            _lastAcceptedRoomVersion = -1;
-            InviteCode = joined.room.code;
-            Status = "Room " + InviteCode + " | seat " + joined.seat;
+            _lastHttpSnapshotAt = _lastSocketSnapshotAt = double.NegativeInfinity;
+            _roomId = room.RoomId;
+            _roomSeat = room.Seat;
+            _lastAcceptedRoomVersion = room.Cursor;
+            _restoringRoom = restoring;
+            InviteCode = inviteCode;
+            Status = restoring ? "Resuming your room…" : "Room " + InviteCode + " | seat " + room.Seat;
             State = null;
             _phaseDeadlineUtc = null;
             _realtime?.Dispose();
-            _realtime = new OnlineRealtime(_baseUrl, _roomId, _token);
+            _realtime = restoring ? null : new OnlineRealtime(_baseUrl, _roomId, _token);
             _observedConnectionEpoch = CurrentConnectionEpoch;
             Refresh();
             if (_poller != null) _runner.StopCoroutine(_poller);
@@ -861,13 +948,13 @@ namespace Hokmnameh.Unity
             // and the presentation baseline, independent of the new snapshot.
             InvalidateDealPresentation();
             _requiresPostCommandRefresh = true;
-            _lastHttpSnapshotAt = float.NegativeInfinity;
+            _lastHttpSnapshotAt = _lastSocketSnapshotAt = double.NegativeInfinity;
             return true;
         }
 
         private IEnumerator Poll()
         {
-            float lastFallback = -10f;
+            double lastFallback = double.NegativeInfinity;
             while (!string.IsNullOrEmpty(_roomId))
             {
                 yield return new WaitForSecondsRealtime(0.1f);
@@ -877,24 +964,41 @@ namespace Hokmnameh.Unity
                 {
                     try
                     {
-                        var push = JsonUtility.FromJson<OnlinePush>(json);
+                        var push = RealtimeEnvelope.TryRoomStateVersion(json,true,out var wireVersion)
+                            ? JsonUtility.FromJson<OnlinePush>(json) : null;
+                        // HTTP can legitimately have advanced past a WS frame.
+                        // Ignore stale/foreign-epoch messages without starving
+                        // the authority lease and bounded refresh below.
                         if (epoch == _observedConnectionEpoch && epoch == CurrentConnectionEpoch &&
-                            push?.type == "state" && push.roomId == _roomId && push.room?.id == _roomId &&
-                            ApplyState(new OnlineState {
-                                room = push.room, game = push.state, snapshotProof = push.snapshotProof,
-                                stateVersion = push.stateVersion, turnDeadline = push.turnDeadline,
-                                isYourCut = push.isYourCut, yourControl = push.yourControl, controlEpoch = push.controlEpoch,
-                                isYourTurn = push.isYourTurn }))
+                            (push == null || push.stateVersion >= _lastAcceptedRoomVersion))
                         {
-                            if (!_requiresPostCommandRefresh) _waitingForSnapshot = false;
-                            realtime.Acknowledge(epoch, push.stateVersion);
+                            if (push?.type == "state" && push.stateVersion == wireVersion && push.roomId == _roomId && push.room?.id == _roomId &&
+                                ApplyState(new OnlineState {
+                                    room = push.room, game = push.state, snapshotProof = push.snapshotProof,
+                                    stateVersion = push.stateVersion, turnDeadline = push.turnDeadline,
+                                    isYourCut = push.isYourCut, yourControl = push.yourControl, controlEpoch = push.controlEpoch,
+                                    isYourTurn = push.isYourTurn }))
+                            {
+                                _lastSocketSnapshotAt = Time.realtimeSinceStartupAsDouble;
+                                if (!_requiresPostCommandRefresh) _waitingForSnapshot = false;
+                                realtime.Acknowledge(epoch, push.stateVersion);
+                            }
+                            else InvalidateRoomSnapshotAuthority();
                         }
                     }
-                    catch (Exception) { Refresh(); }
+                    catch (Exception) { InvalidateRoomSnapshotAuthority(); }
                 }
                 if (transportChanged) Refresh(); // Includes a reconnect between two polls.
-                if ((!HasLiveSocket || _waitingForSnapshot) && Time.realtimeSinceStartup - lastFallback >= 3f)
-                { lastFallback = Time.realtimeSinceStartup; Refresh(); }
+                // The live socket can be open while its authority lease expires.
+                // Clear the terminal-only reaction projection before accepting any
+                // further read or command for that room.
+                if (AwaitingRoomState) InvalidateRoomAuxiliaryAuthority();
+                double now = Time.realtimeSinceStartupAsDouble;
+                // Healthy pongs or unrelated frames never reset this authority lease.
+                // A quiet table uses a bounded authorized read to renew freshness.
+                if (OnlineAuthorityFreshness.ShouldVerify(now, _lastHttpSnapshotAt, _lastSocketSnapshotAt,
+                    HasLiveSocket, _waitingForSnapshot, lastFallback))
+                { lastFallback = now; Refresh(); }
             }
         }
         public void Refresh()
@@ -922,12 +1026,23 @@ namespace Hokmnameh.Unity
                     Refresh();
                     return;
                 }
-                if (ApplyState(JsonUtility.FromJson<OnlineState>(data)))
+                if (!TryReadHttpRoomState(data,out var incoming)) { InvalidateRoomSnapshotAuthority(); return; }
+                // A GET may return an older cursor than an already-applied WS.
+                // Do not let it settle a newer command or authority recovery.
+                if (incoming != null && incoming.stateVersion < _lastAcceptedRoomVersion) return;
+                if (ApplyState(incoming))
                 {
-                    _lastHttpSnapshotAt = Time.realtimeSinceStartup;
+                    if (_restoringRoom)
+                    {
+                        _realtime = new OnlineRealtime(_baseUrl, _roomId, _token);
+                        _restoringRoom = false;
+                        Status = "Room " + InviteCode + " | seat " + _roomSeat;
+                    }
+                    _lastHttpSnapshotAt = Time.realtimeSinceStartupAsDouble;
                     _requiresPostCommandRefresh = false;
                     _waitingForSnapshot = false;
                 }
+                else InvalidateRoomSnapshotAuthority();
             }, null, () =>
             {
                 if (generation == _roomGeneration) _refreshPending = false;
@@ -937,6 +1052,7 @@ namespace Hokmnameh.Unity
                     if (code == 403 || code == 404)
                     {
                         // Do not silently join, claim a seat or create a room.
+                        _sessionMemory?.ForgetRoom(_baseUrl, _accountId, _token, _roomId);
                         ClearLocalRoom();
                         Status = "Room unavailable for this account. Join a room explicitly.";
                     }
@@ -946,11 +1062,19 @@ namespace Hokmnameh.Unity
                         // high-watermark and require a newer authorized read.
                         State = null;
                         _requiresPostCommandRefresh = true;
-                        _lastHttpSnapshotAt = float.NegativeInfinity;
+                        _lastHttpSnapshotAt = _lastSocketSnapshotAt = double.NegativeInfinity;
                         InvalidateDealPresentation();
                         Status = "Room recovery paused: waiting for a current snapshot.";
                     }
                 }));
+        }
+        private static bool TryReadHttpRoomState(string data,out OnlineState incoming)
+        {
+            incoming=null;
+            if(!RealtimeEnvelope.TryRoomStateVersion(data,false,out var version))return false;
+            try { incoming=JsonUtility.FromJson<OnlineState>(data); }
+            catch (ArgumentException) { return false; }
+            return incoming!=null && incoming.stateVersion==version;
         }
         private static bool HasSignatureShape(string signature)
         {
@@ -963,13 +1087,22 @@ namespace Hokmnameh.Unity
         {
             if (incoming?.room?.id != _roomId || _roomSeat < 0 || _roomSeat > 3 ||
                 incoming.stateVersion < 0 || incoming.stateVersion < _lastAcceptedRoomVersion ||
+                !OnlineSnapshotPolicy.Valid(_roomSeat, incoming.room.mode, incoming.room.rulesetVersion,
+                    incoming.room.playerCount, incoming.room.phase, incoming.room.started, incoming.room.cutPhase,
+                    incoming.room.cutDeadline, incoming.turnDeadline, incoming.yourControl, incoming.controlEpoch,
+                    incoming.isYourTurn, incoming.isYourCut, incoming.game) ||
                 (incoming.game == null ? incoming.snapshotProof != null :
-                    incoming.game.yourSeat != _roomSeat || incoming.game.round <= 0 ||
                     incoming.snapshotProof == null || incoming.snapshotProof.stateVersion != incoming.stateVersion ||
                     !HasSignatureShape(incoming.snapshotProof.signature))) return false;
             var previousGame = State?.game;
             State = incoming;
             _lastAcceptedRoomVersion = incoming.stateVersion;
+            InviteCode = incoming.room.code;
+            if (incoming.room.started && incoming.room.phase == (int)GamePhase.Finished)
+                _sessionMemory?.ForgetRoom(_baseUrl, _accountId, _token, _roomId);
+            else
+                _sessionMemory?.RememberRoom(_baseUrl, _accountId, _token,
+                    new OnlineRoomResumePoint(_roomId, _roomSeat, _lastAcceptedRoomVersion));
             if (previousGame != null && incoming.game != null &&
                 (incoming.game.round > previousGame.round ||
                  (incoming.game.phase == (int)GamePhase.Finished && previousGame.phase != incoming.game.phase)))
@@ -1002,8 +1135,9 @@ namespace Hokmnameh.Unity
                     request.SetRequestHeader("Content-Type", "application/json");
                 }
                 if (!string.IsNullOrEmpty(_token)) request.SetRequestHeader("Authorization", "Bearer " + _token);
-                if (path.StartsWith("/api/v1/beta-funnel/", StringComparison.Ordinal)) request.redirectLimit = 0;
-                else request.SetRequestHeader("X-Hokm-Device-Id", _deviceId);
+                bool funnel = path.StartsWith("/api/v1/beta-funnel/", StringComparison.Ordinal);
+                if (funnel || path == "/api/v1/lobby/me" || path.StartsWith("/api/v1/social/",StringComparison.Ordinal) || path.StartsWith("/api/v1/royal/",StringComparison.Ordinal) || path.StartsWith("/api/v1/ranked/pilot/",StringComparison.Ordinal) || (method == "GET" && path.Contains("?afterStateVersion="))) request.redirectLimit = 0;
+                if (!funnel) request.SetRequestHeader("X-Hokm-Device-Id", _deviceId);
                 request.SetRequestHeader(ClientReleaseProtocol.Header, ClientReleaseProtocol.Version);
                 request.SetRequestHeader(ClientReleaseProtocol.RulesHeader, ClientReleaseProtocol.Rules);
                 if (!string.IsNullOrEmpty(ifMatch)) request.SetRequestHeader("If-Match", ifMatch);
@@ -1033,6 +1167,7 @@ namespace Hokmnameh.Unity
         public void Stop()
         {
             _stopped = true;
+            CloseRankedPlayerStatus();
             _token = _accountId = "";
             ResetAcademy();
             _hudRefresh.Reset();
@@ -1043,3 +1178,4 @@ namespace Hokmnameh.Unity
         }
     }
 }
+

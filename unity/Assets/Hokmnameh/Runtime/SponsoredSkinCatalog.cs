@@ -35,14 +35,7 @@ namespace Hokmnameh.Unity
             return new SponsoredSkinArtwork(found.mark, new Color32(accent.r, accent.g, accent.b, 255));
         }
 
-        internal static bool ValidSkinId(string value)
-        {
-            if (value == null || value.Length is < 1 or > 64) return false;
-            foreach (char c in value)
-                if (c is not (>= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '-' or '_' or '.'))
-                    return false;
-            return true;
-        }
+        internal static bool ValidSkinId(string value) => SponsorView.ValidSkinId(value);
     }
 
     internal sealed class SponsoredSkinArtwork
@@ -80,7 +73,7 @@ namespace Hokmnameh.Unity
 
     internal sealed class SponsoredSkinPresentation
     {
-        internal const string Revision = "sponsor-skin-presentation-v1";
+        internal const string Revision = SponsorView.Revision;
         private readonly SponsoredSkinArtwork[] _seats;
 
         internal SponsoredSkinPresentation(SponsoredSkinArtwork[] seats) => _seats = seats;

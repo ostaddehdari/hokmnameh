@@ -11,7 +11,7 @@ namespace Hokmnameh.Unity
     // This is an isolated LAN protocol, not an online account/reward credential.
     internal sealed class LanSecureChannel
     {
-        private const string Protocol = "HKM-LAN/2";
+        private const string Protocol = "HKM-LAN/3";
         internal const int MaxPayload = 8192;
         private const int MaxFrame = 12000;
         private readonly StreamReader _reader;

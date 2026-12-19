@@ -119,6 +119,8 @@ public sealed class GameRoom
         {
             if (checkpoint.MatchId != bundle.MatchId)
                 throw new GameRuleException("Checkpoint and replay match IDs differ");
+            if(checkpoint.GameMode=="ranked"&&store is not PostgresMatchStore {IsRankedWorker:true})
+                throw new GameRuleException("Ranked sessions require committed worker authority");
             for (int i = 0; i < bundle.Events.Count; i++)
             {
                 var e = bundle.Events[i];
@@ -145,7 +147,8 @@ public sealed class GameRoom
             checkpoint.StateVersion != replay.StateVersion || checkpoint.TurnDeadline.Offset != TimeSpan.Zero ||
             checkpoint.InviteCode.Length != 8 || checkpoint.InviteCode !=
                 checkpoint.MatchId.ToString("N")[..8].ToUpperInvariant() ||
-            checkpoint.GameMode is not ("free" or "practice") ||
+            checkpoint.GameMode is not ("free" or "practice" or "ranked") ||
+            (checkpoint.GameMode=="ranked"&&(!checkpoint.RequiresCut||checkpoint.Seats.Any(x=>!x.HasValue))) ||
             checkpoint.PracticeDifficulty < HokmBot.Beginner || checkpoint.PracticeDifficulty > HokmBot.Hard ||
             (checkpoint.GameMode != "practice" && checkpoint.PracticeDifficulty != HokmBot.Intermediate) ||
             (checkpoint.GameMode == "practice" && checkpoint.Seats.Skip(1).Any(x => x.HasValue)) ||
@@ -232,6 +235,7 @@ public sealed class GameRoom
         {
             EnsureHealthy();
             for (int i = 0; i < 4; i++) if (_players[i] == identity) return new JoinRoomResponse(View(), i);
+            if (Mode == "ranked") throw new GameRuleException("Ranked seats are allocated, never joined by invite");
             if (Mode == "practice") throw new GameRuleException("Practice room has only one human seat");
             if (_game.Round != 0) throw new GameRuleException("Match already started");
             for (int i = 0; i < 4; i++)
@@ -686,30 +690,33 @@ public sealed class GameRoom
         {
             var client = kv.Value;
             if (client.Socket.State != WebSocketState.Open) continue;
-            object payload;
-            lock (_lock)
-            {
-                EnsureHealthy();
-                var signed = _game.Round > 0 ? _audit.Sign(Id, client.Seat, _game.Snapshot(client.Seat)) : null;
-                var deals = SeatPrivateRoundDealV1.AtCommittedBoundary(Id, client.Seat,
-                    _pendingCutRound == null ? signed : null, _audit);
-                payload = new { type = "state", roomId = Id, state = signed?.Snapshot,
-                    snapshotProof = signed == null ? null : new { signed.StateVersion, signed.Signature },
-                    publicRoundDeals = deals.Public, privateRoundDeals = deals.Private,
-                    stateVersion = _audit.StateVersion,
-                    room = View(), cutStateVersion = _pendingCutRound == null ? (long?)null : _audit.StateVersion,
-                    isYourCut = _pendingCutRound != null && client.Seat == CutterSeat(_pendingHakem) && !BotControls(client.Seat),
-                    turnDeadline = _pendingCutRound == null ? (DateTimeOffset?)_turnDeadline : null,
-                    isYourTurn = IsYourTurn(client.Seat), yourControl = ControlName(client.Seat), controlEpoch = _controlEpoch[client.Seat],
-                    seatControls = Enumerable.Range(0, 4).Select(ControlName).ToArray() };
-            }
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions.Default);
             try
             {
                 // Push is replaceable state: never queue unbounded snapshots behind a slow socket.
                 if (!await client.WriteLock.WaitAsync(0, ct)) continue;
                 try
                 {
+                    // Capture only after acquiring this socket's writer fence.
+                    // Otherwise an older broadcast can resume after a newer one
+                    // and deliver a regressive version to the client's mailbox.
+                    object payload;
+                    lock (_lock)
+                    {
+                        EnsureHealthy();
+                        var signed = _game.Round > 0 ? _audit.Sign(Id, client.Seat, _game.Snapshot(client.Seat)) : null;
+                        var deals = SeatPrivateRoundDealV1.AtCommittedBoundary(Id, client.Seat,
+                            _pendingCutRound == null ? signed : null, _audit);
+                        payload = new { type = "state", roomId = Id, state = signed?.Snapshot,
+                            snapshotProof = signed == null ? null : new { signed.StateVersion, signed.Signature },
+                            publicRoundDeals = deals.Public, privateRoundDeals = deals.Private,
+                            stateVersion = _audit.StateVersion,
+                            room = View(), cutStateVersion = _pendingCutRound == null ? (long?)null : _audit.StateVersion,
+                            isYourCut = _pendingCutRound != null && client.Seat == CutterSeat(_pendingHakem) && !BotControls(client.Seat),
+                            turnDeadline = _pendingCutRound == null ? (DateTimeOffset?)_turnDeadline : null,
+                            isYourTurn = IsYourTurn(client.Seat), yourControl = ControlName(client.Seat), controlEpoch = _controlEpoch[client.Seat],
+                            seatControls = Enumerable.Range(0, 4).Select(ControlName).ToArray() };
+                    }
+                    var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, JsonOptions.Default);
                     using var sendTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     sendTimeout.CancelAfter(TimeSpan.FromSeconds(2));
                     await client.Socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true,

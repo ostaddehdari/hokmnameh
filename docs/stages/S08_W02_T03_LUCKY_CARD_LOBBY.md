@@ -1,0 +1,3 @@
+# S08-W02-T03 — tactile lobby preview
+
+The card is a keyboard/controller/touch inspection button, not a claim. Front has artwork, reverse explicitly says charge and chance unavailable, reward type temporary cosmetic (24h). Preview label stays visible, and re-entry resets the card. FA shaped labels in separate text atlas. No simulated live numbers, odds, or network mutation. Manual Unity Editor screen/RTL/touch acceptance and actual authorized progress/pool binding remain outstanding. Verify that focus starts on card, Enter/tap turns it, both pages remain readable, Down reaches Back, and re-entry restores front.

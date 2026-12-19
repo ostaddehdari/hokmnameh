@@ -152,6 +152,8 @@ builder.Services.AddRateLimiter(options =>
         FixedWindow(RatePartition(context), 10, TimeSpan.FromMinutes(5)));
     options.AddPolicy("authenticated-command", context =>
         FixedWindow(RatePartition(context), 120, TimeSpan.FromMinutes(1)));
+    options.AddPolicy("social-write", context =>
+        FixedWindow(RatePartition(context), 20, TimeSpan.FromMinutes(1)));
     options.AddPolicy("arena-command", context =>
         FixedWindow(RatePartition(context), 240, TimeSpan.FromMinutes(1)));
     options.AddPolicy("websocket-connect", context =>
@@ -178,6 +180,7 @@ builder.Services.AddRateLimiter(options =>
     };
 });
 builder.Services.AddDecisionReports(builder.Configuration);
+builder.AddDevelopmentRoyalOperations();
 var app = builder.Build();
 app.Services.GetRequiredService<AdminPortal>().Map(app);
 app.UseForwardedHeaders();
@@ -196,7 +199,24 @@ if (app.Configuration.GetValue<bool>("Hokm:EnableSwagger"))
 }
 var api = app.MapGroup("/hokmnameh");
 api.MapDevelopmentBetaFunnel(app);
+api.MapDevelopmentSocialProfiles(app);
+api.MapDevelopmentLobbySnapshot(app);
+api.MapDevelopmentSocialClubs(app);
+api.MapDevelopmentSocialLeaderboard(app);
 api.MapDevelopmentArena(app);
+api.MapDevelopmentRoyalFocus(app);
+api.MapDevelopmentRoyalPlayer(app);
+api.MapDevelopmentRoyalHallPlayer(app);
+api.MapDevelopmentRoyalVictory(app);
+api.MapDevelopmentRoyalEquipment(app);
+api.MapDevelopmentRoyalOperations(app);
+api.MapDevelopmentRoyalShowcase(app);
+api.MapDevelopmentRankedNetworkProbe(app);
+api.MapDevelopmentRankedQueue(app);
+api.MapDevelopmentRankedPolicy(app);
+api.MapDevelopmentRankedIntegrity(app);
+api.MapDevelopmentRankedRecovery(app);
+api.MapDevelopmentRankedStart(app);
 api.MapSponsoredSkinPresentation(app.Configuration);
 api.MapDecisionReports(app.Services);
 if (api.MapSponsoredTournaments(app.Configuration))

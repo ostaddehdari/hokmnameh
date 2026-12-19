@@ -1,3 +1,10 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using Hokmnameh.Core;
@@ -19,9 +26,22 @@ internal static class DecisionReportEndpoints
             string.IsNullOrWhiteSpace(connectionString) || string.IsNullOrWhiteSpace(auditKey))
             return;
 
-        services.AddSingleton(new DecisionReportStore(connectionString, revision));
-        services.AddSingleton(new DecisionReportReplay(connectionString, auditKey, revision));
+        // Reports have their own bounded pool: queued analysis and proof
+        // verification cannot exhaust the Npgsql pool used by room commands.
+        var reportConnection = ReportPool(connectionString);
+        services.AddSingleton(new DecisionReportStore(reportConnection, revision));
+        services.AddSingleton(new DecisionReportReplay(reportConnection, auditKey, revision));
         services.AddHostedService<DecisionReportWorker>();
+    }
+
+    internal static string ReportPool(string connectionString)
+    {
+        var pool = new NpgsqlConnectionStringBuilder(connectionString);
+        pool.ApplicationName = "hokmnameh-decision-reports";
+        pool.MaxPoolSize = Math.Min(pool.MaxPoolSize, 4);
+        pool.MinPoolSize = 0;
+        pool.CommandTimeout = pool.CommandTimeout <= 0 ? 15 : Math.Min(pool.CommandTimeout, 15);
+        return pool.ConnectionString;
     }
 
     internal static void MapDecisionReports(this RouteGroupBuilder api, IServiceProvider services)
@@ -163,7 +183,14 @@ internal sealed class DecisionReportWorker(DecisionReportStore store, DecisionRe
                     using var budget = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                     budget.CancelAfter(TimeSpan.FromSeconds(90));
                     DecisionReviewResult? value = null;
-                    try { value = await Task.Run(() => replay.Evaluate(lease, budget.Token), budget.Token); }
+                    try
+                    {
+                        // One bounded worker lease per host; run synchronous
+                        // CPU evaluation on a dedicated background thread,
+                        // rather than occupying request thread-pool capacity.
+                        value = await Task.Factory.StartNew(() => replay.Evaluate(lease, budget.Token),
+                            budget.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                    }
                     catch (OperationCanceledException) when (budget.IsCancellationRequested && !stoppingToken.IsCancellationRequested)
                     {
                         logger.LogWarning("Decision report exceeded its processing budget.");

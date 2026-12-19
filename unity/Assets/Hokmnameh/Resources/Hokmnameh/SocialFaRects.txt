@@ -1,0 +1,56 @@
+Social|51|969|154|46
+Friends|310|970|147|45
+Clubs|558|966|163|52
+Rankings|815|970|161|45
+Country|74|905|107|46
+Province|326|906|116|45
+City|595|905|89|46
+Cups|856|903|80|50
+Wins|99|845|57|38
+Win rate|299|845|169|38
+Rank|602|842|75|45
+Player|837|841|117|46
+Previous|83|776|89|49
+Next|334|781|99|38
+More|582|777|115|46
+First page|801|772|190|56
+Top 100 only|4|715|248|42
+Loading|259|713|249|47
+Verified data is unavailable|515|723|250|27
+No results|771|715|250|42
+Relationships|53|649|150|46
+Your clubs|262|650|244|45
+Club consent|516|648|247|48
+Blocked|827|654|137|37
+Incoming|5|589|245|38
+Outgoing|261|590|245|37
+Friend|573|589|133|39
+No connection|791|585|209|46
+Leader|37|522|182|44
+Member|338|523|91|42
+Invitation|583|525|114|39
+Relationship|840|521|111|46
+Public alias|4|455|247|50
+Back to friends|262|461|244|38
+Opted in|518|456|244|48
+Not opted in|772|457|248|47
+Back to clubs|5|398|246|37
+Members|337|398|94|37
+Refresh|554|393|171|46
+Back to dashboard|772|397|247|38
+Accept|61|327|133|50
+Decline|267|329|234|46
+Request|515|334|249|37
+Cancel request|772|330|247|45
+Remove friend|10|264|235|48
+Block|272|265|224|46
+Unblock|519|261|241|55
+Enable club pilot|775|274|241|29
+Withdraw consent|26|201|204|46
+Create club|260|200|247|49
+Leave club|516|197|247|54
+Confirm|851|196|89|57
+Cancel|57|136|142|49
+Confirm action|261|135|246|51
+Command unconfirmed|517|144|246|32
+Invite friend|773|141|246|39

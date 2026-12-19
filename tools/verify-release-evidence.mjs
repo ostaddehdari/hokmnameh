@@ -1,8 +1,10 @@
 import { createHash, createPublicKey, verify } from 'node:crypto';
-import { createReadStream, openSync, closeSync, readSync, fstatSync, statSync, constants } from 'node:fs';
+import { EvidenceInputSet } from './local-evidence-input-set.mjs';
+
+import { parseUniqueEvidenceJson } from './strict-evidence-json.mjs';
 
 const SIGNATURE_BYTES = 64;
-const MAX_APK_BYTES = 1024 ** 3;
+const MAX_ANDROID_ARTIFACT_BYTES = 1024 ** 3;
 const HOUR = 60 * 60 * 1000;
 
 class GateError extends Error {}
@@ -21,25 +23,12 @@ const sha256 = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value
 const integer = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
 const hashBytes = bytes => createHash('sha256').update(bytes).digest('hex');
 
+const inputs=new EvidenceInputSet();
+
 function readBounded(path, maxLength) {
-  // Read only regular, bounded files. O_NONBLOCK avoids waiting on a changed
-  // target such as a FIFO after the operator supplied the input path.
-  require(statSync(path).isFile(), 'input_not_regular_file');
-  const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-  try {
-    const meta = fstatSync(fd);
-    require(meta.isFile() && meta.size > 0 && meta.size <= maxLength, 'input_size');
-    const data = Buffer.alloc(maxLength + 1);
-    let count = 0;
-    while (count < data.length) {
-      const chunk = readSync(fd, data, count, data.length - count, null);
-      if (chunk === 0) break;
-      count += chunk;
-    }
-    require(count > 0 && count <= maxLength, 'input_size');
-    return data.subarray(0, count);
-  } finally {
-    closeSync(fd);
+  try{return inputs.capture(path,maxLength,true).bytes;}
+  catch(error){
+    throw new GateError(error?.code==='size'?'input_size':error?.code==='changed'?'input_changed':'input_not_regular_file');
   }
 }
 
@@ -56,10 +45,14 @@ function verifyDocument(path, signaturePath, key, name, maxLength) {
   const bytes = readBounded(path, maxLength);
   const signature = readBounded(signaturePath, SIGNATURE_BYTES);
   require(signature.length === SIGNATURE_BYTES && verify(null, bytes, key, signature), name + '_signature');
-  return {
-    document: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)),
-    digest: hashBytes(bytes)
-  };
+  let document;
+  try { document = parseUniqueEvidenceJson(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
+  catch (error) {
+    if (error?.message === 'duplicate_json_key' || error?.message === 'json_depth')
+      throw new GateError(name + '_' + error.message);
+    throw new GateError(name + '_invalid_json');
+  }
+  return { document, digest: hashBytes(bytes) };
 }
 
 function utc(value, reason) {
@@ -103,24 +96,10 @@ function readPolicy(policy, rootKey, now) {
   return { start, end, evidenceKey };
 }
 
-async function hashApk(path) {
-  require(statSync(path).isFile(), 'artifact_size');
-  const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-  try {
-    const meta = fstatSync(fd);
-    require(meta.isFile() && meta.size > 0 && meta.size <= MAX_APK_BYTES, 'artifact_size');
-    let size = 0;
-    const hash = createHash('sha256');
-    const input = createReadStream(path, { fd, autoClose: false });
-    for await (const chunk of input) {
-      size += chunk.length;
-      require(size <= MAX_APK_BYTES, 'artifact_size');
-      hash.update(chunk);
-    }
-    require(size === meta.size, 'artifact_size_changed');
-    return hash.digest('hex');
-  } finally {
-    closeSync(fd);
+async function hashArtifact(path) {
+  try{return inputs.capture(path,MAX_ANDROID_ARTIFACT_BYTES).sha256;}
+  catch(error){
+    throw new GateError(error?.code==='changed'?'artifact_changed_during_read':'artifact_size');
   }
 }
 
@@ -134,13 +113,20 @@ function validateEvidence(evidence, candidate, policy, interval, policyDigest, a
   const issued = utc(evidence.issuedAt, 'evidence_time');
   require(issued <= now && issued >= interval.start &&
     now - issued <= policy.maxEvidenceAgeHours * HOUR, 'evidence_expired');
+  let validUntil = Math.min(interval.end, issued + policy.maxEvidenceAgeHours * HOUR);
   function fresh(stamp, reason) {
     const time = utc(stamp, reason);
     require(time <= issued && time >= interval.start &&
       now - time <= policy.maxEvidenceAgeHours * HOUR, reason);
+    validUntil = Math.min(validUntil, time + policy.maxEvidenceAgeHours * HOUR);
     return time;
   }
 
+  const receiptIdentities = new Set();
+  const claimReceipt = digest => {
+    require(!receiptIdentities.has(digest), 'evidence_receipt_reused');
+    receiptIdentities.add(digest);
+  };
   const android = evidence.android;
   keys(android, ['applicationId', 'unityEditor', 'versionName', 'versionCode', 'targetApi', 'apkSha256',
     'releaseSigningVerified', 'signedAt', 'buildReceiptSha256'], 'android_evidence_schema');
@@ -150,6 +136,7 @@ function validateEvidence(evidence, candidate, policy, interval, policyDigest, a
     integer(android.targetApi, policy.android.minTargetApi, 100) && android.apkSha256 === apkDigest &&
     android.releaseSigningVerified === true && sha256(android.buildReceiptSha256), 'android_evidence_rejected');
   const signed = fresh(android.signedAt, 'android_build_time');
+  claimReceipt(android.buildReceiptSha256);
 
   const crash = evidence.crash;
   keys(crash, ['apkSha256', 'windowStart', 'windowEnd', 'sessions', 'crashedSessions', 'receiptSha256'], 'crash_evidence_schema');
@@ -161,6 +148,7 @@ function validateEvidence(evidence, candidate, policy, interval, policyDigest, a
     integer(crash.crashedSessions, 0, crash.sessions) &&
     crash.crashedSessions * 10000 <= crash.sessions * policy.crash.maxCrashRateBps &&
     sha256(crash.receiptSha256), 'crash_acceptance');
+  claimReceipt(crash.receiptSha256);
 
   require(Array.isArray(evidence.devices) && evidence.devices.length === 4, 'four_devices_required');
   const deviceAliases = new Set();
@@ -177,6 +165,7 @@ function validateEvidence(evidence, candidate, policy, interval, policyDigest, a
     'device_acceptance');
     deviceAliases.add(device.alias);
     deviceReceipts.add(device.receiptSha256);
+    claimReceipt(device.receiptSha256);
   }
 
   const security = evidence.security;
@@ -186,6 +175,7 @@ function validateEvidence(evidence, candidate, policy, interval, policyDigest, a
   require(sha256(security.receiptSha256) &&
     ['permissionIsolation', 'replayResistance', 'rateLimits', 'telemetryReview', 'dependencyReview']
       .every(name => security[name] === true), 'security_acceptance');
+  claimReceipt(security.receiptSha256);
 
   const recovery = evidence.recovery;
   keys(recovery, ['backupSha256', 'restoreReceiptSha256', 'rollbackReceiptSha256', 'encryptedOffHostVerified',
@@ -203,35 +193,76 @@ function validateEvidence(evidence, candidate, policy, interval, policyDigest, a
     (failure - recoveredPoint) / 1000 <= policy.recovery.maxRecoveryPointSeconds &&
     integer(recovery.restoreDurationSeconds, 1, policy.recovery.maxRestoreSeconds) &&
     recovery.restoreDurationSeconds * 1000 <= restored - failure &&
+    restored - failure <= policy.recovery.maxRestoreSeconds * 1000 &&
     typeof recovery.rollbackImageDigest === 'string' && /^sha256:[0-9a-f]{64}$/.test(recovery.rollbackImageDigest),
   'recovery_acceptance');
+  claimReceipt(recovery.restoreReceiptSha256);
+  claimReceipt(recovery.rollbackReceiptSha256);
 
-  return { devices: deviceAliases.size, crashSessions: crash.sessions,
+  return { receiptIdentities, summary: { devices: deviceAliases.size, crashSessions: crash.sessions,
     crashRateBps: Math.ceil(crash.crashedSessions * 10000 / crash.sessions),
-    restoreDurationSeconds: recovery.restoreDurationSeconds };
+    restoreDurationSeconds: recovery.restoreDurationSeconds,
+    observedRecoveryElapsedSeconds: (restored - failure) / 1000,
+    usableBeforeUtc: new Date(validUntil).toISOString() } };
+}
+
+function validateBundleBinding(binding, candidate, policyDigest, evidence, apkDigest, aabDigest, interval, policy, receiptIdentities, now) {
+  keys(binding, ['schemaVersion', 'candidateCommit', 'policySha256', 'evidenceSha256',
+    'apkSha256', 'aabSha256', 'applicationId', 'versionCode', 'versionName', 'targetApi',
+    'unityEditor', 'reviewedAt', 'bundleSignatureVerified', 'installedApkDerivedFromBundle',
+    'approvedEndpointBindingVerified', 'sourceMatchVerified', 'bindingReceiptSha256'], 'bundle_binding_schema');
+  const android = evidence.document.android;
+  require(binding.schemaVersion === 'hokmnameh-release-bundle-binding-v1' &&
+    binding.candidateCommit === candidate && binding.policySha256 === policyDigest &&
+    binding.evidenceSha256 === evidence.digest && binding.apkSha256 === apkDigest &&
+    binding.aabSha256 === aabDigest && aabDigest !== apkDigest &&
+    binding.applicationId === android.applicationId && binding.versionCode === android.versionCode &&
+    binding.versionName === android.versionName && binding.targetApi === android.targetApi &&
+    binding.unityEditor === android.unityEditor, 'bundle_binding_scope');
+  const time = utc(binding.reviewedAt, 'bundle_binding_time');
+  require(time >= utc(evidence.document.issuedAt, 'evidence_time') && time >= interval.start &&
+    time <= now && now - time <= policy.maxEvidenceAgeHours * HOUR, 'bundle_binding_time');
+  require(['bundleSignatureVerified', 'installedApkDerivedFromBundle', 'approvedEndpointBindingVerified',
+    'sourceMatchVerified'].every(name => binding[name] === true) && sha256(binding.bindingReceiptSha256),
+    'bundle_binding_acceptance');
+  require(!receiptIdentities.has(binding.bindingReceiptSha256) &&
+    binding.bindingReceiptSha256 !== evidence.document.recovery.backupSha256, 'bundle_binding_receipt_reused');
 }
 
 async function main(args) {
-  if (args.length !== 7) {
-    throw new GateError('usage: node tools/verify-release-evidence.mjs <candidate-commit> <policy.json> <policy.sig> <trusted-policy-public.pem> <evidence.json> <evidence.sig> <artifact.apk>');
+  if (args.length !== 7 && args.length !== 10) {
+    throw new GateError('usage: node tools/verify-release-evidence.mjs <candidate-commit> <policy.json> <policy.sig> <trusted-policy-public.pem> <evidence.json> <evidence.sig> <tested.apk> [<candidate.aab> <binding.json> <binding.sig>]');
   }
-  const [candidate, policyPath, policySignature, trustPath, evidencePath, evidenceSignature, artifactPath] = args;
+  const [candidate, policyPath, policySignature, trustPath, evidencePath, evidenceSignature, artifactPath, bundlePath, bindingPath, bindingSignature] = args;
   require(/^[0-9a-f]{40}$/.test(candidate), 'candidate_commit');
   const root = readPublicKey(readBounded(trustPath, 1024).toString('utf8'));
   const policy = verifyDocument(policyPath, policySignature, root, 'policy', 16 * 1024);
   const interval = readPolicy(policy.document, root, Date.now());
   const evidence = verifyDocument(evidencePath, evidenceSignature, interval.evidenceKey, 'evidence', 64 * 1024);
-  const apkDigest = await hashApk(artifactPath);
+  const apkDigest = await hashArtifact(artifactPath);
+  const bundle = args.length === 10 ? {
+    digest: await hashArtifact(bundlePath),
+    binding: verifyDocument(bindingPath, bindingSignature, interval.evidenceKey, 'bundle_binding', 16 * 1024)
+  } : null;
+  // Bind the receipt to the exact named local set, not just descriptors
+  // which may now refer to renamed/superseded files. Check time afterwards.
+  try{inputs.recheck();}catch{throw new GateError('input_set_changed');}
   const now = Date.now();
   require(now < interval.end, 'policy_inactive');
   const accepted = validateEvidence(evidence.document, candidate, policy.document, interval, policy.digest, apkDigest, now);
+  if (bundle) {
+    validateBundleBinding(bundle.binding.document, candidate, policy.digest, evidence, apkDigest,
+      bundle.digest, interval, policy.document, accepted.receiptIdentities, now);
+  }
   process.stdout.write(JSON.stringify({
-    status: 'EVIDENCE_ACCEPTED',
+    status: bundle ? 'CANDIDATE_PAIR_EVIDENCE_ACCEPTED' : 'EVIDENCE_ACCEPTED',
+    scope: bundle ? 'exact-aab-with-tested-derived-apk' : 'staging-apk-only',
+    ...(bundle ? { aabSha256: bundle.digest, bindingSha256: bundle.binding.digest } : {}),
     candidateCommit: candidate,
     apkSha256: apkDigest,
     policySha256: policy.digest,
     evidenceSha256: evidence.digest,
-    ...accepted
+    ...accepted.summary
   }) + '\n');
 }
 

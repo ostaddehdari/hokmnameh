@@ -1,3 +1,8 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.RateLimiting;
@@ -71,7 +76,7 @@ internal static class BetaFunnelEndpoints
     {
         var environment = config["ASPNETCORE_ENVIRONMENT"] ?? config["DOTNET_ENVIRONMENT"];
         if (environment != "Development" || Configure(config) is not { } store ||
-            args is not (["--beta-funnel-summary"] or ["--beta-funnel-summary", "--prune-expired"]))
+            args is not (["--beta-funnel-summary"] or ["--beta-funnel-summary", "--prune-expired"] or ["--beta-funnel-summary", "--priorities"]))
         {
             Console.Error.WriteLine("Development beta funnel is unavailable.");
             return 2;
@@ -79,8 +84,10 @@ internal static class BetaFunnelEndpoints
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         try
         {
-            if (args.Length == 2)
+            if (args is ["--beta-funnel-summary", "--prune-expired"])
                 Console.WriteLine(JsonSerializer.Serialize(new { pruned = await store.PruneAsync(deadline.Token) }));
+            else if (args is ["--beta-funnel-summary", "--priorities"])
+                Console.WriteLine(JsonSerializer.Serialize(await store.PrioritySummaryAsync(deadline.Token)));
             else
                 Console.WriteLine(JsonSerializer.Serialize(await store.SummaryAsync(deadline.Token)));
             return 0;
@@ -92,7 +99,7 @@ internal static class BetaFunnelEndpoints
         }
     }
 
-    private sealed class Store(string database, byte[] key)
+    internal sealed class Store(string database, byte[] key)
     {
         private readonly string _database = new NpgsqlConnectionStringBuilder(database)
         {
@@ -149,6 +156,72 @@ internal static class BetaFunnelEndpoints
                 WHERE e.subject=x.subject AND e.observed_day=x.observed_day AND e.step=x.step
                 """, db);
             return await query.ExecuteNonQueryAsync(ct);
+        }
+
+        // Operator diagnostic, not a causal conclusion or approved product
+        // policy. Only closed UTC days and consented subject intersections.
+        internal sealed record Priority(string Metric,string Status,long? Eligible,long? Missing,
+            double? GapRate,double? Lower95,double? Upper95);
+        internal sealed record PriorityReport(string Format,bool Available,int MinimumCohort,IReadOnlyList<Priority> Priorities);
+
+        private static Priority Gap(string metric,long denominator,long completed)
+        {
+            const int minimum=20;
+            if(denominator<minimum)return new(metric,"insufficient-cohort",null,null,null,null,null);
+            if(completed<0||completed>denominator)throw new InvalidOperationException("Invalid aggregate");
+            long missing=denominator-completed;double p=(double)missing/denominator,z=1.959963984540054;
+            double d=1+z*z/denominator,mid=(p+z*z/(2*denominator))/d;
+            double h=z*Math.Sqrt(p*(1-p)/denominator+z*z/(4.0*denominator*denominator))/d;
+            return new(metric,"review",denominator,missing,p,Math.Max(0,mid-h),Math.Min(1,mid+h));
+        }
+
+        internal async Task<PriorityReport> PrioritySummaryAsync(CancellationToken ct)
+        {
+            await using var db=new NpgsqlConnection(_database);await db.OpenAsync(ct);
+            await using var query=new NpgsqlCommand("""
+                WITH observed AS MATERIALIZED (
+                    SELECT d.subject,d.observed_day,d.step
+                    FROM development_beta_funnel_days_v1 d
+                    JOIN development_beta_funnel_consent_v1 c ON c.subject=d.subject
+                    WHERE d.observed_day >= (now() AT TIME ZONE 'UTC')::date-30
+                      AND d.observed_day < (now() AT TIME ZONE 'UTC')::date
+                    LIMIT 100001
+                ), starts AS (
+                    SELECT subject,min(observed_day) AS cohort_day FROM observed
+                    WHERE step='session-start' GROUP BY subject
+                ), flags AS (
+                    SELECT s.subject,s.cohort_day,
+                      bool_or(d.step='tutorial-finished') AS tutorial,
+                      bool_or(d.step='connect-attempt') AS attempted,
+                      bool_or(d.step='connect-ok') AS connected,
+                      bool_or(d.step='hand-finished') AS hand,
+                      bool_or(d.step='session-start' AND d.observed_day=s.cohort_day+1) AS d1,
+                      bool_or(d.step='session-start' AND d.observed_day=s.cohort_day+7) AS d7
+                    FROM starts s JOIN observed d ON d.subject=s.subject AND d.observed_day>=s.cohort_day
+                    GROUP BY s.subject,s.cohort_day
+                )
+                SELECT (SELECT count(*) FROM observed),count(*),
+                    count(*) FILTER(WHERE tutorial),
+                    count(*) FILTER(WHERE attempted),
+                    count(*) FILTER(WHERE attempted AND connected),
+                    count(*) FILTER(WHERE attempted AND connected AND hand),
+                    count(*) FILTER(WHERE cohort_day+1 < (now() AT TIME ZONE 'UTC')::date),
+                    count(*) FILTER(WHERE cohort_day+1 < (now() AT TIME ZONE 'UTC')::date AND d1),
+                    count(*) FILTER(WHERE cohort_day+7 < (now() AT TIME ZONE 'UTC')::date),
+                    count(*) FILTER(WHERE cohort_day+7 < (now() AT TIME ZONE 'UTC')::date AND d7)
+                FROM flags
+                """,db);
+            await using var row=await query.ExecuteReaderAsync(ct);
+            if(!await row.ReadAsync(ct)||row.GetInt64(0)>100000)
+                return new(Policy,false,20,[]);
+            Priority[] entries=[
+                Gap("tutorial-onboarding",row.GetInt64(1),row.GetInt64(2)),
+                Gap("connection-recovery",row.GetInt64(3),row.GetInt64(4)),
+                Gap("hand-completion",row.GetInt64(4),row.GetInt64(5)),
+                Gap("day1-return",row.GetInt64(6),row.GetInt64(7)),
+                Gap("day7-return",row.GetInt64(8),row.GetInt64(9))];
+            return new(Policy,true,20,entries.OrderByDescending(x=>x.Lower95??-1)
+                .ThenBy(x=>x.Metric,StringComparer.Ordinal).ToArray());
         }
 
         internal async Task<object> SummaryAsync(CancellationToken ct)
