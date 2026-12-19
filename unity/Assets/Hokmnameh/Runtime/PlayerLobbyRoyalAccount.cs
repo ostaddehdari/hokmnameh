@@ -51,7 +51,7 @@ namespace Hokmnameh.Unity
                 Vector2 max=RectTransformUtility.WorldToScreenPoint(null,_royalAccountCorners[2]);
                 return Rect.MinMaxRect(min.x,Screen.height-max.y,max.x,Screen.height-min.y);
             };
-            if(action!=null)node.selected+=()=>
+            if(action!=null)node.invoked+=()=>
             {
                 bool visible=control!=null&&control.gameObject.activeInHierarchy;
                 bool enabled=visible&&control.TryGetComponent<Button>(out var button)&&button.IsInteractable();

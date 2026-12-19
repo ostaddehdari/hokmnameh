@@ -57,3 +57,10 @@
 - مسیرهای QA در variant دارای instrumentation کامپایل می‌شوند؛ Arena، funnel و DeviceQaCapture بیرون Editor همچنان با Debug.isDebugBuild محدود هستند. برای Android QA گزینه Development Build و Managed Code Variant = Checked را همراه با تعریف صریح HOKM_QA_DEVICE_CAPTURE (فقط برای capture) فعال کنید. گیت امضا/انتشار دست نخورده است.
 - هشدار legacy input عمداً باقی است؛ IMGUI هنوز به آن نیاز دارد. PrefColor و اتصال packages.unity.com مشکلات جداگانهٔ تنظیمات/شبکهٔ Editor هستند؛ cache سالم Unity را حذف نکنید.
 - باید اجرای واقعی Editor، آواتارهای ۱ تا ۸، بازی و مسیر واکنش پس از بازی در محیط مجاز بررسی شود. بررسی ایستا جایگزین کامپایل Unity نیست.
+
+## Hotfix QA3 — Unity 6000.6.8f1
+
+- CS0104 در ابزار ثبت بسته‌ها: نوع UnityEditor.PackageManager.PackageInfo با نام کامل فراخوانده می‌شود.
+- در سه نمای RoyalAccount، RoyalRehearsal و Social، AccessibilityNode.selected به invoked منتقل شد (همان Func<bool> و همان کنترل‌های اعتبارسنجی). این تغییر پیشنهاد API Updater را پوشش می‌دهد.
+- PrefColor از تنظیمات Editor است؛ آزمایش پروژه خالی یا پروفایل ویندوز مستقل در صورت ادامه توصیه می‌شود. Input Manager تا مهاجرت IMGUI حفظ شده است.
+- تأیید واقعی Compile، Play Mode و screen reader همچنان لازم است.

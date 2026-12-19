@@ -488,7 +488,7 @@ namespace Hokmnameh.Unity
                 Vector2 max = RectTransformUtility.WorldToScreenPoint(null, _royalCorners[2]);
                 return Rect.MinMaxRect(min.x, Screen.height - max.y, max.x, Screen.height - min.y);
             };
-            if (action != null) node.selected += () =>
+            if (action != null) node.invoked += () =>
             {
                 if (_overlay != LobbyOverlay.RoyalRehearsal || control == null || !control.gameObject.activeInHierarchy)
                     return false;

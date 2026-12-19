@@ -5,7 +5,6 @@ using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
 using UnityEditor;
-using UnityEditor.PackageManager;
 using UnityEngine;
 
 public static class HokmnamehPackageInventoryCapture
@@ -69,7 +68,7 @@ public static class HokmnamehPackageInventoryCapture
             string manifestSha=Digest(manifest),lockSha=Digest(lockFile),coreSha=Digest(coreManifest);
             var list=new List<Entry>();
             var registered=new List<RegisteredEntry>();int edgeCount=0;
-            foreach(var package in PackageInfo.GetAllRegisteredPackages())
+            foreach(var package in UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages())
             {
                 if(package==null||registered.Count>=513)throw new IOException("Registered package inventory");
                 var dependencies=new List<Dependency>();
