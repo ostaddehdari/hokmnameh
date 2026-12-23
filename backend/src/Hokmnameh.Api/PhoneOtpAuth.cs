@@ -10,7 +10,7 @@ namespace Hokmnameh.Api;
 // Public player OTP: CSPRNG code, server-keyed digest, database attempt/cooldown
 // limits and one-time consumption. The Development fixed-code path is separate.
 public sealed class PhoneOtpAuth(AuthService accounts, AdminSettingsStore settings,
-    IpPanelPatternSender sender, IConfiguration config)
+    IpPanelPatternSender sender, IConfiguration config, SmsDeliveryJournal? journal = null)
 {
     private readonly string _connectionString = config.GetConnectionString("Postgres")
         ?? throw new InvalidOperationException("PostgreSQL required");
@@ -42,8 +42,19 @@ public sealed class PhoneOtpAuth(AuthService accounts, AdminSettingsStore settin
         byte[]? callerHash, Guid? deviceId, CancellationToken ct)
     {
         var phone = DevPhoneAuth.Normalize(input);
-        var provider = await settings.ProviderAsync(ct)
-            ?? throw new DevPhoneException("sms_not_configured", 503);
+        AdminDeliverySettings? provider;
+        try { provider = await settings.ProviderAsync(ct); }
+        catch (Exception e) when (e is CryptographicException or InvalidOperationException or NpgsqlException)
+        {
+            journal?.Record(new SmsDeliveryEntry(DateTimeOffset.UtcNow, "player",
+                e is NpgsqlException ? "settings_database_unavailable" : "settings_unreadable"));
+            throw new DevPhoneException("sms_delivery_unavailable", 503);
+        }
+        if (provider is null)
+        {
+            journal?.Record(new SmsDeliveryEntry(DateTimeOffset.UtcNow, "player", "settings_missing"));
+            throw new DevPhoneException("sms_not_configured", 503);
+        }
         await using var c = new NpgsqlConnection(_connectionString);
         await c.OpenAsync(ct);
 

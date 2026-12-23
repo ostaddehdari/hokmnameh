@@ -110,7 +110,9 @@ builder.Services.AddSingleton<AdminPortal>();
 builder.Services.AddSingleton<ShahHokmCredential>();
 builder.Services.AddSingleton<ShahHokmPortal>();
 builder.Services.AddSingleton<AdminSettingsStore>();
-builder.Services.AddHttpClient<IpPanelPatternSender>(client => client.Timeout = TimeSpan.FromSeconds(10));
+builder.Services.AddSingleton<SmsDeliveryJournal>();
+builder.Services.AddHttpClient<IpPanelPatternSender>(client => client.Timeout = TimeSpan.FromSeconds(10))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddSingleton<PhoneOtpAuth>();
 builder.Services.AddSingleton(sp => new PlayerProfileService(sp.GetRequiredService<IConfiguration>()
     .GetConnectionString("Postgres") ?? throw new InvalidOperationException("PostgreSQL required")));
