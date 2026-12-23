@@ -107,6 +107,8 @@ builder.Services.AddSingleton<AuthService>();
 builder.Services.AddSingleton<IPhoneVerificationSender, DisabledPhoneVerificationSender>();
 builder.Services.AddSingleton<DevPhoneAuth>();
 builder.Services.AddSingleton<AdminPortal>();
+builder.Services.AddSingleton<ShahHokmCredential>();
+builder.Services.AddSingleton<ShahHokmPortal>();
 builder.Services.AddSingleton<AdminSettingsStore>();
 builder.Services.AddHttpClient<IpPanelPatternSender>(client => client.Timeout = TimeSpan.FromSeconds(10));
 builder.Services.AddSingleton<PhoneOtpAuth>();
@@ -160,6 +162,10 @@ builder.Services.AddRateLimiter(options =>
         FixedWindow(RatePartition(context), 20, TimeSpan.FromMinutes(1)));
     options.AddPolicy("admin-login", context =>
         FixedWindow(RatePartition(context), 5, TimeSpan.FromMinutes(15)));
+    options.AddPolicy("shah-admin-login", context =>
+        FixedWindow(RatePartition(context), 5, TimeSpan.FromMinutes(15)));
+    options.AddPolicy("shah-admin-write", context =>
+        FixedWindow(RatePartition(context), 10, TimeSpan.FromMinutes(15)));
     options.AddPolicy("admin-write", context =>
         FixedWindow(RatePartition(context), 10, TimeSpan.FromMinutes(15)));
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -183,6 +189,7 @@ builder.Services.AddDecisionReports(builder.Configuration);
 builder.AddDevelopmentRoyalOperations();
 var app = builder.Build();
 app.Services.GetRequiredService<AdminPortal>().Map(app);
+app.Services.GetRequiredService<ShahHokmPortal>().Map(app);
 app.UseForwardedHeaders();
 app.UseHokmOperationalTelemetry();
 app.UseHokmReleaseCompatibility();
