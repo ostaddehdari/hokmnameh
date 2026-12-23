@@ -323,7 +323,7 @@ namespace Hokmnameh.Unity
                         string.IsNullOrWhiteSpace(value.phone))
                         throw new FormatException("Phone challenge is incomplete");
                     _phoneChallenge = value;
-                    Status = "Verification code sent. Check your SMS.";
+                    Status = "SMS accepted by provider. Check your phone.";
                 }));
         }
         public void VerifyPhone(string code)
@@ -1121,6 +1121,7 @@ namespace Hokmnameh.Unity
                 Time.realtimeSinceStartup - _lastHudRefresh >= 10f) RefreshHud();
             return true;
         }
+        [Serializable] private sealed class PhoneProblem { public string title; }
         private IEnumerator Request(string method, string path, string json, Action<string> onSuccess,
             string ifMatch = null, Action onFailure = null, bool quiet = false, Func<bool> isCurrent = null,
             Action onUnauthorized = null, Action<long> onHttpFailure = null)
@@ -1148,7 +1149,30 @@ namespace Hokmnameh.Unity
                 if (_stopped || (isCurrent != null && !isCurrent())) yield break;
                 if (request.result != UnityWebRequest.Result.Success)
                 {
-                    if (!quiet) Status = "HTTP " + request.responseCode + " " + request.error;
+                    if (!quiet)
+                    {
+                        Status = "HTTP " + request.responseCode + " " + request.error;
+                        if (path == "/api/v1/identity/phone/request")
+                        {
+                            // Only fixed public error codes; never render raw response text.
+                            string body = request.downloadHandler.text;
+                            if (!string.IsNullOrEmpty(body) && body.Length <= 4096)
+                            {
+                                try
+                                {
+                                    var problem = JsonUtility.FromJson<PhoneProblem>(body);
+                                    Status = problem?.title switch
+                                    {
+                                        "sms_not_configured" => "SMS service is not configured (sms_not_configured). Contact support.",
+                                        "sms_delivery_unavailable" => "SMS provider unavailable (sms_delivery_unavailable). Try later.",
+                                        "sms_rate_limited" => "Wait before requesting another code (sms_rate_limited).",
+                                        _ => Status
+                                    };
+                                }
+                                catch (ArgumentException) { }
+                            }
+                        }
+                    }
                     if (request.responseCode == 401) onUnauthorized?.Invoke();
                     else onHttpFailure?.Invoke(request.responseCode);
                     onFailure?.Invoke();

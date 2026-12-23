@@ -99,6 +99,7 @@ if (args is ["--s14-arena-pilot"])
 }
 UiDesignSystemSmoke.Run(Assert);
 MatchPresentationSmoke.Run(Assert);
+await SmsProviderDiagnosticsSmoke.RunAsync(Assert);
 var patternHandler = new PatternCaptureHandler();
 using (var http = new HttpClient(patternHandler))
 {
@@ -2506,6 +2507,6 @@ sealed class PatternCaptureHandler : HttpMessageHandler
         Authorization = request.Headers.GetValues("Authorization").Single();
         Body = await request.Content!.ReadAsStringAsync(ct);
         return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
-        { Content = new StringContent("{\"meta\":{\"status\":true}}") };
+        { Content = new StringContent("{\"data\":{\"message_outbox_ids\":[12345]},\"meta\":{\"status\":true,\"message_code\":\"200-1\"}}") };
     }
 }

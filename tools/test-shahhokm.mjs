@@ -15,6 +15,7 @@ let r = await fetch(path);
 assert.equal(r.status, 200);
 assert.match(await r.text(), /name='username'/);
 assert.equal((await post('/settings', { csrf: 'bad' })).status, 401);
+assert.equal((await post('/sms-test', { csrf: 'bad', consent: 'yes' })).status, 401);
 assert.equal((await post('/login', { username: 'wrong', password })).status, 401);
 r = await post('/login', { username: 'dastan', password });
 assert.equal(r.status, 302);
@@ -32,6 +33,8 @@ assert.match(html, /داشبورد مدیریت حکم‌نامه/);
 const csrf = html.match(/name='csrf' value='([A-F0-9]{64})'/)?.[1];
 assert.ok(csrf);
 assert.equal((await post('/settings', { csrf: 'bad' }, cookie)).status, 403);
+assert.equal((await post('/sms-test', { csrf: 'bad', consent: 'yes' }, cookie)).status, 403);
+assert.match(html, /آزمایشگاه پیامک/);
 // The disposable database is the only target; no provider calls are made.
 const fakeKey = 'ci-shahhokm-fixture-key-not-real';
 r = await post('/settings', {
@@ -43,6 +46,9 @@ r = await fetch(path, { headers: { cookie } });
 const after = await r.text();
 assert.match(after, /آماده برای درخواست/);
 assert.ok(!after.includes(fakeKey));
+assert.equal((await post('/sms-test', { csrf, consent: 'no' }, cookie)).status, 400);
+assert.equal((await post('/sms-test', { csrf, consent: 'yes' }, cookie)).status, 400); // no saved admin phone; no provider request
+assert.match(after, /آخرین درخواست‌های پیامک/);
 assert.equal((await post('/logout', { csrf }, cookie)).status, 302);
 r = await fetch(path, { headers: { cookie } });
 assert.match(await r.text(), /name='username'/);
