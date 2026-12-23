@@ -119,6 +119,9 @@ jobs:
           HOKM_DEV_PHONE_BASE=http://127.0.0.1:5081/hokmnameh node tools/test-dev-phone.mjs
           export ASPNETCORE_ENVIRONMENT=Production ASPNETCORE_URLS=http://127.0.0.1:5082
           export Hokm__Admin__AccessSecret=disposable-ci-only-secret-of-adequate-length
+          export HOKM_SHAHHOKM_TEST_PASSWORD="$(openssl rand -hex 32)"
+          export Hokm__ShahHokm__Username=dastan
+          export Hokm__ShahHokm__PasswordSha256="$(printf '%s' "$HOKM_SHAHHOKM_TEST_PASSWORD" | openssl dgst -sha256 -r | awk '{print $1}')"
           export Hokm__AuditKeyBase64="$(openssl rand -base64 32)"
           dotnet run --project backend/src/Hokmnameh.Api/Hokmnameh.Api.csproj -c Release \
             --no-build --no-launch-profile >"$RUNNER_TEMP/prod-phone-api.log" 2>&1 &
@@ -153,6 +156,7 @@ jobs:
             --data-urlencode 'secret=disposable-ci-only-secret-of-adequate-length' \
             --data-urlencode 'code=12345' \
             http://127.0.0.1:5082/hokmnameh/modirhokm/login)" = 409
+          HOKM_SHAHHOKM_TEST_BASE=http://127.0.0.1:5082 node tools/test-shahhokm.mjs
 
   database-migrations:
     name: PostgreSQL migration contract
